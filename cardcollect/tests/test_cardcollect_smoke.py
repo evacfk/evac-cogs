@@ -1541,28 +1541,62 @@ async def test_showcase_add_and_remove_commands_change_the_showcase(cog):
     showcase = cog.card.commands["showcase"]
 
     ctx = FakeCtx(member, guild, channel)
-    await showcase.commands["add"].callback(cog, ctx, card_id)
+    await showcase.commands["add"].callback(cog, ctx, card_ids=str(card_id))
     assert (await cog._member_state(member)).showcase_card_ids == [card_id]
     assert "Added" in ctx.sent[-1].content
 
     ctx = FakeCtx(member, guild, channel)
-    await showcase.commands["add"].callback(cog, ctx, card_id)  # already there: must not toggle it off
+    await showcase.commands["add"].callback(cog, ctx, card_ids=str(card_id))  # already there: must not toggle it off
     assert (await cog._member_state(member)).showcase_card_ids == [card_id]
     assert "already" in ctx.sent[-1].content
 
     ctx = FakeCtx(member, guild, channel)
-    await showcase.commands["remove"].callback(cog, ctx, card_id)
+    await showcase.commands["remove"].callback(cog, ctx, card_ids=str(card_id))
     assert (await cog._member_state(member)).showcase_card_ids == []
     assert "Removed" in ctx.sent[-1].content
 
     ctx = FakeCtx(member, guild, channel)
-    await showcase.commands["remove"].callback(cog, ctx, card_id)  # not there: must not add it
+    await showcase.commands["remove"].callback(cog, ctx, card_ids=str(card_id))  # not there: must not add it
     assert (await cog._member_state(member)).showcase_card_ids == []
     assert "isn't in your showcase" in ctx.sent[-1].content
 
     other = FakeMember(302, guild)
     guild.members[302] = other
     ctx = FakeCtx(other, guild, channel)
-    await showcase.commands["add"].callback(cog, ctx, card_id)  # doesn't own it
+    await showcase.commands["add"].callback(cog, ctx, card_ids=str(card_id))  # doesn't own it
     assert (await cog._member_state(other)).showcase_card_ids == []
     assert "don't own" in ctx.sent[-1].content
+
+
+@pytest.mark.asyncio
+async def test_showcase_add_and_remove_take_several_ids_at_once(cog):
+    guild = FakeGuild(31)
+    admin = FakeMember(310, guild)
+    member = FakeMember(311, guild)
+    guild.members = {310: admin, 311: member}
+    channel = FakeChannel(3100, guild)
+
+    ids = []
+    for n in range(3):
+        ctx = FakeCtx(admin, guild, channel, attachments=[FakeAttachment(fake_art_bytes((60 + n, 60, 60)))])
+        await cog.card.commands["addcard"].callback(cog, ctx, "rare", name_and_series=f"Multi{n} | S")
+    pool = await cog.config.guild(guild).pool()
+    ids = sorted(int(k) for k in pool)[:3]
+
+    from cardcollect.models import MemberState
+
+    await cog._save_member_state(member, MemberState(collection=list(ids)))
+    showcase = cog.card.commands["showcase"]
+
+    ctx = FakeCtx(member, guild, channel)
+    await showcase.commands["add"].callback(cog, ctx, card_ids=f"{ids[0]},{ids[1]}, {ids[2]} {ids[0]} nope")
+    assert (await cog._member_state(member)).showcase_card_ids == ids
+    assert "nope" in ctx.sent[-1].content
+
+    ctx = FakeCtx(member, guild, channel)
+    await showcase.commands["remove"].callback(cog, ctx, card_ids=f"{ids[0]},{ids[2]}")
+    assert (await cog._member_state(member)).showcase_card_ids == [ids[1]]
+
+    ctx = FakeCtx(member, guild, channel)
+    await showcase.commands["remove"].callback(cog, ctx, card_ids="abc")
+    assert "card IDs" in ctx.sent[-1].content

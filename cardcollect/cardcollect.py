@@ -22,6 +22,7 @@ import io
 import json
 import logging
 import random
+import re
 import time
 from collections import Counter
 from datetime import datetime
@@ -1198,25 +1199,50 @@ class CardCollect(commands.Cog):
         name = "showcase.gif" if imagegen.is_gif(showcase_img) else "showcase.png"
         await ctx.send(content=caption, file=discord.File(showcase_img, filename=name))
 
+    async def _showcase_batch(self, ctx: commands.Context, raw: str, adding: bool) -> None:
+        """Shared body of `.card showcase add|remove`: one or many ids, comma or space separated."""
+        ids, bad = [], []
+        for part in re.split(r"[,\s]+", raw.strip()):
+            if not part:
+                continue
+            part = part.lstrip("#")
+            if part.isdigit():
+                if int(part) not in ids:
+                    ids.append(int(part))
+            else:
+                bad.append(part)
+        if not ids:
+            verb = "add" if adding else "remove"
+            await ctx.send(f"Give me card IDs, e.g. `.card showcase {verb} 111,123,167`.")
+            return
+        if len(ids) > 20:
+            await ctx.send("That's a lot -- 20 cards at a time at most.")
+            return
+        lines = []
+        for card_id in ids:
+            state = await self._member_state(ctx.author)
+            on_it = card_id in state.showcase_card_ids
+            if adding and on_it:
+                lines.append(f"`{card_id}`: already in your showcase.")
+            elif not adding and not on_it:
+                lines.append(f"`{card_id}`: isn't in your showcase.")
+            else:
+                lines.append(f"`{card_id}`: {await self.toggle_showcase(ctx.guild, ctx.author, card_id)}")
+        if bad:
+            lines.append("Skipped (not card IDs): " + ", ".join(f"`{b}`" for b in bad[:10]))
+        await ctx.send("\n".join(lines)[:1900], allowed_mentions=discord.AllowedMentions.none())
+
     @card_showcase.command(name="add")
     @commands.guild_only()
-    async def card_showcase_add(self, ctx: commands.Context, card_id: int):
-        """Put a card you own in your showcase: `.card showcase add <id>`."""
-        state = await self._member_state(ctx.author)
-        if card_id in state.showcase_card_ids:
-            await ctx.send(f"Card `{card_id}` is already in your showcase.")
-            return
-        await ctx.send(await self.toggle_showcase(ctx.guild, ctx.author, card_id))
+    async def card_showcase_add(self, ctx: commands.Context, *, card_ids: str):
+        """Put cards you own in your showcase: `.card showcase add 111` or `add 111,123,167`."""
+        await self._showcase_batch(ctx, card_ids, adding=True)
 
     @card_showcase.command(name="remove")
     @commands.guild_only()
-    async def card_showcase_remove(self, ctx: commands.Context, card_id: int):
-        """Take a card out of your showcase: `.card showcase remove <id>`."""
-        state = await self._member_state(ctx.author)
-        if card_id not in state.showcase_card_ids:
-            await ctx.send(f"Card `{card_id}` isn't in your showcase.")
-            return
-        await ctx.send(await self.toggle_showcase(ctx.guild, ctx.author, card_id))
+    async def card_showcase_remove(self, ctx: commands.Context, *, card_ids: str):
+        """Take cards out of your showcase: `.card showcase remove 111` or `remove 111,123,167`."""
+        await self._showcase_batch(ctx, card_ids, adding=False)
 
     # -- find: search the pool, open a card -------------------------------
 
