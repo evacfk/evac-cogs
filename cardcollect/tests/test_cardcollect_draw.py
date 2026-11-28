@@ -754,7 +754,7 @@ def test_the_retired_commands_are_gone_and_the_new_aliases_exist(cog):
     for kept in ("find", "sell", "daily", "give", "trade", "leaderboard", "showcase", "settings", "addcard",
                  "importseries", "diagnostics"):
         assert kept in commands, kept
-    assert not set(commands["showcase"].commands) & {"add", "remove"}  # the showcase button on `.card find` does this
+    assert set(commands["showcase"].commands) >= {"add", "remove"}  # typed alternative to the `.card find` button
     assert set(commands["find"].aliases) >= {"search", "info", "show", "pool", "poolsearch"}
 
 

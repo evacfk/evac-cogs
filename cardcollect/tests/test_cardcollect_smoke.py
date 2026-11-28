@@ -1520,3 +1520,49 @@ async def test_skip_ranges_work_and_bad_ranges_are_reported(cog):
     await modal.on_submit(submit)
     assert msg.view.preview.skips == {3, 4, 5, 9}  # 4, 5, 6 and 10 are ranks 3, 4, 5 and 9
     assert "longer than the list" in submit.followups[-1][0]
+
+
+@pytest.mark.asyncio
+async def test_showcase_add_and_remove_commands_change_the_showcase(cog):
+    guild = FakeGuild(30)
+    admin = FakeMember(300, guild)
+    member = FakeMember(301, guild)
+    guild.members = {300: admin, 301: member}
+    channel = FakeChannel(3000, guild)
+
+    ctx = FakeCtx(admin, guild, channel, attachments=[FakeAttachment(fake_art_bytes((50, 50, 50)))])
+    await cog.card.commands["addcard"].callback(cog, ctx, "rare", name_and_series="Shown | S")
+    pool = await cog.config.guild(guild).pool()
+    card_id = int(next(iter(pool)))
+
+    from cardcollect.models import MemberState
+
+    await cog._save_member_state(member, MemberState(collection=[card_id]))
+    showcase = cog.card.commands["showcase"]
+
+    ctx = FakeCtx(member, guild, channel)
+    await showcase.commands["add"].callback(cog, ctx, card_id)
+    assert (await cog._member_state(member)).showcase_card_ids == [card_id]
+    assert "Added" in ctx.sent[-1].content
+
+    ctx = FakeCtx(member, guild, channel)
+    await showcase.commands["add"].callback(cog, ctx, card_id)  # already there: must not toggle it off
+    assert (await cog._member_state(member)).showcase_card_ids == [card_id]
+    assert "already" in ctx.sent[-1].content
+
+    ctx = FakeCtx(member, guild, channel)
+    await showcase.commands["remove"].callback(cog, ctx, card_id)
+    assert (await cog._member_state(member)).showcase_card_ids == []
+    assert "Removed" in ctx.sent[-1].content
+
+    ctx = FakeCtx(member, guild, channel)
+    await showcase.commands["remove"].callback(cog, ctx, card_id)  # not there: must not add it
+    assert (await cog._member_state(member)).showcase_card_ids == []
+    assert "isn't in your showcase" in ctx.sent[-1].content
+
+    other = FakeMember(302, guild)
+    guild.members[302] = other
+    ctx = FakeCtx(other, guild, channel)
+    await showcase.commands["add"].callback(cog, ctx, card_id)  # doesn't own it
+    assert (await cog._member_state(other)).showcase_card_ids == []
+    assert "don't own" in ctx.sent[-1].content

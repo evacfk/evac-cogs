@@ -1149,7 +1149,8 @@ class CardCollect(commands.Cog):
     async def card_showcase(self, ctx: commands.Context, member: Optional[discord.Member] = None):
         """View your showcase slots (shown larger, up top, in your gallery),
         or another member's with `.card showcase @member`.
-        Add or remove a card with the showcase button on its `.card find` page."""
+        Add or remove a card with `.card showcase add <id>` / `.card showcase remove <id>`,
+        or the showcase button on its `.card find` page."""
         target = member or ctx.author
         state = await self._member_state(target)
         whose = "Your" if target.id == ctx.author.id else f"{target.display_name}'s"
@@ -1196,6 +1197,26 @@ class CardCollect(commands.Cog):
         )
         name = "showcase.gif" if imagegen.is_gif(showcase_img) else "showcase.png"
         await ctx.send(content=caption, file=discord.File(showcase_img, filename=name))
+
+    @card_showcase.command(name="add")
+    @commands.guild_only()
+    async def card_showcase_add(self, ctx: commands.Context, card_id: int):
+        """Put a card you own in your showcase: `.card showcase add <id>`."""
+        state = await self._member_state(ctx.author)
+        if card_id in state.showcase_card_ids:
+            await ctx.send(f"Card `{card_id}` is already in your showcase.")
+            return
+        await ctx.send(await self.toggle_showcase(ctx.guild, ctx.author, card_id))
+
+    @card_showcase.command(name="remove")
+    @commands.guild_only()
+    async def card_showcase_remove(self, ctx: commands.Context, card_id: int):
+        """Take a card out of your showcase: `.card showcase remove <id>`."""
+        state = await self._member_state(ctx.author)
+        if card_id not in state.showcase_card_ids:
+            await ctx.send(f"Card `{card_id}` isn't in your showcase.")
+            return
+        await ctx.send(await self.toggle_showcase(ctx.guild, ctx.author, card_id))
 
     # -- find: search the pool, open a card -------------------------------
 
