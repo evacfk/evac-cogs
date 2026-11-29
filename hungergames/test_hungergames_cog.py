@@ -10,11 +10,13 @@ It does NOT prove live Discord behaviour: real buttons and selects, ephemeral ti
 pins, persistent views after a real restart, or the bank against the live currency.
 """
 import importlib
+import random
 import sys
 import types
 
 from datetime import datetime
 
+import discord
 import pytest
 
 from hungergames import _testkit as tk
@@ -702,3 +704,49 @@ async def test_each_broadcast_gets_its_own_time_target_normal_feast_and_finale(m
     await run_until(cog, guild, SUNDAY + 57 * H, SUNDAY + 6 * 24 * H + 12 * H, step=45)
     assert len(targets) == 5 and targets[-1] == FINALE_SECONDS      # four nights and the Finale
     assert targets.count(FEAST_SECONDS) == 1 and set(targets) <= {BROADCAST_SECONDS, FEAST_SECONDS, FINALE_SECONDS}
+
+
+async def test_recap_card_shows_what_was_spent_but_not_what_was_burned(mod):
+    ed = mod.engine.new_edition(1, mod.engine.test_schedule(0), test=False, channel_id=1, rng=random.Random(1))
+    for i in range(3):
+        ed["roster"][str(i)] = mod.engine.new_tribute(f"T{i}", "drafted")
+    ed["ledger"] = [{"sponsor": "900", "tribute": "0", "item": "water", "price": 1000,
+                     "day": "2026-11-24", "ts": 0.0, "used": False}]
+    card = mod.embeds.recap_embed(ed, mod.engine.recap(ed), "wondercoin")
+    capitol = next(f.value for f in card.fields if f.name == "The Capitol")
+    assert "1,000 wondercoin spent" in capitol
+    assert "burned" not in " ".join(f.value for f in card.fields)
+
+
+async def test_the_pinned_a_message_notice_is_deleted_for_our_pins_only(mod):
+    cog, guild, people, _ = world(mod, members=5)
+    cog.bot.user = types.SimpleNamespace(id=999)
+    channel = ch(guild)
+    ours = await channel.send("the Victor card")
+    await cog._pin(channel, ours, {"messages": {}})
+    theirs = await channel.send("a mod pinned this")
+
+    def notice(pinned, author=999, kind=discord.MessageType.pins_add):
+        m = tk.FakeMessage(channel, "")
+        m.type, m.reference, m.author = kind, types.SimpleNamespace(message_id=pinned.id), types.SimpleNamespace(id=author)
+        return m
+
+    for skipped in (notice(theirs), notice(ours, author=42), notice(ours, kind=discord.MessageType.default)):
+        await cog.on_message(skipped)
+        assert not skipped.deleted                                # not ours, not Hana's, or not a pin notice
+    ours_note = notice(ours)
+    await cog.on_message(ours_note)
+    assert ours_note.deleted
+
+
+async def test_the_signup_message_pin_notice_is_deleted_too(mod):
+    cog, guild, people, _ = world(mod, members=5)
+    cog.bot.user = types.SimpleNamespace(id=999)
+    cog._now = lambda: SUNDAY - 2 * 24 * H
+    await cog._act_signup(guild, people[0], None)
+    posted = next(m for m in ch(guild).sent if m.embed is not None)
+    note = tk.FakeMessage(ch(guild), "")
+    note.type, note.reference, note.author = (discord.MessageType.pins_add, types.SimpleNamespace(message_id=posted.id),
+                                              types.SimpleNamespace(id=999))
+    await cog.on_message(note)
+    assert note.deleted

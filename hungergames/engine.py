@@ -458,7 +458,8 @@ class Arena:
     def kill(self, victim: str, killers=(), phase: str = ""):
         t = self.roster[victim]
         t["alive"] = False
-        t["death"] = {"broadcast": self.ed["broadcasts_done"] + 1, "by": list(killers), "phase": phase}
+        t["death"] = {"broadcast": self.ed["broadcasts_done"] + 1, "by": list(killers), "phase": phase,
+                      "seq": sum(1 for x in self.roster.values() if not x["alive"])}   # cannon order, for the Runner-Up
         for k in killers:
             if k in self.roster:
                 self.roster[k]["kills"] += 1
@@ -1045,6 +1046,38 @@ def awards(ed: dict) -> dict:
     if spent:
         top = max(spent, key=lambda u: spent[u])
         out["top_patron"] = (top, spent[top])
+        backed: dict = {}
+        for row in ed["ledger"]:
+            backed.setdefault(row["sponsor"], set()).add(row["tribute"])
+        wide = max(backed, key=lambda u: (len(backed[u]), spent[u]))
+        if len(backed[wide]) >= 2:
+            out["spread"] = (wide, len(backed[wide]))
+    cheered: dict = {}
+    for voters in ed["cheers"].values():
+        for v in set(voters):
+            cheered[v] = cheered.get(v, 0) + 1
+    if cheered:
+        loud = max(cheered, key=lambda u: cheered[u])
+        if cheered[loud] >= 2:
+            out["loudest_fan"] = (loud, cheered[loud])
+    if roster:
+        c = max(roster, key=lambda u: (roster[u]["score"], roster[u].get("total", 0)))
+        if roster[c]["score"]:
+            out["top_class"] = (c, roster[c]["score"])
+        fallen = [u for u in roster if not roster[u]["alive"]]
+        paid = [u for u in fallen if roster[u]["parachutes"]]
+        if paid:
+            pit = max(paid, key=lambda u: (roster[u]["parachutes"], -(roster[u].get("death") or {}).get("broadcast", 0)))
+            out["money_pit"] = (pit, roster[pit]["parachutes"])
+        if fallen:
+            def order(u):
+                d = roster[u].get("death") or {}
+                return d.get("broadcast", 0), d.get("seq", 0)
+            last = max(fallen, key=order)
+            out["runner_up"] = (last, order(last)[0])
+        victor = ed.get("victor")
+        if victor in roster and not roster[victor]["kills"]:
+            out["pacifist"] = (victor, 0)
     return out
 
 

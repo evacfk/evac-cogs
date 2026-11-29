@@ -497,3 +497,91 @@ def test_recap_counts_cannons_kills_and_names_an_underdog():
     assert 1 <= night <= 5 and n >= 1
     assert r["underdog"] is None or ed["roster"][r["underdog"]]["score"] < sorted(
         t["score"] for t in ed["roster"].values())[6]
+
+
+# ---------------------------------------------------------------- finale awards
+
+def _awards_edition(scores=((("A"), 3), ("B", 9), ("C", 6), ("D", 4))):
+    ed = engine.new_edition(1, engine.test_schedule(0), test=True, channel_id=1, rng=random.Random(1))
+    for i, (name, score) in enumerate(scores):
+        t = engine.new_tribute(name, "drafted")
+        t["score"] = score
+        ed["roster"][str(i)] = t
+    return ed
+
+
+def _fall(ed, uid, broadcast, seq=0, parachutes=0):
+    t = ed["roster"][uid]
+    t["alive"], t["parachutes"] = False, parachutes
+    t["death"] = {"broadcast": broadcast, "by": [], "phase": "night"}
+    if seq:
+        t["death"]["seq"] = seq
+
+
+def _row(sponsor, tribute, price=100):
+    return {"sponsor": sponsor, "tribute": tribute, "item": "water", "price": price,
+            "day": "2026-11-24", "ts": 0.0, "used": False}
+
+
+def test_top_of_the_class_is_the_best_training_score():
+    assert engine.awards(_awards_edition())["top_class"] == ("1", 9)
+    assert "top_class" not in engine.awards(_awards_edition(scores=(("A", 0), ("B", 0))))
+
+
+def test_money_pit_is_the_fallen_tribute_with_the_most_parachutes():
+    ed = _awards_edition()
+    ed["roster"]["1"]["parachutes"] = 9                         # still alive: not a money pit
+    _fall(ed, "2", 2, parachutes=4)
+    _fall(ed, "3", 3, parachutes=2)
+    assert engine.awards(ed)["money_pit"] == ("2", 4)
+    quiet = _awards_edition()
+    _fall(quiet, "2", 2)
+    assert "money_pit" not in engine.awards(quiet)
+
+
+def test_spread_the_love_counts_different_tributes_backed_not_coins():
+    ed = _awards_edition()
+    ed["ledger"] = [_row("900", "0"), _row("900", "1"), _row("900", "2"), _row("901", "0", 5000)]
+    a = engine.awards(ed)
+    assert a["spread"] == ("900", 3) and a["top_patron"] == ("901", 5000)
+    lone = _awards_edition()
+    lone["ledger"] = [_row("900", "0"), _row("901", "1")]
+    assert "spread" not in engine.awards(lone)                  # backing one tribute is not spreading anything
+
+
+def test_loudest_fan_is_the_spectator_who_cheered_the_most_tributes():
+    ed = _awards_edition()
+    ed["cheers"] = {"0": ["900", "901"], "1": ["900"]}
+    assert engine.awards(ed)["loudest_fan"] == ("900", 2)
+    ed["cheers"] = {"0": ["900"]}
+    assert "loudest_fan" not in engine.awards(ed)
+
+
+def test_runner_up_is_the_last_to_fall_and_seq_breaks_a_same_night_tie():
+    ed = _awards_edition()
+    _fall(ed, "0", 2, seq=1)
+    _fall(ed, "2", 5, seq=3)
+    _fall(ed, "3", 5, seq=2)
+    assert engine.awards(ed)["runner_up"] == ("2", 5)           # same broadcast: the later cannon
+    assert "runner_up" not in engine.awards(_awards_edition())
+
+
+def test_pacifist_only_when_the_victor_never_killed():
+    ed = _awards_edition()
+    ed["victor"] = "1"
+    assert engine.awards(ed)["pacifist"] == ("1", 0)
+    ed["roster"]["1"]["kills"] = 1
+    assert "pacifist" not in engine.awards(ed)
+    ed["victor"] = None
+    assert "pacifist" not in engine.awards(ed)
+
+
+def test_every_death_gets_a_unique_seq_and_awards_never_crash():
+    for seed in range(60):
+        ed, rng = make_edition(10, seed)
+        for _ in range(5):
+            engine.run_broadcast(ed, POOL, rng)
+        dead = [t for t in ed["roster"].values() if not t["alive"]]
+        assert sorted(t["death"]["seq"] for t in dead) == list(range(1, len(dead) + 1))
+        a = engine.awards(ed)
+        assert not ed["roster"][a["runner_up"][0]]["alive"]

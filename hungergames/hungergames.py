@@ -56,6 +56,7 @@ class HungerGames(commands.Cog):
         self.pool = content.load_events()
         self.ciphers = content.load_ciphers()
         self._sessions: dict = {}
+        self._pins: set = set()   # messages we pinned: Discord's "pinned a message" notice for them gets deleted
         self.views = ui.persistent_views(self)
         if hasattr(bot, "add_view"):
             for view in self.views:
@@ -193,11 +194,27 @@ class HungerGames(commands.Cog):
                 await channel.get_partial_message(old).unpin()
             except _DISCORD_ERRORS:
                 pass
+        self._pins.add(message.id)   # before pinning: the notice can beat the API reply
         try:
             await message.pin()
             ed["messages"]["pinned"] = message.id
         except _DISCORD_ERRORS:
+            self._pins.discard(message.id)
             log.warning("hungergames: could not pin (needs Manage Messages)")
+
+    @commands.Cog.listener()
+    async def on_message(self, message):
+        """Delete the system line Discord posts when we pin: "Hana pinned a message to this channel"."""
+        if not self._pins or message.type != discord.MessageType.pins_add:
+            return
+        pinned = getattr(getattr(message, "reference", None), "message_id", None)
+        if pinned not in self._pins or message.author.id != self.bot.user.id:
+            return
+        self._pins.discard(pinned)
+        try:
+            await message.delete()
+        except _DISCORD_ERRORS:
+            log.debug("hungergames: could not delete a pin notice", exc_info=True)
 
     async def _unpin_last_crown(self, guild):
         """The last edition's Victor card stays pinned all week; the next Reaping takes its place."""
@@ -714,9 +731,7 @@ class HungerGames(commands.Cog):
         await self._pin(channel, msg, ed)
         if msg is not None and channel is not None and not ed.get("test"):
             await self.config.guild(guild).last_crown.set({"channel": channel.id, "message": msg.id})
-        report = engine.edition_report(ed)
-        await self._send(channel, embed=embeds.recap_embed(ed, engine.recap(ed), currency, report["burned"],
-                                                           test=bool(ed.get("test"))))
+        await self._send(channel, embed=embeds.recap_embed(ed, engine.recap(ed), currency, test=bool(ed.get("test"))))
         await self._teaser(guild, s, ed, f"🏆 {self._mention(ed, uid)} won **{engine.edition_title(ed)}**! "
                                          f"See the Crowning in {channel.mention if channel else 'the Hunger Games channel'}.")
         if ed.get("test"):
@@ -1491,9 +1506,11 @@ class HungerGames(commands.Cog):
         if msg is None:
             raise PanelError(f"I couldn't post in {channel.mention}. Check my Send Messages and Embed Links permissions.")
         await self.config.guild(guild).signup_message_id.set(msg.id)
+        self._pins.add(msg.id)
         try:
             await msg.pin()
         except _DISCORD_ERRORS:
+            self._pins.discard(msg.id)
             return f"Posted in {channel.mention}, but I couldn't pin it (needs Manage Messages). Pin it by hand."
         return f"Posted and pinned in {channel.mention}."
 

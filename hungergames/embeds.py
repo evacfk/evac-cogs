@@ -225,7 +225,7 @@ def board_embed(ed: dict, now: float | None = None) -> "discord.Embed":
     return e
 
 
-def recap_embed(ed: dict, r: dict, currency: str, burned: int = 0, *, test: bool = False) -> "discord.Embed":
+def recap_embed(ed: dict, r: dict, currency: str, *, test: bool = False) -> "discord.Embed":
     """The Games in numbers, posted after the Crowning."""
     roster = ed["roster"]
     e = _embed(f"📊 {engine.edition_title(ed)} — in numbers", "", GOLD)
@@ -240,7 +240,7 @@ def recap_embed(ed: dict, r: dict, currency: str, burned: int = 0, *, test: bool
     if r["parachutes"]:
         value = f"🪂 **{r['parachutes']}** parachutes from **{r['sponsors']}** sponsors"
         if not test:
-            value += f"\n💰 {r['spent']:,} {currency} spent, {burned:,} burned"
+            value += f"\n💰 {r['spent']:,} {currency} spent"
         e.add_field(name="The Capitol", value=value, inline=False)
     e.set_footer(text="See you at the next Reaping, Sunday 10 AM PT.")
     return e
@@ -263,19 +263,26 @@ def crowning_embed(ed: dict, guild, prize: int, currency: str, awards: dict, win
     if wins:
         e.add_field(name="Total wins", value=f"{wins:,}", inline=True)
     e.add_field(name="Sponsors", value=", ".join(f"<@{s}>" for s in sponsors) or "Nobody. A self-made Victor.", inline=False)
-    names = {
-        "most_kills": "🗡️ Most Kills", "darling": "💝 Capitol's Darling", "top_patron": "💰 Top Patron",
-        "fan_favorite": "👏 Fan Favorite",
+    names = {   # key: (label, what goes in the brackets for the award's number)
+        "most_kills": ("🗡️ Most Kills", lambda n: f"{n:,} kills"),
+        "darling": ("💝 Capitol's Darling", lambda n: f"{n:,} parachutes"),
+        "top_patron": ("💰 Top Patron", lambda n: f"{n:,} {currency}"),
+        "fan_favorite": ("👏 Fan Favorite", lambda n: f"{n:,} cheers"),
+        "top_class": ("🎓 Top of the Class", lambda n: f"training score {n}"),
+        "money_pit": ("🪂 Money Pit", lambda n: f"{n:,} parachutes, still fell"),
+        "spread": ("🤝 Spread the Love", lambda n: f"backed {n} tributes"),
+        "loudest_fan": ("📣 Loudest Fan", lambda n: f"cheered {n} tributes"),
+        "runner_up": ("🥈 Runner-Up", lambda n: f"fell in {'the Finale' if n > 4 else f'night {n}'}"),
+        "pacifist": ("🕊️ Pacifist", lambda n: "won without a kill"),
     }
     rows = []
-    for key, label in names.items():
+    for key, (label, say) in names.items():
         if key in awards:
             who, n = awards[key]
             name = ed["roster"][who]["name"] if who in ed["roster"] else f"<@{who}>"
-            suffix = {"most_kills": "kills", "darling": "parachutes", "top_patron": currency, "fan_favorite": "cheers"}[key]
-            rows.append(f"{label}: {name} ({n:,} {suffix})")
+            rows.append(f"{label}: {name} ({say(n)})")
     if rows:
-        e.add_field(name="Awards", value="\n".join(rows), inline=False)
+        e.add_field(name="Awards", value="\n".join(rows)[:1024], inline=False)
     return e
 
 
