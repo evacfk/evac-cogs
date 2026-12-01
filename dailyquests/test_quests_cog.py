@@ -521,6 +521,25 @@ async def test_a_duel_is_offered_only_with_coins_for_the_smallest_wager_and_no_c
     assert (await status())[2] == "on duel cooldown"
 
 
+async def test_a_duel_quest_needs_a_balance_that_covers_the_duel_cogs_quest_floor(world):
+    class Duel:
+        async def quest_floor(self, guild):
+            return 1000
+
+        async def _check_cooldown(self, guild, member):
+            return None
+
+    world.cog._cogs["Duel"] = Duel()
+    world.cog._commands.add("duel")
+    await switch_on(world)
+    m = member(world.guild, 1)
+    conf = await world.cog._q_conf(world.guild)
+    world.balances[1] = 999
+    assert (await world.cog._q_status("duel", m, conf))[2] == "can't cover the smallest wager"
+    world.balances[1] = 1000
+    assert (await world.cog._q_status("duel", m, conf))[0] == QC.OPEN
+
+
 async def test_the_guide_quest_counts_a_real_lookup_through_its_hook(world):
     await switch_on(world, keep_off=[])
     m = member(world.guild, 1)

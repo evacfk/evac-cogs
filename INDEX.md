@@ -13,8 +13,8 @@ Use it to answer "does a cog already cover this?" and "what depends on this cog?
 - **bumpreward** 1.1.0: Currency rewards, streaks, auto reminders and a daily board for Disboard bumps.
 - **cardcollect** 2.19.1: Ambient anime-character card collecting: pick the card you want from each drop and the draw decides.
 - **celebrations** 1.2.1: Birthdays (hoisted role, wondercoin gift, posts), join-anniversary shout-outs and year club roles.
-- **dailyquests** 1.2.1: Daily quests with streak badges, XP and weekly prizes
-- **duel** 1.2.1: 1v1 best-of-3 wagered duels
+- **dailyquests** 1.2.2: Daily quests with streak badges, XP and weekly prizes
+- **duel** 2.0.0: 1v1 best-of-3 wagered duels with moves, side bets and a ladder
 - **gamble** 1.8.0: Per-user gambling threads plus the Wondercasino hub menu.
 - **hungergames** 1.3.0: A weekly Hunger Games: Reaping, training challenges, live arena broadcasts and Wondercoin sponsorship.
 - **lurker** 2.7.0: Auto-hide inactive members behind a Lurker role.
@@ -27,7 +27,7 @@ Use it to answer "does a cog already cover this?" and "what depends on this cog?
 - **tgfeed** tg-v4: Telegram forum group photos/videos -> Discord channels, media only, read-only and throttled.
 - **verdict** 1.7.2: A daily crowd question (pick, then guess the crowd) and Acrophobia, a quick acronym game once a day.
 - **wonderevents** 1.4.2: Movie and game nights: RSVP buttons, Discord scheduled events, votes, reminders and attendance.
-- **wonderland** 1.11.1: The Wonderland guidebook: .wld command guide, server map and mod cheat sheet, plus the intro form and member stats.
+- **wonderland** 1.11.2: The Wonderland guidebook: .wld command guide, server map and mod cheat sheet, plus the intro form and member stats.
 - **wonderpet** 1.3.3: One server pet raised together in #cuddle: daily free care, coin treats, weekly top carers, evolution.
 
 ## Cogs
@@ -61,7 +61,7 @@ Data: Stores per-member bump counts, streak and last bump date.
 v2.19.1 · CardCollect · 7751 lines · 354 tests
 Commands:
 - `.card|cards`: addcard, daily, diagnostics, find, give, importseries, leaderboard, sell, settings, showcase{add, remove}, trade
-Links: called by dailyquests, minigamehub, wonderland
+Links: called by dailyquests, duel, minigamehub, wonderland
 Needs: Pillow · Config scopes: guild, member
 Data: This cog stores, per member, their card collection, showcase cards, wishlist, completed series sets, pending sell tokens and daily-pull streak.
 
@@ -76,7 +76,7 @@ Needs: no extra pip packages · Config scopes: guild, member
 Data: This cog stores each member's birthday (month, day and, only if they provide it, year) and the date they were last celebrated.
 
 ### dailyquests
-v1.2.1 · DailyQuests · 1948 lines · 78 tests
+v1.2.2 · DailyQuests · 1949 lines · 79 tests
 Commands:
 - `.dailyquests`: version
 Links: calls cardcollect, gamble, lurker; optional/external Economy, ExtendedEconomy, Heist, LevelUp; called by gamble, wonderland
@@ -84,11 +84,11 @@ Needs: no extra pip packages · Config scopes: guild, member
 Data: Daily quests store, per member, today's quests and progress, coins and XP earned today, their streak, best streak, full-set count, this week's active days and the last d…
 
 ### duel
-v1.2.1 · Duel · 430 lines · 7 tests
+v2.0.0 · Duel · 1380 lines · 53 tests
 Commands:
 - `.duelset`: version
 - Standalone: `.duel`, `.duelstats`
-Links: called by wonderland
+Links: calls cardcollect; called by wonderland
 Needs: no extra pip packages · Config scopes: guild, member
 
 ### gamble
@@ -191,7 +191,7 @@ Needs: no extra pip packages · Config scopes: guild, member
 Data: This cog stores, per event, the user IDs of members who RSVP'd and how many minutes each member spent in voice while the event ran, plus a staff member's chosen timezone…
 
 ### wonderland
-v1.11.1 · IntroCleanup, IntroForm, MyStats, Wonderland · 3843 lines · 273 tests
+v1.11.2 · IntroCleanup, IntroForm, MyStats, Wonderland · 3849 lines · 273 tests
 Commands:
 - `.introcleanup|ic`: settings, sweep
 - `.introform`: panel, prune, settings

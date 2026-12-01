@@ -73,8 +73,14 @@ PAGES = (
         Entry(".dropcoins <amount> [grab|rain]", "drop your own coins in #cuddle (or use the #wondercasino dropdown); 10% is burned, grab = first click takes it, rain = everyone who clicks in 30 seconds splits it",
               requires=("dropcoins",)),
         Entry(".payouts", "what the slot machine pays", requires=("payouts",)),
-        Entry(".duel @user <bet>", "challenge someone to a best-of-3 duel", requires=("duel",)),
-        Entry(".duelstats [@user]", "a duel record", requires=("duelstats",)),
+        Entry(".duel @user <bet>", "challenge someone to a best-of-3 duel for coins. Each round you both secretly pick a move: "
+              "Card Toss beats Hat Trick, Hat Trick beats Looking Glass, Looking Glass beats Card Toss, and you only get 3 of each. "
+              "The winner takes the pot minus a small house cut. A rematch button appears for the loser", requires=("duel",)),
+        Entry(".duel <bet>", "post an open challenge; the first person to press Accept gets the duel", requires=("duel",)),
+        Entry(".duelstats [@user]", "a duel record, rank and streak. The Season ladder button shows the top 10; the top 3 each month split a prize pot",
+              requires=("duelstats",)),
+        Entry("Duel side bets", "watching a duel? Press a ticket button under it to back a fighter before the first result "
+              "(one bet each, up to the wager); winners split the other side's pool", requires=("duel",)),
         Entry("Pixel Canvas", "the live canvas is pinned in #cuddle (press Open canvas), or pick it in the #wondercasino "
               "dropdown; every paint makes that pixel pricier and the coins are burned", requires=("gamble",)),
     )),

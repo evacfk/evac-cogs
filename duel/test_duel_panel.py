@@ -77,11 +77,11 @@ async def test_panel_shows_current_values_and_saves_through_the_modal():
     modal.boxes["min_bet"]._value, modal.boxes["max_bet"]._value, modal.boxes["cooldown"]._value = "5", "100", "0"
     done = Click(a)
     await modal.on_submit(done)
-    assert (g.min_bet.data, g.max_bet.data, g.cooldown.data) == (5, 100, 0) and "✅" in note(done)
+    assert (g.store["min_bet"], g.store["max_bet"], g.store["cooldown"]) == (5, 100, 0) and "✅" in note(done)
     modal.boxes["max_bet"]._value = "2"
     bad = Click(a)
     await modal.on_submit(bad)
-    assert "⚠" in note(bad) and g.max_bet.data == 100
+    assert "⚠" in note(bad) and g.store["max_bet"] == 100
 
 
 async def test_only_the_opener_with_manage_server_can_use_it():
@@ -91,3 +91,19 @@ async def test_only_the_opener_with_manage_server_can_use_it():
     assert await p.interaction_check(Click(a)) is True
     a.guild_permissions.manage_guild = False
     assert await p.interaction_check(Click(a)) is False
+
+
+async def test_the_economy_tab_edits_the_house_cut():
+    cog, g = make()
+    p, a = await open_it(cog)
+    await p._on_tab(Click(a, ["Economy"]))
+    assert "house cut 5% (prizes 50%, burned 50% of it), quest floor 1,000" in p.build_embed().description
+    await p._on_setting(Click(a, ["economy"]))
+    click = Click(a)
+    await p._on_edit_modal(click)
+    modal = click.response.modal
+    assert [modal.boxes[k].default for k in ("rake_pct", "pot_share", "quest_min_wager")] == ["5", "50", "1000"]
+    modal.boxes["rake_pct"]._value, modal.boxes["pot_share"]._value, modal.boxes["quest_min_wager"]._value = "10", "40", "500"
+    done = Click(a)
+    await modal.on_submit(done)
+    assert (g.store["rake_pct"], g.store["pot_share"], g.store["quest_min_wager"]) == (10, 40, 500) and "\u2705" in note(done)

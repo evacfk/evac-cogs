@@ -562,7 +562,8 @@ class QuestsMixin:
             if cog is None or not self._exists("duel"):
                 return OFF, None, "Duel not loaded"
             from redbot.core import bank
-            lowest = max(1, int(await cog.config.guild(guild).min_bet()))
+            floor = getattr(cog, "quest_floor", None)   # the duel cog's own floor: its minimum wager or its quest minimum
+            lowest = await floor(guild) if floor else max(1, int(await cog.config.guild(guild).min_bet()))
             if await bank.get_balance(member) < lowest:
                 return OFF, None, "can't cover the smallest wager"
             if await cog._check_cooldown(guild, member):

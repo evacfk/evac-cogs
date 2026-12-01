@@ -35,7 +35,7 @@ reports, previews, testing, member commands) stay typed.
 |---|---|---|---|
 | `gamble` | Per-user gambling threads plus the Wondercasino hub menu (`.gamblehub`); hub games can run a command in a reply channel such as #bot-commands (`post` mode). | `.gambleset` | `.gambleset version` |
 | `blackjacktable` | Multiplayer blackjack table with a persistent shoe and card counting. | `.wonderjackset` | `.wonderjackset version` |
-| `duel` | Best-of-3 wagered duels between members. | `.duelset` | `.duelset version` |
+| `duel` | Best-of-3 wagered duels: pick a move each round, open challenges, rematch, side bets, monthly ladder. | `.duelset` | `.duelset version` |
 | `minigamehub` | Config-driven minigame spawner: pet, mathdrop, hunt, lootdrop, reacttowin, boss (pays per hit, bigger bosses need teamwork, a kill can drop a card). `.mgh` is an alias. | `.minigamehub` | `.mgh version` |
 | `puzzle` | Image-reveal puzzle game with an auto-rotating image pool. | `.puzzle` | `.puzzle version` |
 | `cardcollect` | Ambient anime-character card collecting: pick the card you want from a drop, the draw picks winners. Wishlist, series sets, card requests. Needs `Pillow`. | `.card settings` | `.card settings` (version in the panel title) |
