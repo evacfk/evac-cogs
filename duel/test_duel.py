@@ -593,3 +593,21 @@ async def test_usage_numbers_report_what_happened(world):
     await fight(w, via="rematch")
     text = await w.cog._apply_usage(w.channel.guild, None, None)
     assert "3 duels, 2 different players" in text and "1 from open challenges" in text and "1 rematches" in text
+
+
+def test_the_rules_are_a_chart_with_one_line_per_move():
+    lines = engine.RULE_CHART.split("\n")
+    assert len(lines) == 3 and "," not in engine.RULE_CHART
+    for line, move in zip(lines, engine.MOVES):
+        assert engine.MOVE_NAME[move] in line and f"beats  {engine.MOVE_ICON[engine.BEATS[move]]} {engine.MOVE_NAME[engine.BEATS[move]]}" in line
+
+
+async def test_every_pick_screen_carries_the_chart(world):
+    w = world
+    w.round.script = [{1: "toss", 2: "toss"}] + win_for_challenger()
+    await fight(w)
+    edits = [e["embed"] for e in w.channel.sent[0].edits if "embed" in e and e["embed"].title.endswith("choose your move!")]
+    assert len(edits) == 3
+    for embed in edits:
+        assert [f.value for f in embed.fields if f.name == "What beats what"] == [engine.RULE_CHART]
+    assert "What beats what" in [f.name for f in w.channel.sent[0].kwargs["embed"].fields]

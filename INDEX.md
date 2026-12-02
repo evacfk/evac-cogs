@@ -14,7 +14,7 @@ Use it to answer "does a cog already cover this?" and "what depends on this cog?
 - **cardcollect** 2.19.1: Ambient anime-character card collecting: pick the card you want from each drop and the draw decides.
 - **celebrations** 1.2.1: Birthdays (hoisted role, wondercoin gift, posts), join-anniversary shout-outs and year club roles.
 - **dailyquests** 1.2.2: Daily quests with streak badges, XP and weekly prizes
-- **duel** 2.0.0: 1v1 best-of-3 wagered duels with moves, side bets and a ladder
+- **duel** 2.0.1: 1v1 best-of-3 wagered duels with moves, side bets and a ladder
 - **gamble** 1.8.0: Per-user gambling threads plus the Wondercasino hub menu.
 - **hungergames** 1.3.0: A weekly Hunger Games: Reaping, training challenges, live arena broadcasts and Wondercoin sponsorship.
 - **lurker** 2.7.0: Auto-hide inactive members behind a Lurker role.
@@ -84,7 +84,7 @@ Needs: no extra pip packages · Config scopes: guild, member
 Data: Daily quests store, per member, today's quests and progress, coins and XP earned today, their streak, best streak, full-set count, this week's active days and the last d…
 
 ### duel
-v2.0.0 · Duel · 1380 lines · 53 tests
+v2.0.1 · Duel · 1382 lines · 55 tests
 Commands:
 - `.duelset`: version
 - Standalone: `.duel`, `.duelstats`

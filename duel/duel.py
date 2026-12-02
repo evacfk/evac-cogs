@@ -85,7 +85,7 @@ def _parse_amount(text: Optional[str]) -> Optional[int]:
 class Duel(commands.Cog):
     """Wagered best-of-3 duels: pick a move each round, side bets, a monthly ladder."""
 
-    __version__ = "2.0.0"
+    __version__ = "2.0.1"
 
     def __init__(self, bot):
         self.bot = bot
@@ -371,8 +371,10 @@ class Duel(commands.Cog):
                 return "\n".join(
                     f"{p.display_name}: {'❤️' * hearts[p.id]}{'🖤' * (2 - hearts[p.id])}" for p in players)
 
-            def base_embed(title, color, description, show_hands=True):
+            def base_embed(title, color, description, show_hands=True, rules=False):
                 e = discord.Embed(title=title, description=description, color=color)
+                if rules:
+                    e.add_field(name="What beats what", value=engine.RULE_CHART, inline=False)
                 e.add_field(name="Wager", value=f"{humanize_number(amount)} {currency} each", inline=False)
                 e.add_field(name="Hearts", value=hearts_field(), inline=False)
                 if show_hands:
@@ -384,7 +386,7 @@ class Duel(commands.Cog):
 
             msg = await channel.send(embed=base_embed(
                 "⚔️ Duel!", discord.Color.blurple(),
-                weapons_line() + "\n\nBest of 3: first to land 2 hits takes the pot.\n" + engine.RULE_LINE))
+                weapons_line() + "\n\nBest of 3: first to land 2 hits takes the pot.", rules=True))
             bet_view = None
             if side_bets:
                 bet_view = BetView(self, guild, key, players, amount)
@@ -402,8 +404,8 @@ class Duel(commands.Cog):
                     view = RoundView(players, hands)
                     await self._safe_edit(msg, embed=base_embed(
                         f"⚔️ Round {round_num}: choose your move!", discord.Color.orange(),
-                        weapons_line() + f"\n\n{engine.RULE_LINE}\nLock in a move below ({PICK_SECONDS}s). "
-                        "Nothing locked in by then means a random move."), view=view)
+                        weapons_line() + f"\n\nLock in a move below ({PICK_SECONDS}s). "
+                        "Nothing locked in by then means a random move.", rules=True), view=view)
                     await view.wait()
                     picks = dict(view.picks)
                     slow = [p for p in players if p.id not in picks]

@@ -13,9 +13,9 @@ MOVES = ("toss", "glass", "hat")
 MOVE_ICON = {"toss": "\N{PLAYING CARD BLACK JOKER}", "glass": "\N{MIRROR}", "hat": "\N{TOP HAT}"}
 MOVE_NAME = {"toss": "Card Toss", "glass": "Looking Glass", "hat": "Hat Trick"}
 BEATS = {"toss": "hat", "hat": "glass", "glass": "toss"}
-RULE_LINE = ("\N{PLAYING CARD BLACK JOKER} Card Toss beats \N{TOP HAT} Hat Trick, "
-             "\N{TOP HAT} Hat Trick beats \N{MIRROR} Looking Glass, "
-             "\N{MIRROR} Looking Glass beats \N{PLAYING CARD BLACK JOKER} Card Toss.")
+RULE_CHART = "\n".join(
+    f"{MOVE_ICON[m]} **{MOVE_NAME[m]}**  \N{RIGHTWARDS ARROW}  beats  {MOVE_ICON[BEATS[m]]} {MOVE_NAME[BEATS[m]]}"
+    for m in MOVES)
 HAND = 3            # uses of each move per fight; once all nine are spent, fate decides the rest
 HITS_TO_WIN = 2
 
