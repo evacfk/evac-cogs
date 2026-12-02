@@ -18,7 +18,7 @@ from .settings_panel import PanelError, open_panel
 
 log = logging.getLogger("red.evac-cogs.gamble")
 
-COG_VERSION = "1.8.0"
+COG_VERSION = "1.8.1"
 
 # The pixel canvas (canvas_*.py) is built into this cog: no commands of its own. Members open it from the
 # hub's "More…" dropdown (a "canvas" mode entry, handled here instead of resolving a command); mods use
@@ -894,9 +894,19 @@ class GambleThreads(commands.Cog):
             )
             return
         if entry.get("mode") == "canvas":
-            await self._open_canvas(interaction)
-            if from_select:
-                self._schedule_select_reset(guild)
+            try:
+                await self._open_canvas(interaction)
+            except Exception:
+                log.exception("gamble: opening the pixel canvas failed")
+                note = "The canvas hit an error and couldn't open. Try again in a moment, or let a mod know."
+                if interaction.response.is_done():
+                    await interaction.followup.send(note, ephemeral=True)
+                else:
+                    await interaction.response.send_message(note, ephemeral=True)
+            finally:
+                # Always reset, or the dropdown stays on "Pixel Canvas" and picking it again does nothing.
+                if from_select:
+                    self._schedule_select_reset(guild)
             return
         if entry["mode"] == "cog":
             handler = getattr(self.bot.get_cog(entry["cog"]), entry["method"], None)
@@ -1417,7 +1427,14 @@ class GambleThreads(commands.Cog):
         return cog_data_path(self) / f"canvas-{guild.id}.sqlite"
 
     def _canvas(self, guild: discord.Guild) -> CanvasService:
-        """The guild's canvas, created on first use. SQLite in the cog's data path, not Config."""
+        """The guild's canvas, created on first use. SQLite in the cog's data path, not Config.
+
+        Hub and live-message views outlive a cog reload: Discord keeps routing clicks to the view object the
+        old cog instance attached to the message. That old instance's database was closed on unload, so
+        hand over to the currently loaded cog instead of using stale state."""
+        loaded = self.bot.get_cog(type(self).__name__)
+        if loaded is not None and loaded is not self:
+            return loaded._canvas(guild)
         service = self._canvases.get(guild.id)
         if service is None:
             store = canvas_store.CanvasStore(str(self._canvas_path(guild)))

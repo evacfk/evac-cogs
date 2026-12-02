@@ -802,3 +802,50 @@ async def test_the_mod_panel_can_repost_the_live_message(tmp_path, env):
     click = Inter(user(9), guild=guild)
     await view.repost.callback(click)
     assert "Couldn't repost" in click.original[0]["embed"].description
+
+
+# ------------------------------------------------------------------ stale hub views after a cog reload
+
+async def _closed_canvas(tmp_path):
+    """A canvas service the way a reloaded-away cog leaves it: image cached, database closed by cog_unload."""
+    store = CanvasStore(str(tmp_path / "stale.sqlite"))
+
+    async def post(content):
+        pass
+
+    async def not_lurker(m):
+        return False
+
+    svc = CanvasService(store, FakeBank({1: 100_000}), is_lurker=not_lurker, modlog=post)
+    await svc.image()                           # cached, so the next image() never touches the database
+    store.close()
+    return svc
+
+
+def _hub_games(cog):
+    games = {"canvas": {"emoji": "🎨", "label": "Pixel Canvas", "command": "", "mode": "canvas"}}
+    cog.config = SimpleNamespace(guild=lambda g: SimpleNamespace(games=lambda: _async(games)))
+
+
+async def test_a_hub_view_left_over_from_before_a_reload_still_opens_the_canvas(tmp_path, env):
+    stale, guild = make_cog(tmp_path, SimpleNamespace(svc=await _closed_canvas(tmp_path)), [])
+    live, _ = make_cog(tmp_path, env, [])
+    stale.bot = SimpleNamespace(get_cog=lambda name: live if name == "GambleThreads" else None)
+    _hub_games(stale)
+    stale._schedule_select_reset = lambda g: None
+    inter = Inter(user(1), guild=guild)
+    await stale.handle_hub_click(inter, "canvas", from_select=True)
+    assert inter.followups and inter.followups[0]["view"].children[0].label == "Zoom"
+    assert stale._canvas(guild) is env.svc                                  # the Open canvas button resolves the same way
+
+
+async def test_a_canvas_that_fails_to_open_tells_the_member_and_still_resets_the_dropdown(tmp_path):
+    cog, guild = make_cog(tmp_path, SimpleNamespace(svc=await _closed_canvas(tmp_path)), [])
+    _hub_games(cog)
+    resets = []
+    cog._schedule_select_reset = lambda g: resets.append(g)
+    inter = Inter(user(1), guild=guild)
+    await cog.handle_hub_click(inter, "canvas", from_select=True)
+    said = [m["content"] or "" for m in inter.followups + inter.sent]
+    assert any("canvas" in s.lower() for s in said)                         # not silence
+    assert resets == [guild]                                                # so the same entry can be picked again

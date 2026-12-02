@@ -15,7 +15,7 @@ Use it to answer "does a cog already cover this?" and "what depends on this cog?
 - **celebrations** 1.2.1: Birthdays (hoisted role, wondercoin gift, posts), join-anniversary shout-outs and year club roles.
 - **dailyquests** 1.2.2: Daily quests with streak badges, XP and weekly prizes
 - **duel** 2.0.1: 1v1 best-of-3 wagered duels with moves, side bets and a ladder
-- **gamble** 1.8.0: Per-user gambling threads plus the Wondercasino hub menu.
+- **gamble** 1.8.1: Per-user gambling threads plus the Wondercasino hub menu.
 - **hungergames** 1.3.0: A weekly Hunger Games: Reaping, training challenges, live arena broadcasts and Wondercoin sponsorship.
 - **lurker** 2.7.0: Auto-hide inactive members behind a Lurker role.
 - **minigamehub** 1.4.0: Unified, config-driven minigame spawner (pet/mathdrop/hunt/lootdrop/reacttowin/boss).
@@ -92,7 +92,7 @@ Links: calls cardcollect; called by wonderland
 Needs: no extra pip packages · Config scopes: guild, member
 
 ### gamble
-v1.8.0 · GambleThreads · 3381 lines · 132 tests
+v1.8.1 · GambleThreads · 3398 lines · 134 tests
 Commands:
 - `.gamblehub`: addgame, addmodalgame, canvas, listgames, lockdown, notifyrecipient, removegame, setup
 - `.gambleset`: settings, version
