@@ -19,6 +19,16 @@ def test_draw_results_embed_shows_winner_picker_count_and_outcome():
     assert "Fern" in text
 
 
+def test_draw_results_embed_shows_card_ids_and_showcase_hint_only_for_real_wins():
+    cards = {10: Card(10, "A", "S", "common", "10.png")}
+    won = [{"position": 0, "card_id": 10, "pickers": 1, "winner": 5, "outcome": "new", "contested": False, "boosted": False}]
+    wasted = [dict(won[0], pickers=0, winner=None, outcome=None)]
+    real = embeds.draw_results_embed(won, cards, 1).description
+    assert "`#10`" in real and ".card showcase add" in real
+    assert ".card showcase add" not in embeds.draw_results_embed(wasted, cards, 0).description
+    assert ".card showcase add" not in embeds.draw_results_embed(won, cards, 1, is_test=True).description
+
+
 def test_draw_results_embed_test_mode_is_marked_and_red():
     cards = {10: Card(10, "A", "S", "common", "10.png")}
     results = [{"position": 0, "card_id": 10, "pickers": 1, "winner": 5, "outcome": "new", "contested": False, "boosted": False}]

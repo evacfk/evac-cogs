@@ -448,7 +448,7 @@ def draw_results_embed(
             if card.display_series:
                 name += f" ({discord.utils.escape_markdown(card.display_series)[:50]})"
         emoji = RARITY_EMOJI.get(card.rarity, "") if card is not None else ""
-        head = f"{emoji} {name}".strip()
+        head = f"{emoji} {name} `#{result['card_id']}`".strip()
         if result["outcome"] == "error":
             lines.append(f"{head} — couldn't be awarded, please tell an admin")
         elif result["winner"] is None:
@@ -457,6 +457,8 @@ def draw_results_embed(
             tag = "" if is_test else _OUTCOME_TAG.get(result["outcome"], "")
             extra = f" · {tag}" if tag else ""
             lines.append(f"{head} — <@{result['winner']}> ({result['pickers']} picked){extra}")
+    if not is_test and any(r["winner"] is not None for r in results):
+        lines.append("\nShowcase a win: `.card showcase add <ID>` (the number after the card)")
     embed.description = "\n".join(lines)
     if set_lines:
         embed.add_field(name="Sets", value="\n".join(set_lines), inline=False)
