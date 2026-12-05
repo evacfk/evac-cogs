@@ -27,7 +27,7 @@ from .constants import (
     BROADCAST_SECONDS, CANNON_BEAT, CANNON_BUDGET, CHALLENGES, COG_VERSION, CONFIG_IDENTIFIER, DEFAULT_GUILD,
     DEFAULT_MEMBER, DRAW_AT_REAPING, FEAST_SECONDS, FINALE_SECONDS, ITEMS, MAX_TRIBUTES, MIN_MESSAGES_7D, MIN_TRIBUTES,
     NEXT_FLAVOR, POST_GAP, REPORTS_KEPT, SCENE_GAP, STAFF_ROLE_IDS, STRATEGIES, TEST_POST_GAP, TICK_SECONDS,
-    TOPUP_TARGET,
+    TEST_TRAINING_REMINDER_LEAD, TOPUP_TARGET, TRAINING_REMINDER_LEAD,
 )
 from .settings_panel import PanelError, open_panel
 
@@ -352,6 +352,10 @@ class HungerGames(commands.Cog):
             if b is not None:
                 ed["broadcast"] = None
             step = engine.due_step(ed, now)
+            if step is None and self._training_reminder_due(ed, now):
+                ed["training_reminded"] = True
+                await gconf.current.set(ed)   # mark it first: never double-ping after a crash
+                await self._remind_training(guild, ed)
             if step is None:
                 if b is not None:
                     await gconf.current.set(ed)
@@ -457,6 +461,28 @@ class HungerGames(commands.Cog):
             t["challenges"][kind] = {"acc": self.rng.uniform(20, 70), "time": self.rng.uniform(8, 40), "finished": True}
         t["interview"] = {"q": "test", "a": "beep boop", "message_id": None}
         ed["cheers"][uid] = [f"v{i}" for i in range(self.rng.randint(0, 5))]
+
+    def _training_reminder_due(self, ed: dict, now: float) -> bool:
+        if ed.get("training_reminded") or engine.current_phase(ed) != "training":
+            return False
+        close = engine.step_ts(ed["schedule"], "training_close")
+        lead = TEST_TRAINING_REMINDER_LEAD if ed.get("test") else TRAINING_REMINDER_LEAD
+        return close - lead <= now < close
+
+    async def _remind_training(self, guild, ed: dict) -> None:
+        """Ping each tribute with something left to do, in their own training thread (next to the buttons)."""
+        for tid, uid in ed.get("threads", {}).items():
+            t = ed["roster"].get(uid)
+            if t is None or t.get("fake"):
+                continue
+            left = embeds.training_left(t)
+            if not left:
+                continue
+            thread = await self._thread(guild, tid)
+            if thread is None:
+                continue
+            await self._send(thread, embeds.training_reminder(ed, uid, left),
+                             allowed_mentions=discord.AllowedMentions(users=[discord.Object(id=int(uid))]))
 
     async def _step_training_close(self, guild, s, ed, now):
         engine.score_challenges(ed["roster"])

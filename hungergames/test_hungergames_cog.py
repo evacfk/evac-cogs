@@ -750,3 +750,31 @@ async def test_the_signup_message_pin_notice_is_deleted_too(mod):
                                               types.SimpleNamespace(id=999))
     await cog.on_message(note)
     assert note.deleted
+
+
+async def test_training_reminder_pings_only_unfinished_tributes_once(mod):
+    cog, guild, people, _ = world(mod, members=20)
+    await enable(cog, guild)
+    ed = await full_week_to_scores(cog, guild, people)
+    (done_tid, done), (part_tid, part), (idle_tid, idle) = list(ed["threads"].items())[:3]
+    for kind in ("agility", "strength", "endurance", "intellect"):
+        await cog.finish_challenge(guild, int(done), kind, {"acc": 70, "time": 10, "finished": True})
+    current = await cog.config.guild(guild).current()
+    current["roster"][done]["interview"] = {"q": "q", "a": "a", "message_id": None}
+    await cog.config.guild(guild).current.set(current)
+    await cog.finish_challenge(guild, int(part), "agility", {"acc": 70, "time": 10, "finished": True})
+
+    def reminders(tid):
+        return [m.content for m in guild.get_channel(int(tid)).sent if (m.content or "").startswith("⏰")]
+
+    close = dict(ed["schedule"])["training_close"]
+    await cog._tick(guild, now=close - 3601)
+    assert not reminders(idle_tid)
+    await cog._tick(guild, now=close - 3600)
+    await cog._tick(guild, now=close - 1800)
+    assert reminders(done_tid) == []
+    assert len(reminders(idle_tid)) == 1 and f"<@{idle}>" in reminders(idle_tid)[0]
+    assert "Interview" in reminders(idle_tid)[0]
+    assert len(reminders(part_tid)) == 1 and "Interview" in reminders(part_tid)[0]
+    from hungergames.constants import CHALLENGE_LABEL
+    assert CHALLENGE_LABEL["agility"][0] not in reminders(part_tid)[0]

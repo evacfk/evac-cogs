@@ -16,7 +16,7 @@ Use it to answer "does a cog already cover this?" and "what depends on this cog?
 - **dailyquests** 1.2.2: Daily quests with streak badges, XP and weekly prizes
 - **duel** 2.0.1: 1v1 best-of-3 wagered duels with moves, side bets and a ladder
 - **gamble** 1.8.1: Per-user gambling threads plus the Wondercasino hub menu.
-- **hungergames** 1.3.0: A weekly Hunger Games: Reaping, training challenges, live arena broadcasts and Wondercoin sponsorship.
+- **hungergames** 1.4.0: A weekly Hunger Games: Reaping, training challenges, live arena broadcasts and Wondercoin sponsorship.
 - **lurker** 2.7.0: Auto-hide inactive members behind a Lurker role.
 - **minigamehub** 1.4.0: Unified, config-driven minigame spawner (pet/mathdrop/hunt/lootdrop/reacttowin/boss).
 - **puzzle** 1.8.2: Image-reveal puzzle game with an auto-rotating image pool.
@@ -102,7 +102,7 @@ Needs: Pillow · Config scopes: guild
 Data: The pixel canvas stores, per guild in the cog's data folder: every painted pixel (position, colour, the owner's user ID, price, time, and any text up to 100 characters),…
 
 ### hungergames
-v1.3.0 · HungerGames · 4284 lines · 98 tests
+v1.4.0 · HungerGames · 4328 lines · 99 tests
 Commands:
 - `.hg|hungergames`: admin, version
 Links: calls lurker, serverpulse

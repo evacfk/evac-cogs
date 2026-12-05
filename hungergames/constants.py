@@ -1,7 +1,7 @@
 """Config defaults and lookup tables for hungergames. No discord/redbot imports here."""
 from zoneinfo import ZoneInfo
 
-COG_VERSION = "1.3.0"
+COG_VERSION = "1.4.0"
 CONFIG_IDENTIFIER = 0x48474D31
 HOME_TZ = ZoneInfo("America/Los_Angeles")
 
@@ -54,6 +54,10 @@ TEST_SCHEDULE = (
     ("scores", 390), ("broadcast", 480), ("broadcast", 600), ("broadcast", 720), ("broadcast", 840), ("finale", 960),
 )
 BROADCASTS = 4
+
+# seconds before training closes that unfinished tributes are pinged in their own thread
+TRAINING_REMINDER_LEAD = 60 * 60
+TEST_TRAINING_REMINDER_LEAD = 90
 
 PHASE_LABEL = {
     "idle": "Waiting for the next Reaping",

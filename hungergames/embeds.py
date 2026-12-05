@@ -106,6 +106,20 @@ def training_intro(ed: dict, uid: str) -> str:
     )
 
 
+def training_left(tribute: dict) -> list:
+    """Labels of what this tribute hasn't touched. A started challenge counts as used."""
+    left = [f"{CHALLENGE_LABEL[k][1]} {CHALLENGE_LABEL[k][0]}" for k in CHALLENGES if k not in tribute["challenges"]]
+    if not tribute.get("interview"):
+        left.append("🎤 Interview")
+    return left
+
+
+def training_reminder(ed: dict, uid: str, left: list) -> str:
+    close = engine.step_ts(ed["schedule"], "training_close")
+    return (f"⏰ <@{uid}>, training closes {ts(close)} and you still haven't done: {' · '.join(left)}.\n"
+            "Use the buttons at the top of this thread before it's too late.")
+
+
 def challenge_menu_line() -> str:
     return " · ".join(f"{CHALLENGE_LABEL[k][1]} {CHALLENGE_LABEL[k][0]}" for k in CHALLENGES) + " · 🎤 Interview"
 
