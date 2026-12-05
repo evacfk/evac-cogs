@@ -110,6 +110,10 @@ class MemberState:
     sets_claimed: list = field(default_factory=list)  # list[str] of series whose completion bonus was paid
     pack_date: str = ""  # ISO date (Pacific) of the last daily pack opened
     pack_pity: int = 0  # packs opened in a row without an epic or better
+    legendary_pity: int = 0  # own packs in a row without a legendary
+    extra_pack_date: str = ""  # ISO date (Pacific) extra_packs_today counts for
+    extra_packs_today: int = 0
+    extra_packs_total: int = 0  # lifetime, for the buyer count in diagnostics
     finishes: dict = field(default_factory=dict)  # card_id -> finish level (1 holo, 2 prismatic) of the copy they keep
 
     def finish_of(self, card_id: int) -> int:
@@ -131,6 +135,10 @@ class MemberState:
             "sets_claimed": list(self.sets_claimed),
             "pack_date": self.pack_date,
             "pack_pity": self.pack_pity,
+            "legendary_pity": self.legendary_pity,
+            "extra_pack_date": self.extra_pack_date,
+            "extra_packs_today": self.extra_packs_today,
+            "extra_packs_total": self.extra_packs_total,
             "finishes": {str(k): int(v) for k, v in self.finishes.items() if v},
         }
 
@@ -154,6 +162,10 @@ class MemberState:
             sets_claimed=list(data.get("sets_claimed", [])),
             pack_date=data.get("pack_date", "") or "",
             pack_pity=int(data.get("pack_pity", 0) or 0),
+            legendary_pity=int(data.get("legendary_pity", 0) or 0),
+            extra_pack_date=data.get("extra_pack_date", "") or "",
+            extra_packs_today=int(data.get("extra_packs_today", 0) or 0),
+            extra_packs_total=int(data.get("extra_packs_total", 0) or 0),
             finishes={int(k): int(v) for k, v in (data.get("finishes") or {}).items() if v},
         )
 

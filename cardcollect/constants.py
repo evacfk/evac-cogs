@@ -46,6 +46,14 @@ DEFAULT_PACK_PRICE = 30000
 PACK_SIZE = 3
 PACK_PITY_AFTER = 5
 
+# Extra packs: once today's pack is used, a member can buy more for themselves
+# (no gifting, no half price), up to EXTRA_PACK_CAP a Pacific day. Legendary
+# pity: after LEGENDARY_PITY_AFTER of a member's own packs in a row with no
+# legendary, the next one's guaranteed card is legendary (the 20th).
+DEFAULT_EXTRA_PACK_PRICE = 100000
+DEFAULT_EXTRA_PACK_CAP = 3
+LEGENDARY_PITY_AFTER = 19
+
 # Finishes: a personal upgrade on a member's own copy of a card. Level 0 is
 # plain; each level costs duplicates of that card (its sell tokens first, then
 # the tradeable spare) plus wondercoin. Holo is a static foil; Prismatic is
@@ -151,7 +159,7 @@ FIND_GRID_PAGE_SIZE = GALLERY_PAGE_SIZE  # `.card find` picture view: one 4x3 gr
 GALLERY_VIEW_TIMEOUT_SECONDS = 180  # a stale pager after this just stops responding
 
 # bumped on every deploy so `.card version` can confirm the new build is live
-COG_VERSION = "2.20.0"
+COG_VERSION = "2.21.0"
 
 UPLOAD_CANCELLED = "cancelled"  # what wait_for_upload returns when the admin backs out
 UPLOAD_CANCEL_WORDS = ("cancel", "stop", "nevermind", "never mind", "exit", "quit")

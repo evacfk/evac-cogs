@@ -205,7 +205,9 @@ def diagnostics_embed(
         embed.add_field(
             name="Economy",
             value=(f"Packs opened: **{stats.get('packs', 0)}** · Upgrades: **{stats.get('upgrades', 0)}** · "
-                   f"Trades: **{stats.get('trades', 0)}** · Trade-ups: **{stats.get('trade_ups', 0)}**"),
+                   f"Trades: **{stats.get('trades', 0)}** · Trade-ups: **{stats.get('trade_ups', 0)}**\n"
+                   f"Extra packs: **{stats.get('extra_packs', 0)}** · Buyers: **{stats.get('extra_buyers', 0)}** · "
+                   f"Coin burned on extras: **{stats.get('coin_extra_packs', 0):,}**"),
             inline=False,
         )
     if stats and stats.get("find_searches"):

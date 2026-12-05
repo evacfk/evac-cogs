@@ -87,7 +87,7 @@ PAGES = (
     Page("games", "🎮", "Games & Activities", "Things to do when you want to play.", (
         Entry(".fish", "go fishing", requires=("fish",)),
         Entry(".fishinfo [@user]", "your catches and fishing stats", requires=("fishinfo",)),
-        Entry(".card daily", "your free card for today, plus today's pack to open or gift (also the Daily Cards button in #wondercasino)", requires=("card daily",)),
+        Entry(".card daily", "your free card for today, plus today's pack to open or gift, then up to 3 extra packs at 100,000 (legendary guaranteed by your 20th pack without one) (also the Daily Cards button in #wondercasino)", requires=("card daily",)),
         Entry(".card", "your collection, score, series sets and wishlist. Want a ping when a card drops? Press the 🔔 button under any drop",
               requires=("card",)),
         Entry(".card find <name>", "search the pool with pictures (List view button for text): open a card to wishlist it, upgrade it to Holo/Prismatic, see who has a spare",

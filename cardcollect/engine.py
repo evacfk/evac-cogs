@@ -374,12 +374,14 @@ def roll_pack(
     floor: str = "rare",
     rng: Optional[random.Random] = None,
     boosts: Optional[Dict[int, float]] = None,
+    owned: Sequence[int] = (),
 ) -> List[Card]:
     """A daily pack: `size` different cards. All but the last roll with
     `weights` (any rarity); the last is guaranteed `floor` or better, rolled
     with the same weights restricted to those tiers. A tier with no cards left
     falls back to the nearest tier that has some, rarer first. A pool smaller
-    than `size` gives a smaller pack."""
+    than `size` gives a smaller pack. The guaranteed slot picks a card not in
+    `owned` whenever its rolled tier has one; tier odds are unchanged."""
     rng = _rng(rng)
     remaining = list(pool)
     chosen: List[Card] = []
@@ -397,7 +399,10 @@ def roll_pack(
             order = [t for t in order if TIERS.index(t) >= floor_index] + [t for t in order if TIERS.index(t) < floor_index]
         card = None
         for t in order:
-            card = pick_card_for_tier(remaining, t, rng, boosts)
+            if guaranteed and owned:
+                card = pick_card_for_tier([c for c in remaining if c.card_id not in owned], t, rng, boosts)
+            if card is None:
+                card = pick_card_for_tier(remaining, t, rng, boosts)
             if card is not None:
                 break
         if card is None:

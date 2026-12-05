@@ -67,6 +67,11 @@ async def _pack_price_get(cog, guild):
     return {"price": await cog.config.guild(guild).pack_price()}
 
 
+async def _extra_packs_get(cog, guild):
+    conf = cog.config.guild(guild)
+    return {"price": await conf.extra_pack_price(), "cap": await conf.extra_pack_cap()}
+
+
 async def _sell_prices_get(cog, guild):
     prices = await cog.config.guild(guild).sell_prices()
     return {t: int(prices.get(t, 0)) for t in ("common", "rare", "epic", "legendary")}
@@ -167,6 +172,14 @@ def build_specs():
              fields=(Field("price", "Wondercoin per pack (0 = free)", value=lambda v: str(v["price"]), max_length=9),),
              help="Keep it above what a pack's cards sell back for (about 11,000 with the default prices), "
                   "or members can open packs just to sell the duplicates."),
+        Spec("extrapacks", "Extra packs", "Economy", "modal", get=_extra_packs_get,
+             apply=_apply("_apply_extra_packs"),
+             fmt=lambda v, g: (f"{v['cap']} a day at {v['price']:,}" if v["cap"] else "off") if v else "?",
+             button="Edit…",
+             fields=(Field("price", "Wondercoin per extra pack", value=lambda v: str(v["price"]), max_length=9),
+                     Field("cap", "Extra packs per day (0 = off)", value=lambda v: str(v["cap"]), max_length=2)),
+             help="Sold on `.card daily` after today's pack. A legendary is guaranteed by a member's 20th own pack "
+                  "without one."),
         Spec("sellprices", "Sell prices", "Economy", "modal", get=_sell_prices_get,
              apply=_apply("_apply_sell_prices"), fmt=_sell_prices_fmt, button="Edit…",
              fields=tuple(Field(t, f"{t.title()} token sells for", value=lambda v, t=t: str(v[t]), max_length=9)

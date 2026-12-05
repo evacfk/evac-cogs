@@ -1514,18 +1514,20 @@ class PackView(_InvokerView):
 
     reject_text = "That's someone else's pack. Run `.card daily` for your own."
 
-    def __init__(self, cog, member, price: int, reveal_channel=None):
+    def __init__(self, cog, member, price: int, reveal_channel=None, extra: bool = False):
         super().__init__(member.id, 600)
         self.cog = cog
         self.member = member
         self.price = price
+        self.extra = extra
         self.opened = False
         # Where the pack reveal is posted. None means "the channel the confirm button was pressed in" (a typed
         # `.card daily`). Set when this view sits on a private message (the hub's Daily Cards entry), so the
         # reveal still goes to the public channel instead of the hub.
         self.reveal_channel = reveal_channel
         self.button = discord.ui.Button(
-            label=f"Open today's pack · {price:,}" if price else "Open today's pack · free",
+            label=(f"Open {'an extra' if extra else chr(116) + 'oday' + chr(39) + 's'} pack · "
+                   + (f"{price:,}" if price else "free")),
             emoji="\U0001f381",
             style=discord.ButtonStyle.success,
         )
@@ -1533,7 +1535,8 @@ class PackView(_InvokerView):
         self.add_item(self.button)
         self.gift_button = discord.ui.Button(label="Gift it instead", emoji="\U0001f49d", style=discord.ButtonStyle.secondary)
         self.gift_button.callback = self._on_gift
-        self.add_item(self.gift_button)
+        if not extra:  # only today's first pack can be gifted
+            self.add_item(self.gift_button)
 
     async def _on_gift(self, interaction: discord.Interaction):
         if self.opened:
@@ -1552,7 +1555,7 @@ class PackView(_InvokerView):
         confirm = PackConfirmView(self)
         cost = f"**{self.price:,}** wondercoin" if self.price else "nothing today"
         await interaction.response.send_message(
-            f"Open today's pack for {cost}? You get {PACK_SIZE} cards, one guaranteed rare or better.",
+            f"Open {'an extra' if self.extra else 'today' + chr(39) + 's'} pack for {cost}? You get {PACK_SIZE} cards, one guaranteed rare or better.",
             view=confirm,
             ephemeral=True,
         )
@@ -1647,7 +1650,7 @@ class PackConfirmView(discord.ui.View):
         cog, member = self.pack_view.cog, self.pack_view.member
         target = self.pack_view.reveal_channel or interaction.channel
         await interaction.response.defer()
-        result = await cog.open_pack(member.guild, member)
+        result = await cog.open_pack(member.guild, member, expected_price=self.pack_view.price)
         self.stop()
         if isinstance(result, str):
             await interaction.edit_original_response(content=result, view=None)

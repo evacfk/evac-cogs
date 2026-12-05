@@ -49,7 +49,10 @@ from .constants import (
     DEFAULT_DROP_COOLDOWN_SECONDS,
     DEFAULT_DROP_SIZE,
     DEFAULT_DROP_WEIGHTS,
+    DEFAULT_EXTRA_PACK_CAP,
+    DEFAULT_EXTRA_PACK_PRICE,
     DEFAULT_PACK_PRICE,
+    LEGENDARY_PITY_AFTER,
     DEFAULT_SELL_PRICES,
     DEFAULT_TIER_CUTOFFS,
     DEFAULT_UPGRADE_COSTS,
@@ -114,6 +117,8 @@ DEFAULT_GUILD = {
     "next_request_id": 1,
     "packs_enabled": True,
     "pack_price": DEFAULT_PACK_PRICE,
+    "extra_pack_price": DEFAULT_EXTRA_PACK_PRICE,
+    "extra_pack_cap": DEFAULT_EXTRA_PACK_CAP,
     "upgrade_costs": {k: dict(v) for k, v in DEFAULT_UPGRADE_COSTS.items()},
     "featured_enabled": True,
     "featured": {"week": "", "series": "", "history": []},
@@ -134,6 +139,10 @@ DEFAULT_MEMBER = {
     "sets_claimed": [],
     "pack_date": "",
     "pack_pity": 0,
+    "legendary_pity": 0,
+    "extra_pack_date": "",
+    "extra_packs_today": 0,
+    "extra_packs_total": 0,
     "finishes": {},
 }
 
@@ -1348,11 +1357,15 @@ class CardCollect(commands.Cog):
         # the pack offer that follows it are private, and the pack reveal later goes to ctx.channel, not wherever
         # the private message happens to be.
         private = getattr(ctx, "reply_privately", None)
-        pack_view = (views.PackView(self, ctx.author, pack_price, reveal_channel=ctx.channel if private else None)
+        extra_pack = pack_price is not None and await self.next_pack_is_extra(ctx.guild, ctx.author)
+        pack_view = (views.PackView(self, ctx.author, pack_price, reveal_channel=ctx.channel if private else None,
+                                    extra=extra_pack)
                      if pack_price is not None else None)
         extra = {"view": pack_view} if pack_view is not None else {}
         if isinstance(result, str):
-            if pack_view is not None:
+            if extra_pack:
+                result += f"\nExtra packs are available: {pack_price:,} wondercoin each."
+            elif pack_view is not None:
                 result += f"\nToday's pack is still waiting: {PACK_SIZE} cards, one guaranteed rare or better."
             sent = await (private or ctx.send)(result, **extra)
             if pack_view is not None:
@@ -1378,7 +1391,9 @@ class CardCollect(commands.Cog):
             left = DAILY_STREAK_BONUS_EVERY - (streak % DAILY_STREAK_BONUS_EVERY)
             streak_line += f" · bonus pull in {left} day{'s' if left != 1 else ''}"
         lines.append(streak_line)
-        if pack_view is not None:
+        if extra_pack:
+            lines.append(f"\U0001f381 Extra packs are available: {pack_price:,} wondercoin each.")
+        elif pack_view is not None:
             if bonus and pack_price:
                 lines.append(f"\U0001f381 Streak bonus: today's pack is **half price** ({pack_price:,}). "
                              f"{PACK_SIZE} cards, one guaranteed rare or better.")
@@ -1587,16 +1602,26 @@ class CardCollect(commands.Cog):
                 log.exception("cardcollect: picking the featured series failed")
 
     async def pack_offer(self, guild: discord.Guild, member: discord.Member) -> Optional[int]:
-        """The price of today's pack if this member can still buy one, else None
-        (packs off, or already opened today)."""
+        """The price of the next pack this member can buy (today's pack, then
+        the extras), else None (packs off, or today's limit reached)."""
         conf = self.config.guild(guild)
         if not await conf.packs_enabled():
             return None
         state = await self._member_state(member)
         today = engine.today_str(ACTIVITY_TIMEZONE)
         if state.pack_date == today:
-            return None
+            if await self.extra_packs_left(guild, state, today) <= 0:
+                return None
+            return int(await conf.extra_pack_price())
         return self._pack_price_for(int(await conf.pack_price()), state, today)
+
+    async def extra_packs_left(self, guild: discord.Guild, state: MemberState, today: str) -> int:
+        used = state.extra_packs_today if state.extra_pack_date == today else 0
+        return max(0, int(await self.config.guild(guild).extra_pack_cap()) - used)
+
+    async def next_pack_is_extra(self, guild: discord.Guild, member: discord.Member) -> bool:
+        state = await self._member_state(member)
+        return state.pack_date == engine.today_str(ACTIVITY_TIMEZONE)
 
     @staticmethod
     def streak_pack_day(state: MemberState, today: str) -> bool:
@@ -1606,12 +1631,12 @@ class CardCollect(commands.Cog):
     def _pack_price_for(self, price: int, state: MemberState, today: str) -> int:
         return price // 2 if self.streak_pack_day(state, today) else price
 
-    async def open_pack(self, guild: discord.Guild, member: discord.Member):
+    async def open_pack(self, guild: discord.Guild, member: discord.Member, *, expected_price: Optional[int] = None):
         """Buy and open today's pack. Returns an error string, or a dict:
         price, entries [(card, outcome, sell price or None)], set_lines, pity_used
         (the guaranteed card was epic+ because of pity), pity (packs in a row
         without an epic+ after this one)."""
-        return await self._buy_pack(guild, member, member)
+        return await self._buy_pack(guild, member, member, expected_price=expected_price)
 
     async def gift_pack(self, guild: discord.Guild, buyer: discord.Member, recipient: discord.Member):
         """Spend today's pack on someone else: the buyer pays (and uses up their
@@ -1630,7 +1655,7 @@ class CardCollect(commands.Cog):
         return await self._buy_pack(guild, member, member, bonus_price=max(0, int(price)))
 
     async def _buy_pack(self, guild: discord.Guild, buyer: discord.Member, recipient: discord.Member,
-                        *, bonus_price: Optional[int] = None):
+                        *, bonus_price: Optional[int] = None, expected_price: Optional[int] = None):
         conf = self.config.guild(guild)
         if not await conf.packs_enabled():
             return "Packs are turned off right now."
@@ -1639,13 +1664,25 @@ class CardCollect(commands.Cog):
         async with self._get_claim_lock(guild.id):
             today = engine.today_str(ACTIVITY_TIMEZONE)
             buyer_state = await self._member_state(buyer)
-            if buyer_state.pack_date == today and not bonus:
-                return "You've already used today's pack. A new one is available at midnight Pacific."
+            extra = not bonus and buyer_state.pack_date == today
+            if extra:
+                if gift:
+                    return "You've already used today's pack. Only today's first pack can be gifted."
+                if await self.extra_packs_left(guild, buyer_state, today) <= 0:
+                    return "You've already used today's pack and any extras. More at midnight Pacific."
             state = await self._member_state(recipient) if gift else buyer_state
             pool = await self._rollable_pool_cards(guild)
             if not pool:
                 return "The card pool is empty right now, so there's nothing to open."
-            price = bonus_price if bonus else self._pack_price_for(int(await conf.pack_price()), buyer_state, today)
+            if bonus:
+                price = bonus_price
+            elif extra:
+                price = int(await conf.extra_pack_price())
+            else:
+                price = self._pack_price_for(int(await conf.pack_price()), buyer_state, today)
+            if expected_price is not None and price != expected_price:
+                # an old button or confirm: never charge more than what was shown
+                return f"The price changed to **{price:,}** wondercoin. Run `.card daily` again."
             try:
                 if price > 0 and not await bank.can_spend(buyer, price):
                     balance = await bank.get_balance(buyer)
@@ -1655,10 +1692,13 @@ class CardCollect(commands.Cog):
             except ValueError:
                 return f"A pack costs **{price:,}** wondercoin and you don't have enough."
             try:
-                floor = "rare" if (gift or bonus) else engine.pack_floor(state.pack_pity, PACK_PITY_AFTER)
+                own = not (gift or bonus)
+                floor = engine.pack_floor(state.pack_pity, PACK_PITY_AFTER) if own else "rare"
+                if own and state.legendary_pity >= LEGENDARY_PITY_AFTER:
+                    floor = "legendary"
                 cards = engine.roll_pack(
                     pool, await conf.daily_weights(), PACK_SIZE, floor, rng=self._rng,
-                    boosts=await self._roll_boosts(guild),
+                    boosts=await self._roll_boosts(guild), owned=set(state.collection),
                 )
                 sell_prices = await conf.sell_prices()
                 entries, set_lines = [], []
@@ -1672,7 +1712,13 @@ class CardCollect(commands.Cog):
                 if not gift and not bonus:
                     hit = any(engine.is_epic_or_better(c.rarity) for c in cards)
                     state.pack_pity = 0 if hit else state.pack_pity + 1
-                if not bonus:
+                    legend = any(c.rarity == "legendary" for c in cards)
+                    state.legendary_pity = 0 if legend else state.legendary_pity + 1
+                if extra:
+                    used = buyer_state.extra_packs_today if buyer_state.extra_pack_date == today else 0
+                    buyer_state.extra_pack_date, buyer_state.extra_packs_today = today, used + 1
+                    buyer_state.extra_packs_total += 1
+                elif not bonus:
                     buyer_state.pack_date = today
                 await self._save_member_state(buyer, buyer_state)
                 if gift:
@@ -1682,9 +1728,13 @@ class CardCollect(commands.Cog):
                 if price > 0:
                     await bank.deposit_credits(buyer, price)
                 return "Something went wrong opening that pack. You were refunded."
-        await self._bump_stats(guild, packs=1, coin_packs=price, **({"gift_packs": 1} if gift else {}))
+        await self._bump_stats(guild, packs=1, coin_packs=price, **({"gift_packs": 1} if gift else {}),
+                               **({"extra_packs": 1, "coin_extra_packs": price} if extra else {}))
         return {
             "price": price, "entries": entries, "set_lines": set_lines,
+            "extra": extra, "extras_left": await self.extra_packs_left(guild, buyer_state, today),
+            "extra_price": int(await conf.extra_pack_price()),
+            "legendary_pity_used": floor == "legendary", "legendary_pity": 0 if gift else state.legendary_pity,
             "pity_used": floor == "epic", "pity": 0 if gift else state.pack_pity,
             "gifted_by": buyer if gift else None, "bonus": bonus,
         }
@@ -1696,6 +1746,8 @@ class CardCollect(commands.Cog):
             lines = [f"\U0001f381 {giver.mention} gifted {member.mention} a pack!"]
         elif result.get("bonus"):
             lines = [f"\U0001f381 {member.mention} opened a quest pack:"]
+        elif result.get("extra"):
+            lines = [f"\U0001f381 {member.mention} opened an extra pack:"]
         else:
             lines = [f"\U0001f381 {member.mention} opened today's pack:"]
         for card, outcome, sell in result["entries"]:
@@ -1706,12 +1758,21 @@ class CardCollect(commands.Cog):
                          f" · `#{card.card_id}`{tag}")
         if result.get("gifted_by") is not None or result.get("bonus"):
             pass  # pity belongs to a member's own daily packs
+        elif result["legendary_pity_used"]:
+            lines.append(f"\U0001f340 Legendary pity: {LEGENDARY_PITY_AFTER} packs without one, so this one guaranteed it.")
         elif result["pity_used"]:
             lines.append(f"\U0001f340 Pack pity: {PACK_PITY_AFTER} packs without an epic, so this one guaranteed one.")
         elif result["pity"]:
             left = PACK_PITY_AFTER - result["pity"]
             lines.append(f"No epic this time. {left} more pack{'s' if left != 1 else ''} without one and the next is guaranteed.")
         lines.extend(result["set_lines"])
+        if giver is None and not result.get("bonus"):
+            left = LEGENDARY_PITY_AFTER + 1 - result["legendary_pity"]
+            if result["legendary_pity"]:
+                lines.append(f"Legendary guaranteed within {left} pack{'s' if left != 1 else ''}.")
+            if result["extras_left"]:
+                lines.append(f"Extra packs left today: {result['extras_left']} at {result['extra_price']:,} "
+                             "wondercoin (`.card daily`).")
         if any(outcome in ("duplicate", "sell_token") for _c, outcome, _s in result["entries"]):
             state = await self._member_state(member)
             if any(outcome == "sell_token" for _c, outcome, _s in result["entries"]):
@@ -2186,6 +2247,15 @@ class CardCollect(commands.Cog):
         await self.config.guild(guild).pack_price.set(price)
         return f"A daily pack now costs {price:,} wondercoin." if price else "Daily packs are now free."
 
+    async def _apply_extra_packs(self, guild, member, values) -> str:
+        price = self._whole(values, "price", "Price", 0)
+        cap = self._whole(values, "cap", "Per day", 0)
+        await self.config.guild(guild).extra_pack_price.set(price)
+        await self.config.guild(guild).extra_pack_cap.set(cap)
+        if not cap:
+            return "Extra packs are off."
+        return f"Members can buy up to {cap} extra packs a day at {price:,} wondercoin each."
+
     async def _apply_sell_prices(self, guild, member, values) -> str:
         prices = {t: self._whole(values, t, f"{t.title()} price", 0) for t in TIERS}
         await self.config.guild(guild).sell_prices.set(prices)
@@ -2645,7 +2715,10 @@ class CardCollect(commands.Cog):
             suggested_chance = round(min(0.15, max(0.005, target_drops_per_peak_hour / max(peak_hour_count, 1))), 4)
             suggested_cooldown = max(180, int(3600 / max(target_drops_per_peak_hour, 1) / 2))
 
-        stats = await self.config.guild(ctx.guild).stats()
+        stats = dict(await self.config.guild(ctx.guild).stats())
+        stats["extra_buyers"] = sum(
+            1 for d in (await self.config.all_members(ctx.guild)).values() if d.get("extra_packs_total")
+        )
 
         pool_cards = sorted(await self._pool_cards(ctx.guild), key=lambda c: c.card_id)
         by_tier = {t: sum(1 for c in pool_cards if c.rarity == t) for t in TIERS}

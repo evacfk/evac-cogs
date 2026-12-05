@@ -123,6 +123,7 @@ async def test_opening_a_pack_charges_the_price_and_grants_three_cards(cog):
 @pytest.mark.asyncio
 async def test_only_one_pack_a_day(cog):
     guild, _a, member, _c = await setup(cog, 402)
+    await cog.config.guild(guild).extra_pack_cap.set(0)  # no extras: today's pack only
     assert isinstance(await cog.open_pack(guild, member), dict)
     again = await cog.open_pack(guild, member)
     assert isinstance(again, str) and "already used" in again
@@ -208,6 +209,7 @@ class Inter(FakeInteraction):
 @pytest.mark.asyncio
 async def test_daily_reply_carries_the_pack_button_and_opening_posts_the_cards(cog):
     guild, _a, member, channel = await setup(cog, 407)
+    await cog.config.guild(guild).extra_pack_cap.set(0)  # no extras: today's pack only
     ctx = FakeCtx(member, guild, channel)
     await cog.card.commands["daily"].callback(cog, ctx)
     daily_msg = ctx.sent[-1]
@@ -329,6 +331,7 @@ async def test_hub_gifting_a_pack_from_the_private_offer_posts_in_the_public_cha
 @pytest.mark.asyncio
 async def test_hub_already_pulled_with_no_pack_left_is_a_plain_private_note(cog):
     guild, _a, member, channel = await setup(cog, 416)
+    await cog.config.guild(guild).extra_pack_cap.set(0)  # no extras: today's pack only
     await cog.card.commands["daily"].callback(cog, FakeCtx(member, guild, channel))
     assert isinstance(await cog.open_pack(guild, member), dict)  # today's pack is used up
     ctx = FakeCtx(member, guild, channel)
@@ -382,6 +385,7 @@ async def test_sell_prices_are_editable_in_settings_and_apply_to_tokens_already_
 @pytest.mark.asyncio
 async def test_gifting_a_pack_charges_the_buyer_and_gives_the_cards_to_the_recipient(cog):
     guild, _a, member, channel = await setup(cog, 410)
+    await cog.config.guild(guild).extra_pack_cap.set(0)  # no extras: today's pack only
     friend = FakeMember(4109, guild)
     guild.members[friend.id] = friend
     result = await cog.gift_pack(guild, member, friend)
