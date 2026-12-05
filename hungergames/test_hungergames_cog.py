@@ -768,9 +768,9 @@ async def test_training_reminder_pings_only_unfinished_tributes_once(mod):
         return [m.content for m in guild.get_channel(int(tid)).sent if (m.content or "").startswith("⏰")]
 
     close = dict(ed["schedule"])["training_close"]
-    await cog._tick(guild, now=close - 3601)
+    await cog._tick(guild, now=close - 3 * 3600 - 1)
     assert not reminders(idle_tid)
-    await cog._tick(guild, now=close - 3600)
+    await cog._tick(guild, now=close - 3 * 3600)
     await cog._tick(guild, now=close - 1800)
     assert reminders(done_tid) == []
     assert len(reminders(idle_tid)) == 1 and f"<@{idle}>" in reminders(idle_tid)[0]
