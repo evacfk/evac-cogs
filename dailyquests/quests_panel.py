@@ -355,6 +355,9 @@ def build_specs():
         Spec("counting_channel", "Counting quest channel", "Channels", "channel", get=_post_channel_spec("counting")[0],
              apply=_post_channel_spec("counting")[1], fmt=_post_channel_spec("counting")[2], channel_types=("text",),
              clearable=True, help="A number posted here counts (deleted wrong counts don't). Clear = #counting by name."),
+        Spec("qotd_channel", "Question-of-the-day channel", "Channels", "channel", get=_post_channel_spec("qotd")[0],
+             apply=_post_channel_spec("qotd")[1], fmt=_post_channel_spec("qotd")[2], channel_types=("text",),
+             clearable=True, help="A reply of 10+ characters here (or in a thread under it) counts. Clear = #qotd by name."),
         Spec("usage", "Usage by day", "Usage", "collection", get=_usage, item_get=_usage_item, can_add=False,
              help="Opened = unique members. Payday users = members who claimed payday; the share is how many opened quests."),
     ]

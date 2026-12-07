@@ -11,7 +11,10 @@ Tracking. Each quest key has one source, so an action counts once:
            already-answered Verdict and a lost minigame fire the same events).
   command  on_command_completion for third-party commands (`.fish`, LevelUp `.stars`), checked
            against the cog's own state where it keeps one (stars: LevelUp's cooldown stamp).
-  chat     on_message in the chat channel (#cuddle), at most one counted message per 15 seconds.
+  chat     on_message in the chat channel (#cuddle): at most one counted message per 15 seconds, plus the reply
+           quest (replies to different people) and the welcome quest (a reply to or mention of a member who
+           joined in the last 48 hours, by Discord's `joined_at`).
+  post     on_message in a named channel: a selfie (photo), a count (number), a question-of-the-day answer.
 Payday claims (for the "share of Payday users who open quests" number) come from ExtendedEconomy's
 `red_economy_payday_claim` event, which only fires on a real claim.
 """
@@ -22,7 +25,7 @@ import logging
 import re
 import sys
 import time
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 import discord
@@ -174,7 +177,9 @@ class QuestsMixin:
         self._q_chat_full: dict = {}     # (guild, member) -> day the chat quest filled up (stop counting)
         self._q_chat_cache: dict = {}    # guild -> (channel id, expires)
         self._q_live = False             # quests switched on? Gates the guide's Daily Quests line (`@quests`)
-        self._q_post_cache: dict = {}    # guild -> (expires, {channel id: quest key}) for the selfie / counting quests
+        self._q_post_cache: dict = {}    # guild -> (expires, {channel id: quest key}) for the selfie / counting / qotd quests
+        self._q_reply_seen: dict = {}    # (guild, member) -> (day, {member ids replied to}) for the reply quest
+        self._q_new_cache: dict = {}     # guild -> (expires, {ids of members who joined in the last 48h})
 
     async def cog_load(self) -> None:
         await super().cog_load()
@@ -530,7 +535,11 @@ class QuestsMixin:
             if cog is None or not await cog.config.guild(guild).enabled():
                 return OFF, None, "minigames off"
             return ok(guild.get_channel(await cog.config.guild(guild).spawn_channel() or 0), send=True)
-        if key == "chat":
+        if key in ("chat", "reply"):
+            return ok(await self._q_chat_channel(guild, conf), send=True)
+        if key == "welcome":
+            if not (await self._q_newcomers(guild)) - {member.id}:
+                return OFF, None, "no newcomers right now"
             return ok(await self._q_chat_channel(guild, conf), send=True)
         if key in ("fish", "star"):
             quest = Q.BY_KEY[key]
@@ -544,7 +553,7 @@ class QuestsMixin:
             if await bank.get_balance(member) <= 0:
                 return OFF, None, "no coins to bet"
             return ok(await self._q_hub_channel(guild), threads=True)
-        if key in ("selfie", "counting"):
+        if key in ("selfie", "counting", "qotd"):
             return ok(await self._q_post_channel(guild, key, conf), send=True)
         if key in COUNTERS:
             cog = get("Heist")
@@ -978,15 +987,16 @@ class QuestsMixin:
         if guild is None or getattr(author, "bot", True) or not hasattr(author, "roles"):
             return
         await self._q_post_message(message)
-        day = Q.today()
-        key = (guild.id, author.id)
-        if self._q_chat_full.get(key) == day:
-            return
         conf = await self._q_conf(guild)
         if not conf["enabled"]:
             return
         channel = await self._q_chat_channel(guild, conf)
         if channel is None or message.channel.id != channel.id:
+            return
+        await self._q_social_message(message, conf)
+        day = Q.today()
+        key = (guild.id, author.id)
+        if self._q_chat_full.get(key) == day:
             return
         stamp = message.created_at.timestamp()
         if stamp - self._q_chat_last.get(key, 0) < Q.CHAT_GAP_SECONDS:
@@ -996,15 +1006,76 @@ class QuestsMixin:
         if progress is not None and progress >= Q.target_of("chat", conf["targets"]):
             self._q_chat_full[key] = day
 
+    async def _q_newcomers(self, guild) -> set:
+        """Ids of members who joined in the last 48 hours (Discord's own `joined_at`; bots and lurkers left out).
+        Cached for a minute. A member who leaves and rejoins gets a new join date, so they count as new again."""
+        cached = self._q_new_cache.get(guild.id)
+        if cached and cached[0] > time.monotonic():
+            return cached[1]
+        cutoff = datetime.now(timezone.utc) - timedelta(hours=Q.NEWCOMER_HOURS)
+        lurker = await self._lurker_role_id(guild)
+        ids = set()
+        for m in getattr(guild, "members", ()):
+            joined = getattr(m, "joined_at", None)
+            if joined is None or getattr(m, "bot", False):
+                continue
+            if joined.tzinfo is None:
+                joined = joined.replace(tzinfo=timezone.utc)
+            if joined >= cutoff and not (lurker and any(r.id == lurker for r in getattr(m, "roles", ()))):
+                ids.add(m.id)
+        self._q_new_cache[guild.id] = (time.monotonic() + 60, ids)
+        return ids
+
+    async def _q_replied_to(self, message):
+        """The author of the message this one replies to, or None (not a reply, deleted, or not found)."""
+        ref = getattr(message, "reference", None)
+        if ref is None or not getattr(ref, "message_id", None):
+            return None
+        found = getattr(ref, "resolved", None)
+        if found is None:
+            try:
+                found = await message.channel.fetch_message(ref.message_id)
+            except discord.HTTPException:
+                return None
+        return getattr(found, "author", None)
+
+    async def _q_social_message(self, message, conf: dict) -> None:
+        """Reply quest (replies to different people) and welcome quest (a reply to or mention of a newcomer),
+        both in the chat channel."""
+        guild, author = message.guild, message.author
+        day = Q.today()
+        k = (guild.id, author.id)
+        seen = self._q_reply_seen.get(k)
+        if not seen or seen[0] != day:
+            seen = self._q_reply_seen[k] = (day, set())
+        need_reply = len(seen[1]) < Q.target_of("reply", conf["targets"])
+        newcomers = await self._q_newcomers(guild)
+        mentioned = {u.id for u in getattr(message, "mentions", ()) if not getattr(u, "bot", False)}
+        if not newcomers and not need_reply and not mentioned:
+            return
+        replied = await self._q_replied_to(message) if getattr(message, "reference", None) else None
+        replied_id = None if replied is None or getattr(replied, "bot", False) else getattr(replied, "id", None)
+        if replied_id == author.id:
+            replied_id = None
+        if need_reply and replied_id is not None and replied_id not in seen[1]:
+            seen[1].add(replied_id)
+            await self._q_record(author, "reply", 1, source=Q.CHAT)
+        targets = ({replied_id} if replied_id is not None else set()) | mentioned
+        if (targets - {author.id}) & newcomers:
+            await self._q_record(author, "welcome", 1, source=Q.CHAT)
+
     async def _q_post_message(self, message) -> None:
-        """A selfie (a photo) or a count (a number) in its channel. A count that a counting bot deletes within a
-        few seconds (a wrong number) doesn't count."""
+        """A selfie (a photo), a count (a number) or a question-of-the-day answer in its channel (a thread under it
+        counts too). A count that a counting bot deletes within a few seconds (a wrong number) doesn't count."""
         targets = await self._q_post_targets(message.guild)
-        key = targets.get(message.channel.id)
+        key = targets.get(message.channel.id) or targets.get(getattr(message.channel, "parent_id", None))
         if key is None:
             return
         if key == "selfie":
             if not any(str(getattr(a, "content_type", "") or "").startswith("image/") for a in message.attachments):
+                return
+        elif key == "qotd":
+            if len((message.content or "").strip()) < Q.QOTD_MIN_CHARS:
                 return
         elif key == "counting":
             if not re.match(r"^\s*\d[\d,._]*(\s|$)", message.content or ""):

@@ -202,7 +202,9 @@ def world(monkeypatch):
 
 async def switch_on(w, **extra):
     # "guide" needs no other cog, so it is always on offer; the older tests count on a fixed set of three
-    extra["disabled"] = sorted(set(extra.get("disabled", [])) | set(extra.pop("keep_off", ["guide"])))
+    # "reply" counts anyone's reply in #cuddle and is on offer wherever chat is, so it is also off unless asked for
+    allow = set(extra.pop("allow", ()))
+    extra["disabled"] = sorted((set(extra.get("disabled", [])) | set(extra.pop("keep_off", ["guide"])) | {"reply"}) - allow)
     await w.cog._q_set(w.guild, enabled=True, **extra)
 
 
@@ -1034,3 +1036,87 @@ async def test_a_pack_that_cannot_post_falls_back_to_the_private_reply(world, mo
     cmds.send = boom
     private, file = await world.cog._q_open_pack(m, "set")
     assert "bought a pack" in private and "Card A" in private and file == "FILE"
+
+
+# ------------------------------------------------------------------ qotd, reply, welcome
+
+def chat_msg(world, author, mid, *, reply_to=None, mentions=(), content="hi there"):
+    ref = None if reply_to is None else SimpleNamespace(message_id=1000 + mid, resolved=SimpleNamespace(author=reply_to))
+    return SimpleNamespace(guild=world.guild, author=author, channel=world.cuddle, content=content, attachments=[],
+                           id=mid, reference=ref, mentions=list(mentions), created_at=SimpleNamespace(timestamp=lambda: mid * 100.0))
+
+
+async def test_qotd_counts_a_real_answer_in_its_channel_or_a_thread_under_it(world):
+    qotd = Channel(42, "\u2753\u30fbqotd")
+    world.guild._channels[42] = qotd
+    world.guild.text_channels.append(qotd)
+    await switch_on(world, keep_off=[])
+    m = member(world.guild, 1)
+    await world.cog._q_panel_embed(m)
+    state(world, m)["assigned"] = ["qotd", "card", "fish"]
+
+    def msg(channel, content):
+        return SimpleNamespace(guild=world.guild, author=m, channel=channel, content=content, attachments=[], id=1,
+                               created_at=SimpleNamespace(timestamp=lambda: 1.0))
+    await world.cog._q_message(msg(qotd, "lol"))                                       # too short
+    await world.cog._q_message(msg(world.cuddle, "I would absolutely pick the cat"))   # wrong channel
+    assert state(world, m)["progress"].get("qotd", 0) == 0
+    await world.cog._q_message(msg(SimpleNamespace(id=99, parent_id=42), "A thread answer, long enough"))
+    assert state(world, m)["progress"]["qotd"] == 1 and "qotd" in state(world, m)["paid"]
+
+
+async def test_reply_needs_replies_to_different_people_not_yourself_or_bots(world):
+    await switch_on(world, keep_off=["guide"], allow=["reply"])
+    m, a, b, c = (member(world.guild, i) for i in (1, 2, 3, 4))
+    bot = member(world.guild, 5)
+    bot.bot = True
+    await world.cog._q_panel_embed(m)
+    state(world, m)["assigned"] = ["reply", "card", "fish"]
+    for n, target in enumerate((a, a, m, bot, b), start=1):     # a twice, yourself and a bot don't count
+        await world.cog._q_message(chat_msg(world, m, n, reply_to=target))
+    assert state(world, m)["progress"]["reply"] == 2 and "reply" not in state(world, m)["paid"]
+    await world.cog._q_message(chat_msg(world, m, 6, reply_to=c))
+    assert state(world, m)["progress"]["reply"] == 3 and "reply" in state(world, m)["paid"]
+    await world.cog._q_message(chat_msg(world, m, 7))           # a plain message is not a reply
+    assert state(world, m)["progress"]["reply"] == 3
+
+
+async def test_welcome_is_offered_only_with_a_newcomer_and_counts_a_reply_or_mention(world):
+    await switch_on(world, keep_off=["guide"])
+    m = member(world.guild, 1)
+    old = member(world.guild, 2)
+    old.joined_at = datetime.now(timezone.utc) - timedelta(days=10)
+    conf = await world.cog._q_conf(world.guild)
+    assert (await world.cog._q_status("welcome", m, conf))[0] == QC.OFF            # nobody new
+    new = member(world.guild, 3)
+    new.joined_at = datetime.now(timezone.utc) - timedelta(hours=5)
+    world.cog._q_new_cache.clear()
+    assert (await world.cog._q_status("welcome", m, conf))[0] == QC.OPEN
+    assert (await world.cog._q_status("welcome", new, conf))[0] == QC.OFF          # you can't welcome yourself
+    await world.cog._q_panel_embed(m)
+    state(world, m)["assigned"] = ["welcome", "card", "fish"]
+    await world.cog._q_message(chat_msg(world, m, 1, reply_to=old))               # replying to an old member
+    await world.cog._q_message(chat_msg(world, m, 2, mentions=[old]))
+    assert state(world, m)["progress"].get("welcome", 0) == 0
+    await world.cog._q_message(chat_msg(world, new, 3, mentions=[new]))            # the newcomer tagging themselves
+    assert world.cog.config.members.get((GUILD_ID, new.id), {}).get("quests", {}).get("progress", {}).get("welcome", 0) == 0
+    await world.cog._q_message(chat_msg(world, m, 4, mentions=[new]))
+    assert state(world, m)["progress"]["welcome"] == 1 and "welcome" in state(world, m)["paid"]
+
+
+async def test_welcome_counts_a_reply_to_a_newcomers_message_and_skips_lurkers(world):
+    await switch_on(world, keep_off=["guide"])
+    m = member(world.guild, 1)
+    new = member(world.guild, 3)
+    new.joined_at = datetime.now(timezone.utc) - timedelta(hours=47)
+    lurk = member(world.guild, 4, roles=(LURKER,))
+    lurk.joined_at = datetime.now(timezone.utc) - timedelta(hours=1)
+    await world.cog._q_panel_embed(m)
+    state(world, m)["assigned"] = ["welcome", "card", "fish"]
+    await world.cog._q_message(chat_msg(world, m, 1, reply_to=lurk))               # lurkers aren't newcomers
+    assert state(world, m)["progress"].get("welcome", 0) == 0
+    await world.cog._q_message(chat_msg(world, m, 2, reply_to=new))
+    assert state(world, m)["progress"]["welcome"] == 1
+    new.joined_at = datetime.now(timezone.utc) - timedelta(hours=49)               # past 48 hours: no longer new
+    world.cog._q_new_cache.clear()
+    assert new.id not in await world.cog._q_newcomers(world.guild)

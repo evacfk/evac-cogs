@@ -27,6 +27,8 @@ SET_SHARE = 3           # each quest pays 1/3 of the member's payday; a full set
 DEFAULT_MULTIPLIER = 1.0
 MAX_MULTIPLIER = 3.0
 CHAT_GAP_SECONDS = 15   # chat quest: a message within 15s of the last counted one doesn't count
+NEWCOMER_HOURS = 48     # welcome quest: a member who joined this recently is a newcomer (Discord's joined_at)
+QOTD_MIN_CHARS = 10     # qotd quest: an answer shorter than this (a bare emoji, "lol") doesn't count
 STATS_KEEP_DAYS = 60
 REVIEW_DAYS = 21
 LOW_COMPLETION = 0.20   # under this after the review: propose removing the quest
@@ -83,6 +85,9 @@ QUESTS = (
     Quest("canvas", "Paint a canvas pixel", "Pick **Pixel Canvas** in the More… menu in {#wondercasino}.", HOOK),
     Quest("selfie", "Post a selfie in {#selfie}", "Share a photo of yourself in {#selfie}.", POST, channel="selfie"),
     Quest("counting", "Count in {#counting}", "Add the next number in {#counting}.", POST, channel="counting"),
+    Quest("qotd", "Answer the question of the day", "Reply to today's question in {#qotd}.", POST, channel="qotd"),
+    Quest("reply", "Reply to {n} members in {#cuddle}", "Tap Reply on messages from different people (not yourself, not bots).", CHAT, target=3),
+    Quest("welcome", "Welcome a newcomer in {#cuddle}", "Reply to, or @mention, someone who joined in the last 2 days.", CHAT),
     Quest("heist", "Finish a heist", "Run one: `.heist start` in {#bot-commands}. Win or lose, it counts once it ends.", COUNTER),
     Quest("getaway", "Make a clean getaway", "Pull off a heist and don't get caught: `.heist start` in {#bot-commands}.", COUNTER),
     Quest("duel", "Play a duel", "Duel someone with `.duel @them <wager>` (or post `.duel <wager>` for anyone) and see the fight through. The wager has to be big enough to count.", HOOK),
