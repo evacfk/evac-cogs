@@ -1,6 +1,6 @@
 """DailyQuests constants."""
 
-COG_VERSION = "1.2.2"
+COG_VERSION = "1.2.3"
 # The quests used to live inside the Wonderland cog. Red keys saved data by cog name + identifier, so this cog opens
 # Wonderland's own Config scope: every saved setting, stat and member streak carries over with no migration.
 CONFIG_NAME = "Wonderland"

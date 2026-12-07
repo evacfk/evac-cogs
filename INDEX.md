@@ -13,7 +13,7 @@ Use it to answer "does a cog already cover this?" and "what depends on this cog?
 - **bumpreward** 1.1.0: Currency rewards, streaks, auto reminders and a daily board for Disboard bumps.
 - **cardcollect** 2.21.0: Ambient anime-character card collecting: pick the card you want from each drop and the draw decides.
 - **celebrations** 1.2.1: Birthdays (hoisted role, wondercoin gift, posts), join-anniversary shout-outs and year club roles.
-- **dailyquests** 1.2.2: Daily quests with streak badges, XP and weekly prizes
+- **dailyquests** 1.2.3: Daily quests with streak badges, XP and weekly prizes
 - **duel** 2.0.1: 1v1 best-of-3 wagered duels with moves, side bets and a ladder
 - **gamble** 1.8.1: Per-user gambling threads plus the Wondercasino hub menu.
 - **hungergames** 1.4.1: A weekly Hunger Games: Reaping, training challenges, live arena broadcasts and Wondercoin sponsorship.
@@ -76,7 +76,7 @@ Needs: no extra pip packages · Config scopes: guild, member
 Data: This cog stores each member's birthday (month, day and, only if they provide it, year) and the date they were last celebrated.
 
 ### dailyquests
-v1.2.2 · DailyQuests · 1949 lines · 79 tests
+v1.2.3 · DailyQuests · 1949 lines · 80 tests
 Commands:
 - `.dailyquests`: version
 Links: calls cardcollect, gamble, lurker; optional/external Economy, ExtendedEconomy, Heist, LevelUp; called by gamble, wonderland

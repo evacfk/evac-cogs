@@ -267,3 +267,7 @@ def test_a_quest_removed_from_the_pool_drops_out_of_a_set_dealt_before_the_remov
     assert "rsvp" not in Q.BY_KEY and "acro" in Q.BY_KEY
     assert Q.title_of("acro") == "Play Acrophobia"
 
+
+
+def test_fish_quest_is_a_single_cast():
+    assert Q.target_of("fish") == 1 and Q.title_of("fish") == "Catch 1 fish"
