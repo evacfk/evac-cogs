@@ -1901,6 +1901,60 @@ class CardCollect(commands.Cog):
         if nudge:
             await ctx.send(nudge, allowed_mentions=discord.AllowedMentions.none())
 
+    @card.command(name="grant")
+    @commands.guild_only()
+    @commands.admin_or_permissions(manage_guild=True)
+    async def card_grant(self, ctx: commands.Context, member: discord.Member, *, card_arg: str):
+        """Admin: give a member any card from the pool, by name or by number
+        (several: `.card grant @member 810,780`, up to 10). Nothing is taken
+        from anyone. A card they already hold 2 of is skipped."""
+        if member.bot:
+            await ctx.send("Bots don't collect cards.")
+            return
+        card = await self._resolve_card_arg(ctx.guild, card_arg)
+        if card is not None:
+            cards = [card]
+        else:
+            parts = [p.strip().lstrip("#").strip() for p in card_arg.split(",") if p.strip()]
+            if not parts or not all(p.isdigit() for p in parts):
+                await ctx.send("No card matches that. For several cards, use their numbers: `.card grant @member 810,780`.")
+                return
+            if len(parts) > TRADE_MAX_CARDS:
+                await ctx.send(f"At most {TRADE_MAX_CARDS} cards at a time.")
+                return
+            cards = []
+            for part in parts:
+                found = await self._card_by_id(ctx.guild, int(part))
+                if found is None:
+                    await ctx.send(f"There's no card #{part}. Nothing was granted.")
+                    return
+                cards.append(found)
+
+        async with self._get_claim_lock(ctx.guild.id):
+            state = await self._member_state(member)
+            sell_prices = await self.config.guild(ctx.guild).sell_prices()
+            rows, skipped, set_lines = [], [], []
+            for card in cards:
+                # no sell tokens from a grant: that would be minting wondercoin
+                if engine.claim_outcome(state.collection, card.card_id, MAX_COPIES_KEPT) == "sell_token":
+                    skipped.append(card)
+                    continue
+                outcome, _price = self._grant_card(state, card, sell_prices)
+                rows.append((card, outcome))
+                set_done = await self._complete_set(ctx.guild, member, state, card, outcome)
+                if set_done is not None:
+                    set_lines.append(f"\U0001f3c6 {member.mention} completed the **{set_done[0]}** set: +{set_done[1]:,} wondercoin!")
+            await self._save_member_state(member, state)
+
+        if rows:
+            log.info("cardcollect: %s granted cards %s to %s", ctx.author.id, [c.card_id for c, _o in rows], member.id)
+            await ctx.send(embed=embeds.give_many_embed(rows, ctx.author, member, verb="granted"))
+        if skipped:
+            names = ", ".join(f"**{c.name}** `#{c.card_id}`" for c in skipped)
+            await ctx.send(f"Skipped, {member.display_name} already has 2 copies: {names}")
+        for line in set_lines:
+            await ctx.send(line)
+
     # -- trade --------------------------------------------------------------
 
     @card.command(name="trade")

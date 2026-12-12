@@ -157,6 +157,7 @@ PAGES = (
         Entry("{cmds}", "settings panels that sit beside the member command",
               expand=("event settings", "verdict settings", "bumpreward settings", "wonderpet settings", "card settings",
                       "hg admin")),
+        Entry(".card grant @user <card>", "admins: give any card, or several by number", requires=("card grant",)),
         Entry(".wld publish #channel", "post or refresh the guide in a channel"),
         Entry(".wld roomperms [on|off]", "voice room owners' Manage Permissions: status, or switch it"),
         Entry(".dailyquests", "daily quests: on/off switch, rewards, XP weekend, quest pool and usage counts",
