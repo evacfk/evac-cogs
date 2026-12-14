@@ -78,7 +78,8 @@ def make_wrapper(original, bank, record, extensions, state: dict):
 
 
 def is_ours(func) -> bool:
-    return getattr(func, MARKER, None) is not None
+    # a dict, not just "has the attribute": objects like Red's Config values answer to any name
+    return isinstance(getattr(func, MARKER, None), dict)
 
 
 def _is_red_set_balance(value) -> bool:

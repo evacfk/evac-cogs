@@ -565,3 +565,17 @@ def test_the_house_list_leaves_out_cogs_whose_coins_are_not_a_house():
     assert "gamble" not in house and "minigamehub" not in house
     sinks = next(f.value for f in e.fields if f.name == "Sinks, last 7 days")
     assert "**gamble** -102,000" in sinks                              # still visible where it belongs
+
+
+def test_the_importer_scan_survives_objects_that_answer_any_attribute():
+    """Live error on load: a module holding a Red Config Value, which makes up any attribute asked for."""
+    class AnyAttr:
+        def __getattr__(self, name):
+            return AnyAttr()
+
+    def current(member, amount):
+        return amount
+
+    holder = types.ModuleType("holder")
+    holder.conf, holder.set_balance = AnyAttr(), current
+    assert ledger_cog.find_direct_importers(current, {"holder": holder}) == [("holder", "set_balance")]
