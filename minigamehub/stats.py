@@ -25,14 +25,6 @@ async def record_result(config: Config, member, game_key: str, good: bool) -> in
         return entry["streak"]
 
 
-async def add_boss_damage(config: Config, member, amount: int) -> None:
-    if amount <= 0:
-        return
-    current = await config.member(member).boss_damage()
-    await config.member(member).boss_damage.set(current + amount)
-
-
 async def get_member_summary(config: Config, member) -> dict:
     games = await config.member(member).games()
-    boss_damage = await config.member(member).boss_damage()
-    return {"games": games, "boss_damage": boss_damage}
+    return {"games": games}

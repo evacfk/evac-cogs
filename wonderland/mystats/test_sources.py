@@ -63,7 +63,7 @@ async def test_minigames_duel_verdict_bumps_read_member_config():
     ver = types.SimpleNamespace(config=Config(member={"played": 3, "correct": 2}))
     bump = types.SimpleNamespace(config=Config(member={"total_bumps": 7}))
     out = await sources.gather(Bot(MinigameHub=mh, Duel=duel, Verdict=ver, BumpReward=bump), MEMBER)
-    assert out["minigames"] == {"games": {"hunt": {"good": 1}}, "boss_damage": 9}
+    assert out["minigames"] == {"games": {"hunt": {"good": 1}}}
     assert out["duel"]["wins"] == 2
     assert out["verdict"]["correct"] == 2
     assert out["bumps"] == {"total_bumps": 7}

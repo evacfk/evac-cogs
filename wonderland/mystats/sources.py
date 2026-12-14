@@ -16,7 +16,7 @@ async def _minigames(bot, member) -> Optional[dict]:
     if cog is None:
         return None
     data = await cog.config.member(member).all()
-    return {"games": data.get("games") or {}, "boss_damage": data.get("boss_damage", 0)}
+    return {"games": data.get("games") or {}}
 
 
 async def _duel(bot, member) -> Optional[dict]:

@@ -38,9 +38,6 @@ def minigame_lines(data: Optional[dict]) -> list[str]:
         if best > 1:
             text += f" · best streak {best}"
         lines.append(text)
-    damage = _int(data.get("boss_damage"))
-    if damage:
-        lines.append(f"**Boss damage dealt:** {damage:,}")
     return lines
 
 

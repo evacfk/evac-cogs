@@ -182,13 +182,9 @@ async def test_game_toggle_and_save_validation():
     assert (pet["min_frequency"], pet["max_frequency"], pet["reward_range"]) == (600, 1200, [5, 50])
     await cog._apply_game_save(None, None, "pet", {**ok, "reward_min": "", "reward_max": ""})
     assert g.games.data["pet"]["reward_range"] == [5, 50]
-    with pytest.raises(PanelError, match="per tier"):
-        await cog._apply_game_save(None, None, "boss", ok)
-    await cog._apply_game_save(None, None, "boss", {**ok, "reward_min": "", "reward_max": ""})
-    assert g.games.data["boss"]["min_frequency"] == 600
 
 
-async def test_pacing_adaptive_and_tier_settings():
+async def test_pacing_and_adaptive_settings():
     cog, g, _ = make()
     for bad in ({"daily_cap": "0", "taper_start": "70", "taper_floor": "15"},
                 {"daily_cap": "100", "taper_start": "101", "taper_floor": "15"},
@@ -207,20 +203,12 @@ async def test_pacing_adaptive_and_tier_settings():
     ap = g.adaptive_pacing.data
     assert (ap["busy_threshold"], ap["quiet_threshold"], ap["quiet_multiplier"], ap["startup_grace_seconds"]) == (6, 2, 4.0, 300)
     assert ap["enabled"] is False  # untouched by the tuning form
-    tier = {"hp": "10-20", "reward": "5-9", "penalty": "1-2", "weight": "7", "solo_cap": "50"}
-    for bad in ({**tier, "hp": "20-10"}, {**tier, "reward": "abc"}, {**tier, "weight": "x"}, {**tier, "weight": "-1"}, {**tier, "solo_cap": "0"}, {**tier, "solo_cap": "101"}, {**tier, "solo_cap": "x"}):
-        with pytest.raises(PanelError):
-            await cog._apply_tier_save(None, None, "weak", bad)
-    with pytest.raises(PanelError):
-        await cog._apply_tier_save(None, None, "bogus", tier)
-    await cog._apply_tier_save(None, None, "weak", tier)
-    assert g.games.data["boss"]["tiers"]["weak"] == {"hp": [10, 20], "reward": [5, 9], "penalty": [1, 2], "weight": 7, "solo_cap_pct": 50.0}
 
 
 async def test_panel_lists_games_and_edits_one_through_the_form():
     cog, g, _ = make()
     items = await panel_mod._games_get(cog, Guild())
-    assert [i[0] for i in items] == ["pet", "mathdrop", "hunt", "lootdrop", "reacttowin", "boss"]
+    assert [i[0] for i in items] == ["pet", "mathdrop", "hunt", "lootdrop"]
     p, a = await open_it(cog)
     await p._on_setting(Click(a, ["games"]))
     await p._on_item(Click(a, ["mathdrop"]))
@@ -238,19 +226,9 @@ async def test_panel_lists_games_and_edits_one_through_the_form():
     assert g.games.data["mathdrop"]["enabled"] is False
 
 
-async def test_tiers_panel_and_gating():
+async def test_panel_gating():
     cog, g, _ = make()
     p, a = await open_it(cog)
-    await p._on_tab(Click(a, ["Boss tiers"]))
-    await p._on_setting(Click(a, ["tiers"]))
-    await p._on_item(Click(a, ["medium"]))
-    click = Click(a)
-    await p._on_item_edit(click)
-    modal = click.response.modal
-    assert modal.boxes["hp"].default == "400-600" and modal.boxes["weight"].default == "30" and modal.boxes["solo_cap"].default == "60"
-    modal.boxes["weight"]._value = "40"
-    await modal.on_submit(Click(a))
-    assert g.games.data["boss"]["tiers"]["medium"]["weight"] == 40
     assert await p.interaction_check(Click(SimpleNamespace(id=2, guild_permissions=a.guild_permissions))) is False
     assert await p.interaction_check(Click(a)) is True
     a.guild_permissions.manage_guild = False
@@ -262,7 +240,7 @@ def test_removed_setters_are_gone_and_probe_exists():
     for gone in ("toggle", "spacing", "channel", "activitywindow", "pacing"):
         assert gone not in names
     for kept in ("version", "settings", "schedule", "shuffle", "test", "stats", "leaderboard", "huntanimals", "game", "adaptive",
-                 "scenario", "bossscenario", "huntsafe", "diagnostics", "wipedata", "wipestats"):
+                 "scenario", "huntsafe", "diagnostics", "wipedata", "wipestats"):
         assert kept in names
     game = {c.name for c in MinigameHub.minigamehub.get_command("game").commands}
     assert game == {"list", "settings"}

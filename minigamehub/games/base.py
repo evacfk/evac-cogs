@@ -16,7 +16,7 @@ responsible for:
     per-user daily cap/taper applies uniformly across every game type.
   - Accepting a `dry_run` kwarg (default False) and threading it into every
     `pacing.settle_reward` / `pacing.settle_penalty` call, and skipping any
-    `stats.record_result` / `stats.add_boss_damage` call, when set. This is
+    `stats.record_result` call, when set. This is
     what backs `.minigamehub test` -- the mechanic plays out for real (embeds,
     buttons, timing) but no currency or stats actually move. A game whose
     payout happens inside a button callback (not the main `spawn` coroutine)

@@ -27,7 +27,6 @@ from .activity import ActivityTracker, is_channel_active
 from .config_schema import DEFAULT_GUILD, DEFAULT_MEMBER
 from .constants import COG_VERSION, CONFIG_IDENTIFIER, GAME_KEYS, MOD_ROLE_ID, RESET_TIMEZONE, SCHEDULER_TICK_SECONDS
 from .games import GAME_REGISTRY
-from .games import boss as boss_game
 from . import panel as panel_specs
 from .settings_panel import PanelError, open_panel
 from .settings_ui import ConfigView, HuntAnimalsView
@@ -76,7 +75,7 @@ def _stagger(games: dict, now: float, sep: float, reroll=(), mult: float = 1.0) 
       used -- busy is defined as the un-scaled baseline, not a speed-up).
       Only applied to games with their own "adaptive_pacing" flag on
       (defaults True if the field's missing, so a new game type opts in
-      automatically; boss opts out -- see config_schema.py).
+      automatically).
     - Then timers are walked in order and any two closer than `sep` are
       nudged apart, so no two games land on top of each other.
     Mutates `games` in place.
@@ -192,7 +191,7 @@ class MinigameHub(commands.Cog):
     # ------------------------------------------------------------------ #
 
     async def _seed_scenarios(self, guild: discord.Guild) -> None:
-        """Populate lootdrop/boss scenario pools from the built-in seed data
+        """Populate the lootdrop scenario pool from the built-in seed data
         (only if empty -- never clobbers a guild's edits), and backfill any
         game-config field that's been added to config_schema.py since this
         guild was first set up.
@@ -220,10 +219,8 @@ class MinigameHub(commands.Cog):
             offerings.fix_mouse_reaction(games["hunt"])
             if not games["lootdrop"]["scenarios"]:
                 games["lootdrop"]["scenarios"] = copy.deepcopy(scenario_data.SEED_LOOTDROP_SCENARIOS)
-            if not games["boss"]["scenarios"]:
-                games["boss"]["scenarios"] = copy.deepcopy(scenario_data.SEED_BOSS_SCENARIOS)
-            # one-time: move the old default boss numbers to the 2026-11 rebalance (edited tiers are left alone)
-            migrations.upgrade_boss(games["boss"], DEFAULT_GUILD["games"]["boss"])
+            # reacttowin and boss were retired in 2026-12: drop their saved settings so they stop showing up in the schedule
+            migrations.retire_games(games)
         async with self.config.guild(guild).payout_pacing() as pacing_conf:
             migrations.upgrade_pacing(pacing_conf)
         self._seeded_guilds.add(guild.id)
@@ -352,8 +349,8 @@ class MinigameHub(commands.Cog):
         if not enabled_games:
             return
 
-        # Each game type has its own next_spawn -- a long boss cooldown must
-        # not block a short lootdrop cooldown (or vice versa). Only games
+        # Each game type has its own next_spawn -- a long cooldown on one game must
+        # not block a short cooldown on another. Only games
         # that are individually due are eligible this tick.
         now = time.time()
         due_games = [k for k in enabled_games if now >= guild_conf["games"][k].get("next_spawn", 0)]
@@ -469,7 +466,7 @@ class MinigameHub(commands.Cog):
         return f"`{game_key}` is now {state}."
 
     async def _apply_game_save(self, guild, member, game_key, values, picked=None) -> str:
-        """Frequency (minutes) and, for every game except boss, the base reward range."""
+        """Frequency (minutes) and the base reward range."""
         if game_key not in GAME_KEYS:
             raise PanelError("Unknown game.")
         lo_min = self._number(values, "min_minutes", "The shortest wait")
@@ -481,8 +478,6 @@ class MinigameHub(commands.Cog):
         raw_lo = str(values.get("reward_min") or "").strip()
         raw_hi = str(values.get("reward_max") or "").strip()
         if raw_lo or raw_hi:
-            if game_key == "boss":
-                raise PanelError("Boss rewards are per tier: use the Boss tiers section.")
             try:
                 reward = [int(float(raw_lo)), int(float(raw_hi))]
             except ValueError:
@@ -539,33 +534,6 @@ class MinigameHub(commands.Cog):
         return (f"Busy at {busy}+ talkers, quiet at {quiet} or fewer, {multiplier:g}x slower when quiet, "
                 f"{grace:g} min startup grace.")
 
-    async def _apply_tier_save(self, guild, member, tier, values, picked=None) -> str:
-        try:
-            hp = parse_range(str(values.get("hp") or ""))
-            reward = parse_range(str(values.get("reward") or ""))
-            penalty = parse_range(str(values.get("penalty") or ""))
-        except ValueError as exc:
-            raise PanelError(f"Ranges {exc}.")
-        try:
-            weight = int(float(str(values.get("weight") or "").strip()))
-        except ValueError:
-            raise PanelError("The weight needs a whole number.")
-        if weight < 0:
-            raise PanelError("The weight can't be negative.")
-        try:
-            solo = float(str(values.get("solo_cap") or "").strip())
-        except ValueError:
-            raise PanelError("The solo limit needs a number from 1 to 100.")
-        if not 1 <= solo <= 100:
-            raise PanelError("The solo limit is a percentage from 1 to 100 (100 = no limit).")
-        async with self.config.guild(guild).games() as games:
-            if tier not in games["boss"]["tiers"]:
-                raise PanelError("Unknown tier.")
-            games["boss"]["tiers"][tier] = {"hp": list(hp), "reward": list(reward), "penalty": list(penalty),
-                                            "weight": weight, "solo_cap_pct": solo}
-        need = boss_game.min_fighters(solo)
-        return f"Boss tier `{tier}` updated" + (f": at least {need} fighters needed." if need > 1 else ".")
-
     async def _apply_plant_enabled(self, guild, member, on) -> str:
         async with self.config.guild(guild).plant() as p:
             p["enabled"] = bool(on)
@@ -579,35 +547,6 @@ class MinigameHub(commands.Cog):
         async with self.config.guild(guild).plant() as p:
             p["min"], p["max"] = low, high
         return f"Coin drops now run from {low:,} to {high:,}."
-
-    async def _apply_card_enabled(self, guild, member, on) -> str:
-        async with self.config.guild(guild).games() as games:
-            games["boss"]["card_drop"]["enabled"] = bool(on)
-        return "Boss card drops are " + ("on." if on else "off.")
-
-    async def _apply_card_min_hits(self, guild, member, values) -> str:
-        hits = self._number(values, "min_hits", "The hits needed", integer=True)
-        if not 1 <= hits <= 1000:
-            raise PanelError("Hits needed must be between 1 and 1000.")
-        async with self.config.guild(guild).games() as games:
-            games["boss"]["card_drop"]["min_hits"] = hits
-        return f"A member needs {hits} landed hits to get a card roll."
-
-    async def _apply_card_tier_save(self, guild, member, tier, values, picked=None) -> str:
-        try:
-            chance = float(str(values.get("chance") or "").strip())
-        except ValueError:
-            raise PanelError("The chance needs a number from 0 to 100.")
-        if not 0 <= chance <= 100:
-            raise PanelError("The chance is a percentage from 0 to 100.")
-        top = str(values.get("max_rarity") or "").strip().lower()
-        if top not in boss_game.CARD_RARITIES:
-            raise PanelError("The highest rarity must be common, rare or epic.")
-        async with self.config.guild(guild).games() as games:
-            if tier not in games["boss"]["tiers"]:
-                raise PanelError("Unknown tier.")
-            games["boss"]["card_drop"]["tiers"][tier] = {"chance": chance, "max_rarity": top}
-        return f"`{tier}` bosses: {chance:g}% chance of a card, up to {top}."
 
     @commands.command(name="dropcoins")
     @commands.guild_only()
@@ -667,8 +606,8 @@ class MinigameHub(commands.Cog):
 
         guild_conf = await self.config.guild(ctx.guild).all()
         game_conf = guild_conf["games"][game_key]
-        if game_key in ("lootdrop", "boss") and not game_conf.get("scenarios"):
-            await ctx.send(f"No scenarios configured for `{game_key}` yet -- switch MinigameHub on in the `.minigamehub` panel once first so scenarios get seeded, or check `.minigamehub {'scenario' if game_key == 'lootdrop' else 'bossscenario'} list`.")
+        if game_key == "lootdrop" and not game_conf.get("scenarios"):
+            await ctx.send("No scenarios configured for `lootdrop` yet -- switch MinigameHub on in the `.minigamehub` panel once first so scenarios get seeded, or check `.minigamehub scenario list`.")
             return
 
         await ctx.send(f"\U0001F9EA Test-spawning `{game_key}` here -- no currency or stats will actually change.")
@@ -771,8 +710,6 @@ class MinigameHub(commands.Cog):
             if not entry:
                 continue
             lines.append(f"- {key}: {entry['good']} good / {entry['bad']} bad (best streak: {entry['highest_streak']})")
-        if summary["boss_damage"]:
-            lines.append(f"- Lifetime boss damage: {summary['boss_damage']:,}")
         lines.append(f"- Today's payouts: {today_total:,} / {daily_cap:,} daily cap")
         lines += await plant.stats_lines(self, ctx.guild)
         await ctx.send("\n".join(lines))
@@ -780,7 +717,7 @@ class MinigameHub(commands.Cog):
     @minigamehub.command(name="leaderboard")
     async def mgh_leaderboard(self, ctx: commands.Context, game_key: Optional[str] = None):
         """Server leaderboard. With no argument, shows top players per game type
-        (most pets, most math questions solved, etc) plus overall and boss damage.
+        (most pets, most math questions solved, etc) plus overall.
         With a game key, shows a single expanded top-15 for that game only."""
         all_members = await self.config.all_members(ctx.guild)
         if not all_members:
@@ -808,10 +745,9 @@ class MinigameHub(commands.Cog):
             await ctx.send(f"**Leaderboard: {game_key}**\n" + "\n".join(lines))
             return
 
-        # No game key -- one embed, one category per game type plus overall/boss damage.
+        # No game key -- one embed, one category per game type plus overall.
         per_game: dict = {k: [] for k in GAME_KEYS}
         overall: list = []
-        boss_damage: list = []
         for member_id, data in all_members.items():
             member = ctx.guild.get_member(member_id)
             if member is None:
@@ -825,8 +761,6 @@ class MinigameHub(commands.Cog):
                     total += entry["good"]
             if total > 0:
                 overall.append((member, total))
-            if data.get("boss_damage", 0) > 0:
-                boss_damage.append((member, data["boss_damage"]))
 
         if not overall:
             await ctx.send("No stats recorded yet.")
@@ -846,13 +780,6 @@ class MinigameHub(commands.Cog):
             embed.add_field(
                 name=f"{key}",
                 value="\n".join(f"{i+1}. {m.display_name} -- {s}" for i, (m, s) in enumerate(rows[:5])),
-                inline=True,
-            )
-        if boss_damage:
-            boss_damage.sort(key=lambda r: r[1], reverse=True)
-            embed.add_field(
-                name="\U0001F5E1️ Boss damage (lifetime)",
-                value="\n".join(f"{i+1}. {m.display_name} -- {s:,}" for i, (m, s) in enumerate(boss_damage[:5])),
                 inline=True,
             )
         embed.set_footer(text="Use .minigamehub leaderboard <game> for a full top-15 of one game.")
@@ -983,78 +910,6 @@ class MinigameHub(commands.Cog):
             else:
                 games["lootdrop"]["scenarios"].extend(new_scenarios)
         await ctx.send(f"Imported {len(new_scenarios)} scenario(s){' (replaced pool)' if replace else ''}.")
-
-    # -- scenario CRUD (boss) --------------------------------------------- #
-
-    @minigamehub.group(name="bossscenario")
-    async def mgh_bossscenario(self, ctx: commands.Context):
-        """Manage boss-battle scenarios."""
-
-    @mgh_bossscenario.command(name="list")
-    async def mgh_bossscenario_list(self, ctx: commands.Context):
-        async with self.config.guild(ctx.guild).games() as games:
-            scenarios = games["boss"]["scenarios"]
-        lines = [f"{i}: {s['start'][:60]} (hp {s['hp'][0]}-{s['hp'][1]})" for i, s in enumerate(scenarios)]
-        if not lines:
-            await ctx.send("No boss scenarios configured.")
-            return
-        for page in pagify("\n".join(lines), page_length=1900):
-            await ctx.send(box(page, lang="text"))
-
-    @mgh_bossscenario.command(name="remove")
-    async def mgh_bossscenario_remove(self, ctx: commands.Context, index: int):
-        async with self.config.guild(ctx.guild).games() as games:
-            scenarios = games["boss"]["scenarios"]
-            if not 0 <= index < len(scenarios):
-                await ctx.send("Index out of range -- see `.minigamehub bossscenario list`.")
-                return
-            removed = scenarios.pop(index)
-        await ctx.send(f"Removed boss scenario {index}: {removed['start'][:60]}")
-
-    @mgh_bossscenario.command(name="add")
-    async def mgh_bossscenario_add(self, ctx: commands.Context, *, json_body: str):
-        """Add one boss scenario. Needs the lootdrop scenario keys plus `hp: [min, max]`."""
-        try:
-            scenario = json.loads(json_body)
-        except json.JSONDecodeError as e:
-            await ctx.send(f"That's not valid JSON: {e}")
-            return
-        required = {"start", "good", "bad", "button_text", "button_emoji", "hp"}
-        missing = required - scenario.keys()
-        if missing:
-            await ctx.send(f"Missing keys: {humanize_list(list(missing))}")
-            return
-        async with self.config.guild(ctx.guild).games() as games:
-            games["boss"]["scenarios"].append(scenario)
-        await ctx.send("Boss scenario added.")
-
-    @mgh_bossscenario.command(name="export")
-    async def mgh_bossscenario_export(self, ctx: commands.Context):
-        async with self.config.guild(ctx.guild).games() as games:
-            scenarios = games["boss"]["scenarios"]
-        buf = io.BytesIO(json.dumps(scenarios, indent=2, ensure_ascii=False).encode("utf-8"))
-        await ctx.send(file=discord.File(buf, filename="boss_scenarios.json"))
-
-    @mgh_bossscenario.command(name="import")
-    async def mgh_bossscenario_import(self, ctx: commands.Context, replace: bool = False):
-        if not ctx.message.attachments:
-            await ctx.send("Attach a `.json` file with this command.")
-            return
-        raw = await ctx.message.attachments[0].read()
-        try:
-            new_scenarios = json.loads(raw)
-        except json.JSONDecodeError as e:
-            await ctx.send(f"That's not valid JSON: {e}")
-            return
-        if not isinstance(new_scenarios, list):
-            await ctx.send("The file must contain a JSON list of scenario objects.")
-            return
-        async with self.config.guild(ctx.guild).games() as games:
-            if replace:
-                games["boss"]["scenarios"] = new_scenarios
-            else:
-                games["boss"]["scenarios"].extend(new_scenarios)
-        await ctx.send(f"Imported {len(new_scenarios)} boss scenario(s){' (replaced pool)' if replace else ''}.")
 
     # -- safe-animal CRUD (hunt) ------------------------------------------ #
 

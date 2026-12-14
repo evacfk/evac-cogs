@@ -6,11 +6,6 @@ doc's decision to ship the existing flavor-text library as day-one seed data
 rather than starting from an empty list. Same shape, same {user}/{amount}/
 {currency} placeholders, no format changes.
 
-SEED_BOSS_SCENARIOS is the dedicated small pool for the `boss` game type
-(design doc locked decision #11) -- the original "wild Server Boss" scenario
-is entry zero, with a handful more authored in the same combat/encounter
-voice, each carrying an `hp` range since a boss scenario needs one and the
-54 lootdrop scenarios above don't.
 """
 from typing import Dict, List, TypedDict
 
@@ -21,10 +16,6 @@ class Scenario(TypedDict):
     bad: str
     button_text: str
     button_emoji: str
-
-
-class BossScenario(Scenario):
-    hp: List[int]  # [min, max] HP range this flavor text is suited for
 
 
 SEED_LOOTDROP_SCENARIOS: List[Scenario] = [
@@ -409,65 +400,3 @@ SEED_LOOTDROP_SCENARIOS: List[Scenario] = [
 ]
 
 assert len(SEED_LOOTDROP_SCENARIOS) == 54, "expected all 54 calamari/lootdrop scenarios to be ported"
-
-
-SEED_BOSS_SCENARIOS: List[BossScenario] = [
-    {
-        # Original Server Boss scenario, reused as the boss pool's first entry
-        # per design doc locked decision #11.
-        "start": "\U0001F432 A wild Server Boss (a glitchy bot?) appears, dropping loot!",
-        "good": "{user} lands a solid hit and gets a Loot Drop worth {amount} {currency}!",
-        "bad": "The Boss's AOE attack hits {user}! Repair costs are {amount} {currency}!",
-        "button_text": "Attack Boss",
-        "button_emoji": "⚔️",
-        "hp": [50, 700],
-    },
-    {
-        "start": "\U0001F409 A corrupted dragon-bot descends, wings flickering with static!",
-        "good": "{user} finds a gap in its armor and lands a critical hit worth {amount} {currency}!",
-        "bad": "The dragon-bot's breath attack singes {user} for {amount} {currency} in repairs!",
-        "button_text": "Strike Dragon",
-        "button_emoji": "\U0001F409",
-        "hp": [150, 700],
-    },
-    {
-        "start": "\U0001F5FF An ancient stone golem lumbers into the channel, cracking the floor!",
-        "good": "{user} exploits a weak point and chips off {amount} {currency} worth of loot!",
-        "bad": "The golem's fist connects! {user} pays {amount} {currency} to patch up.",
-        "button_text": "Fight Golem",
-        "button_emoji": "\U0001F5FF",
-        "hp": [150, 700],
-    },
-    {
-        "start": "\U0001F419 A colossal kraken-bot surfaces, tentacles made of tangled cables!",
-        "good": "{user} severs a tentacle, dropping {amount} {currency} worth of scrap!",
-        "bad": "A stray tentacle whips {user}! Medical fees cost {amount} {currency}.",
-        "button_text": "Attack Kraken",
-        "button_emoji": "\U0001F419",
-        "hp": [150, 700],
-    },
-    {
-        "start": "\U0001F916 A rogue admin-bot goes haywire, shielded and glowing red!",
-        "good": "{user} breaches the shield and claims {amount} {currency} in bounty!",
-        "bad": "The admin-bot's counter-hack drains {user}'s wallet for {amount} {currency}!",
-        "button_text": "Attack Admin-Bot",
-        "button_emoji": "\U0001F916",
-        "hp": [50, 700],
-    },
-    {
-        "start": "\U0001F47B A spectral raid boss materializes, flickering between dimensions!",
-        "good": "{user} lands a hit while it's phased in, worth {amount} {currency}!",
-        "bad": "The spectre phases through {user}'s attack and curses them for {amount} {currency}!",
-        "button_text": "Strike Spectre",
-        "button_emoji": "\U0001F47B",
-        "hp": [50, 700],
-    },
-    {
-        "start": "\U0001F9BE A mutated crab-boss skitters in, pincers snapping menacingly!",
-        "good": "{user} dodges a pincer and lands a hit worth {amount} {currency}!",
-        "bad": "A pincer catches {user}! Bandages cost {amount} {currency}.",
-        "button_text": "Attack Crab",
-        "button_emoji": "\U0001F9BE",
-        "hp": [50, 700],
-    },
-]

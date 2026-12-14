@@ -1,8 +1,7 @@
 """Dropdown-driven settings UI for `.minigamehub settings`: a "Select a
 parameter... -> Set Value" flow. Covers the common scalar/range fields per game type;
-lootdrop/boss's scenario pools and boss's difficulty tiers stay on their
-existing dedicated commands (`scenario`/`bossscenario` CRUD, `game boss
-tier`) since those are larger free-form JSON blobs, not a good fit for a
+lootdrop's scenario pool stays on its
+existing dedicated command (`scenario` CRUD) since those are larger free-form JSON blobs, not a good fit for a
 short modal. Hunt's animal pool (`.minigamehub huntanimals`, below) gets its
 own list-select + Add/Edit/Remove-modal view instead -- unlike the scenario
 pools it's just small per-entry records (key/emoji/text), which a modal
@@ -19,8 +18,8 @@ PARAM_SCHEMA maps game_key -> list of param specs:
            game logic) but shown/edited in minutes here, same convention as
            the `.minigamehub` panel's frequency and
            activity-window settings. Reserved for "how often"/"how long the whole
-           event runs" fields (spawn frequency, boss fight duration); short
-           per-action timeouts (response_timeout, attack_cooldown, etc.) stay
+           event runs" fields (spawn frequency); short
+           per-action timeouts (claim_timeout, etc.) stay
            in seconds since minutes would just be awkward decimals there.
 """
 import re
@@ -33,8 +32,6 @@ GAME_LABELS = {
     "mathdrop": "mathdrop",
     "hunt": "hunt",
     "lootdrop": "lootdrop",
-    "reacttowin": "reacttowin",
-    "boss": "boss",
 }
 
 PARAM_SCHEMA = {
@@ -73,21 +70,6 @@ PARAM_SCHEMA = {
         {"key": "party_drop_chance", "label": "Party drop chance (%)", "kind": "int", "path": "party_drop_chance"},
         {"key": "party_drop_range", "label": "Party drop reward range", "kind": "range_int", "path": ("party_drop_min", "party_drop_max")},
         {"key": "party_drop_timeout", "label": "Party drop timeout (sec)", "kind": "int", "path": "party_drop_timeout"},
-    ],
-    "reacttowin": [
-        {"key": "frequency", "label": "Spawn frequency (min)", "kind": "range_int", "path": ("min_frequency", "max_frequency"), "unit": "minutes"},
-        {"key": "reward_range", "label": "Reward range", "kind": "range_int", "path": ("reward_range.0", "reward_range.1")},
-        {"key": "response_timeout", "label": "Click timeout (sec)", "kind": "int", "path": "response_timeout"},
-        {"key": "streak_bonus_pct", "label": "Streak bonus (% per streak)", "kind": "int", "path": "streak_bonus_pct"},
-        {"key": "spawn_message", "label": "Spawn message", "kind": "str", "path": "spawn_message"},
-    ],
-    "boss": [
-        {"key": "frequency", "label": "Spawn frequency (min)", "kind": "range_int", "path": ("min_frequency", "max_frequency"), "unit": "minutes"},
-        {"key": "fight_duration", "label": "Fight duration (min)", "kind": "int", "path": "fight_duration", "unit": "minutes"},
-        {"key": "hp_update_interval", "label": "HP bar update interval (sec)", "kind": "int", "path": "hp_update_interval"},
-        {"key": "attack_cooldown", "label": "Per-user attack cooldown (sec)", "kind": "float", "path": "attack_cooldown"},
-        {"key": "hit_chance", "label": "Hit chance (%)", "kind": "int", "path": "hit_chance"},
-        {"key": "damage_per_hit", "label": "Damage per hit", "kind": "range_int", "path": ("damage_per_hit.0", "damage_per_hit.1")},
     ],
 }
 
@@ -275,7 +257,7 @@ class ConfigView(discord.ui.View):
             description="\n".join(lines),
             color=discord.Color.blurple(),
         )
-        embed.set_footer(text="Scenario pools and boss tiers aren't editable here -- see `scenario`/`bossscenario`; boss tiers are in the `.minigamehub` panel. Hunt's animal pool has its own GUI: `.minigamehub huntanimals`.")
+        embed.set_footer(text="The lootdrop scenario pool isn't editable here -- see `scenario`. Hunt's animal pool has its own GUI: `.minigamehub huntanimals`.")
         return embed
 
     async def refresh(self, interaction: discord.Interaction):

@@ -9,19 +9,24 @@ def test_pct_handles_zero_total():
 
 def test_minigames_wins_only_games_show_wins_and_best_streak():
     data = {"games": {"mathdrop": {"good": 12, "bad": 0, "highest_streak": 5},
-                      "pet": {"good": 1, "bad": 0, "highest_streak": 1}}, "boss_damage": 0}
+                      "pet": {"good": 1, "bad": 0, "highest_streak": 1}}}
     lines = engine.minigame_lines(data)
     assert lines == ["**Pet the pupper:** 1 win", "**Quick math:** 12 wins · best streak 5"]
 
 
-def test_minigames_two_sided_games_show_won_and_lost_and_boss_damage():
-    data = {"games": {"hunt": {"good": 7, "bad": 2, "highest_streak": 3}}, "boss_damage": 12345}
-    assert engine.minigame_lines(data) == ["**Hunt:** 7 won, 2 lost · best streak 3", "**Boss damage dealt:** 12,345"]
+def test_minigames_two_sided_games_show_won_and_lost():
+    data = {"games": {"hunt": {"good": 7, "bad": 2, "highest_streak": 3}}}
+    assert engine.minigame_lines(data) == ["**Hunt:** 7 won, 2 lost · best streak 3"]
+
+
+def test_minigames_retired_games_and_boss_damage_stay_hidden():
+    data = {"games": {"boss": {"good": 5, "bad": 1}, "reacttowin": {"good": 9}}, "boss_damage": 12345}
+    assert engine.minigame_lines(data) == []
 
 
 def test_minigames_empty_or_missing_hides_section():
     assert engine.minigame_lines(None) == []
-    assert engine.minigame_lines({"games": {"hunt": {"good": 0, "bad": 0}}, "boss_damage": 0}) == []
+    assert engine.minigame_lines({"games": {"hunt": {"good": 0, "bad": 0}}}) == []
 
 
 def test_duels_net_sign_and_rate():
@@ -83,7 +88,7 @@ def test_clip_limits_field_length():
 
 
 def test_games_that_cannot_be_lost_never_show_a_lost_count():
-    data = {"games": {"mathdrop": {"good": 4, "bad": 2, "highest_streak": 0}}, "boss_damage": 0}
+    data = {"games": {"mathdrop": {"good": 4, "bad": 2, "highest_streak": 0}}}
     assert engine.minigame_lines(data) == ["**Quick math:** 4 wins"]
 
 

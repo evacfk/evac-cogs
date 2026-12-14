@@ -1,12 +1,11 @@
 """Shared formatting for "N people got paid" results.
 
 Any game where more than one person can get rewarded from the same spawn
-(pet's multi-claim, boss's multi-attacker fight, lootdrop's party drop) hits
+(pet's multi-claim, lootdrop's party drop) hits
 the same readability problem: listing every person's amount on its own line
 is spammy once more than a couple of people are involved, and most of the
 time several of them landed on the exact same amount anyway (pet pays the
-same roll to everyone who reacted; a lot of boss hits cluster around the
-same damage/reward roll). Group by identical amount first, so "A, B and C
+same roll to everyone who reacted). Group by identical amount first, so "A, B and C
 received 200 coins each" replaces three separate lines, and only genuinely
 different amounts get their own line.
 """
