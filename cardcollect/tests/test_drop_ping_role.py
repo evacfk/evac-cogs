@@ -132,6 +132,8 @@ async def test_legendary_drop_pings_both_roles_once_each(cog):
     ctx = FakeCtx(admin, guild, channel, attachments=[FakeAttachment(fake_art_bytes())])
     await cog.card.commands["addcard"].callback(cog, ctx, "legendary", name_and_series="Big | Show")
     await cog._apply_legendary_role(guild, admin, legend)
+    cog._rng = __import__("random").Random(1)
+    await cog.config.guild(guild).drop_weights.set({"common": 0, "rare": 0, "epic": 0, "legendary": 1})
     # force the legendary into the drop
     for _ in range(40):
         assert await cog._post_drop(channel, guild, is_test=False) is None
