@@ -227,6 +227,10 @@ class MinigameHub(commands.Cog):
         return 1.0 + frac * (quiet_mult - 1.0)
 
     async def _log_spawn(self, guild: discord.Guild, key: str, mult: float) -> None:
+        await stats.bump_game(self.config, guild, key, spawned=True)
+        await self._log_spawn_cadence(guild, key, mult)
+
+    async def _log_spawn_cadence(self, guild: discord.Guild, key: str, mult: float) -> None:
         """Record one real (non-test) spawn into spawn_pacing_tracking, same
         hour-of-day bucket shape as ActivityTracker's chat-activity buckets,
         so `.mgh diagnostics` can report the cadence adaptive pacing is
@@ -448,6 +452,8 @@ class MinigameHub(commands.Cog):
         reward = None
         raw_lo = str(values.get("reward_min") or "").strip()
         raw_hi = str(values.get("reward_max") or "").strip()
+        if (raw_lo or raw_hi) and game_key == "whosthat":
+            raise PanelError("Who's that? pays a card pull, not coin: leave the reward boxes blank.")
         if raw_lo or raw_hi:
             try:
                 reward = [int(float(raw_lo)), int(float(raw_hi))]
@@ -1212,6 +1218,11 @@ class MinigameHub(commands.Cog):
             value=box("\n".join(spawn_lines[12:]), lang="text"),
             inline=False,
         )
+        review = stats.review_lines(guild_conf.get("game_stats", {}), GAME_KEYS)
+        game_since = guild_conf.get("game_stats", {}).get("since")
+        game_since_txt = datetime.fromtimestamp(game_since, RESET_TIMEZONE).strftime("%Y-%m-%d") if game_since else "no data yet"
+        embed.add_field(name=f"Per game -- since {game_since_txt}",
+                        value=box("\n".join(review)[:1000] or "nothing yet", lang="text"), inline=False)
         embed.add_field(name="Suggestion", value=suggestion["note"], inline=False)
         embed.set_footer(text="avg_pace_mult near 1.0x = treated as busy; near quiet_multiplier = treated as quiet. `.mgh diagnostics reset` starts a fresh sample.")
 
@@ -1225,6 +1236,7 @@ class MinigameHub(commands.Cog):
             "current_config": guild_conf["games"],
             "current_pacing": current_caps,
             "current_adaptive_pacing": adaptive_conf,
+            "game_stats": guild_conf.get("game_stats", {}),
             "suggestion": suggestion,
         }
         buf = io.BytesIO(json.dumps(payload, indent=2, ensure_ascii=False).encode("utf-8"))
@@ -1249,4 +1261,5 @@ class MinigameHub(commands.Cog):
             # last_spawn_at deliberately untouched -- it's not sample data,
             # it's the timestamp used to compute the *next* spawn's gap, and
             # zeroing it would just discard that one data point.
-        await ctx.send("Diagnostics sampling reset -- both chat-activity and spawn-cadence data cleared, starting fresh from now.")
+        await self.config.guild(ctx.guild).game_stats.set({"since": now})
+        await ctx.send("Diagnostics sampling reset -- chat activity, spawn cadence and per-game counters cleared, starting fresh from now.")

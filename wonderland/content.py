@@ -96,6 +96,8 @@ PAGES = (
         Entry(".card trade @user", "swap cards and wondercoin; you both accept", requires=("card trade",)),
         Entry(".card give @user <card>", "give a card, or several by number: 810,780", requires=("card give",)),
         Entry(".card leaderboard", "top collectors by collection score", requires=("card leaderboard",)),
+        Entry("Who's that?", "a blurry card character drops in #cuddle and sharpens every minute: reply to it with their "
+              "name (3 guesses each). The first right answer wins a free card pull", requires=("minigamehub",)),
         Entry(".puzzle status", "progress on the current puzzle", requires=("puzzle status",)),
         Entry(".puzzle mypieces [@user]", "the pieces you've collected, with a preview", requires=("puzzle mypieces",)),
         Entry(".puzzle leaderboard", "all-time puzzle winners", requires=("puzzle leaderboard",)),

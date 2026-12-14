@@ -29,6 +29,7 @@ GAME_LABELS = {
     "mathdrop": "mathdrop",
     "hunt": "hunt",
     "lootdrop": "lootdrop",
+    "whosthat": "Who's that?",
 }
 
 PARAM_SCHEMA = {
@@ -63,6 +64,11 @@ PARAM_SCHEMA = {
         {"key": "party_drop_chance", "label": "Party drop chance (%)", "kind": "int", "path": "party_drop_chance"},
         {"key": "party_drop_range", "label": "Party drop reward range", "kind": "range_int", "path": ("party_drop_min", "party_drop_max")},
         {"key": "party_drop_timeout", "label": "Party drop timeout (sec)", "kind": "int", "path": "party_drop_timeout"},
+    ],
+    "whosthat": [
+        {"key": "stage_seconds", "label": "Seconds per picture", "kind": "int", "path": "stage_seconds"},
+        {"key": "max_guesses", "label": "Wrong guesses allowed per member", "kind": "int", "path": "max_guesses"},
+        {"key": "no_repeat", "label": "Rounds before a card can repeat", "kind": "int", "path": "no_repeat"},
     ],
 }
 

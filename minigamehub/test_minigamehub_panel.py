@@ -184,9 +184,13 @@ async def test_game_toggle_and_save_validation():
     text = await cog._apply_game_save(None, None, "pet", ok)
     pet = g.games.data["pet"]
     assert (pet["weight"], pet["reward_range"]) == (2, [5, 50])
-    assert "40%" in text  # 2 of 5 total weight across the four games
+    assert "33%" in text  # 2 of 6 total weight across the five games
     await cog._apply_game_save(None, None, "pet", {**ok, "reward_min": "", "reward_max": ""})
     assert g.games.data["pet"]["reward_range"] == [5, 50]
+    with pytest.raises(PanelError, match="card pull"):
+        await cog._apply_game_save(None, None, "whosthat", ok)
+    await cog._apply_game_save(None, None, "whosthat", {**ok, "reward_min": "", "reward_max": ""})
+    assert g.games.data["whosthat"]["weight"] == 2 and "reward_range" not in g.games.data["whosthat"]
 
 
 async def test_pacing_and_adaptive_settings():
@@ -213,7 +217,7 @@ async def test_pacing_and_adaptive_settings():
 async def test_panel_lists_games_and_edits_one_through_the_form():
     cog, g, _ = make()
     items = await panel_mod._games_get(cog, Guild())
-    assert [i[0] for i in items] == ["pet", "mathdrop", "hunt", "lootdrop"]
+    assert [i[0] for i in items] == ["pet", "mathdrop", "hunt", "lootdrop", "whosthat"]
     p, a = await open_it(cog)
     await p._on_setting(Click(a, ["games"]))
     await p._on_item(Click(a, ["mathdrop"]))

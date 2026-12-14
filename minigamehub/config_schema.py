@@ -96,6 +96,18 @@ DEFAULT_GUILD = {
             "claim_timeout": 60,
             "scenarios": [],  # seeded from scenarios.SEED_LOOTDROP_SCENARIOS on first load
         },
+        # Guess the card character from a pixelated picture (2026-12). Art and the card pick come from
+        # cardcollect; guesses are replies to the drop; the winner gets one card pull (cardcollect.reward_card).
+        "whosthat": {
+            "enabled": True,
+            "weight": 1,
+            "rarities": ["epic", "legendary"],
+            "stages": [8, 14, 24],     # blocks across at each reveal step
+            "stage_seconds": 60,       # time per step; the round ends one step after the last picture
+            "max_guesses": 3,          # wrong guesses per member per round
+            "no_repeat": 40,           # a card can't come back for this many rounds
+            "series_hint": True,       # name the series on the last step
+        },
     },
 
     "payout_pacing": {
@@ -155,6 +167,10 @@ DEFAULT_GUILD = {
               "week": "", "week_planters": {}, "open": {}},
 
     "last_game": None,
+
+    # Per-game counters for the feature review (see stats.bump_game): spawns, wins, unique winners, and for
+    # whosthat also timeouts, solve time and solves by series. `.mgh diagnostics` shows them; reset clears them.
+    "game_stats": {"since": 0},
 
 }
 

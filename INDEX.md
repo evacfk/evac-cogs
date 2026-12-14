@@ -11,14 +11,14 @@ Use it to answer "does a cog already cover this?" and "what depends on this cog?
 - **afterdark** 1.9.1: Gated Rabbit Hole access: permanent rabbit button + invitations, interest opt-ins, inactivity cleanup, exclude list.
 - **blackjacktable** 1.1.2: Multiplayer blackjack table (.wonderjack)
 - **bumpreward** 1.1.0: Currency rewards, streaks, auto reminders and a daily board for Disboard bumps.
-- **cardcollect** 2.23.1: Ambient anime-character card collecting: pick the card you want from each drop and the draw decides.
+- **cardcollect** 2.24.0: Ambient anime-character card collecting: pick the card you want from each drop and the draw decides.
 - **celebrations** 1.2.1: Birthdays (hoisted role, wondercoin gift, posts), join-anniversary shout-outs and year club roles.
 - **dailyquests** 1.3.0: Daily quests with streak badges, XP and weekly prizes
 - **duel** 2.0.1: 1v1 best-of-3 wagered duels with moves, side bets and a ladder
 - **gamble** 1.8.1: Per-user gambling threads plus the Wondercasino hub menu.
 - **hungergames** 1.4.1: A weekly Hunger Games: Reaping, training challenges, live arena broadcasts and Wondercoin sponsorship.
 - **lurker** 2.7.0: Auto-hide inactive members behind a Lurker role.
-- **minigamehub** 1.6.0: Unified, config-driven minigame spawner (pet/mathdrop/hunt/lootdrop).
+- **minigamehub** 1.7.0: Unified, config-driven minigame spawner (pet/mathdrop/hunt/lootdrop).
 - **puzzle** 1.8.2: Image-reveal puzzle game with an auto-rotating image pool.
 - **redditfeed** source-v10: Config-driven subreddit-to-channel image feed (Arctic Shift-backed, swappable source).
 - **rejoinwatch** 1.1.0: Tracks voluntary leaves; warns rejoiners and flags repeat leavers to mods with a ban button.
@@ -27,7 +27,7 @@ Use it to answer "does a cog already cover this?" and "what depends on this cog?
 - **tgfeed** tg-v4: Telegram forum group photos/videos -> Discord channels, media only, read-only and throttled.
 - **verdict** 1.7.2: A daily crowd question (pick, then guess the crowd) and Acrophobia, a quick acronym game once a day.
 - **wonderevents** 1.4.2: Movie and game nights: RSVP buttons, Discord scheduled events, votes, reminders and attendance.
-- **wonderland** 1.11.7: The Wonderland guidebook: .wld command guide, server map and mod cheat sheet, plus the intro form and member stats.
+- **wonderland** 1.11.8: The Wonderland guidebook: .wld command guide, server map and mod cheat sheet, plus the intro form and member stats.
 - **wonderpet** 1.3.3: One server pet raised together in #cuddle: daily free care, coin treats, weekly top carers, evolution.
 
 ## Cogs
@@ -58,10 +58,10 @@ Needs: no extra pip packages · Config scopes: guild, member
 Data: Stores per-member bump counts, streak and last bump date.
 
 ### cardcollect
-v2.23.1 · CardCollect · 8450 lines · 374 tests
+v2.24.0 · CardCollect · 8531 lines · 378 tests
 Commands:
 - `.card|cards`: addcard, daily, diagnostics, find, give, grant, importseries, leaderboard, sell, settings, showcase{add, remove}, trade
-Links: called by dailyquests, duel, wonderland
+Links: called by dailyquests, duel, minigamehub, wonderland
 Needs: Pillow · Config scopes: guild, member
 Data: This cog stores, per member, their card collection, showcase cards, wishlist, completed series sets, pending sell tokens and daily-pull streak.
 
@@ -119,11 +119,11 @@ Needs: no extra pip packages · Config scopes: guild, member
 Data: This cog stores member IDs, role IDs, last-activity timestamps, and display names of members flagged or restored since the last mod report.
 
 ### minigamehub
-v1.6.0 · MinigameHub · 4217 lines · 46 tests
+v1.7.0 · MinigameHub · 4538 lines · 54 tests
 Commands:
 - `.minigamehub|mgh`: adaptive{show}, diagnostics{reset}, game{list, settings}, huntanimals, huntsafe{add, list, penalty, reaction, remove, reward, text, word}, leaderboard, scenario{add, export, import, list, remove}, schedule, settings, stats, test, version, wipedata, wipestats
 - Standalone: `.dropcoins`
-Links: calls lurker; called by wonderland
+Links: calls cardcollect, lurker; called by wonderland
 Needs: no extra pip packages · Config scopes: guild, member
 Data: This cog stores per-user game statistics (wins, streaks, daily payout totals) and per-guild configuration.
 
@@ -191,7 +191,7 @@ Needs: no extra pip packages · Config scopes: guild, member
 Data: This cog stores, per event, the user IDs of members who RSVP'd and how many minutes each member spent in voice while the event ran, plus a staff member's chosen timezone…
 
 ### wonderland
-v1.11.7 · IntroCleanup, IntroForm, MyStats, Wonderland · 3846 lines · 275 tests
+v1.11.8 · IntroCleanup, IntroForm, MyStats, Wonderland · 3849 lines · 275 tests
 Commands:
 - `.introcleanup|ic`: settings, sweep
 - `.introform`: panel, prune, settings

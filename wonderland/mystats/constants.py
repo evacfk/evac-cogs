@@ -1,6 +1,6 @@
 """Fixed values for mystats. No discord/redbot imports here."""
 
-COG_VERSION = "1.0.3"
+COG_VERSION = "1.0.4"
 COLOR = 0xF48FB1
 COOLDOWN_SECONDS = 15
 FIELD_LIMIT = 1024
@@ -11,6 +11,7 @@ GAME_LABELS = {
     "mathdrop": "Quick math",
     "hunt": "Hunt",
     "lootdrop": "Loot drop",
+    "whosthat": "Who's that?",
 }
-WINS_ONLY = ("pet", "mathdrop")
+WINS_ONLY = ("pet", "mathdrop", "whosthat")
 CASINO_TOP_GAMES = 3

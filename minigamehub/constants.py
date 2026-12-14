@@ -22,9 +22,9 @@ SCHEDULER_TICK_SECONDS = 30
 # Registry order also doubles as the default enable order / UI ordering.
 # "trivia" intentionally omitted -- paused per design review, adding it back
 # later is additive (one new key, no scheduler changes).
-GAME_KEYS = ["pet", "mathdrop", "hunt", "lootdrop"]
+GAME_KEYS = ["pet", "mathdrop", "hunt", "lootdrop", "whosthat"]
 
 CONFIG_IDENTIFIER = 0xE7ACF3E5  # arbitrary, stable, evac/minigamehub
 
 # Bumped on every deploy so `.minigamehub version` can confirm the new build is live.
-COG_VERSION = "1.6.0"
+COG_VERSION = "1.7.0"

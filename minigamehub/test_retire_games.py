@@ -8,7 +8,7 @@ from minigamehub.config_schema import DEFAULT_GUILD, DEFAULT_MEMBER
 
 
 def test_retired_games_are_gone_from_config():
-    assert constants.GAME_KEYS == ["pet", "mathdrop", "hunt", "lootdrop"]
+    assert "reacttowin" not in constants.GAME_KEYS and "boss" not in constants.GAME_KEYS
     assert set(DEFAULT_GUILD["games"]) == set(constants.GAME_KEYS)
     assert "boss_damage" not in DEFAULT_MEMBER
 

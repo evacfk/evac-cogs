@@ -49,14 +49,15 @@ def test_pick_never_repeats_and_follows_weight():
     g = games(pet=3, mathdrop=1, hunt=0)
     picks = [droptimer.pick_game(g, GAME_KEYS, "lootdrop", rng) for _ in range(4000)]
     assert "lootdrop" not in picks and "hunt" not in picks  # last game and weight-0 game are skipped
-    assert 0.7 < picks.count("pet") / len(picks) < 0.8  # 3 of 4
+    assert 0.55 < picks.count("pet") / len(picks) < 0.65  # 3 of 5 (pet 3, mathdrop 1, whosthat 1)
     only = {k: {"enabled": k == "pet", "weight": 1} for k in GAME_KEYS}
     assert droptimer.pick_game(only, GAME_KEYS, "pet", rng) == "pet"  # the only game may repeat
     assert droptimer.pick_game({k: {"enabled": False} for k in GAME_KEYS}, GAME_KEYS, None, rng) is None
 
 
 def test_chance_table():
-    assert droptimer.chance_table(games(pet=2), GAME_KEYS) == {"pet": 40.0, "mathdrop": 20.0, "hunt": 20.0, "lootdrop": 20.0}
+    table = droptimer.chance_table(games(pet=2), GAME_KEYS)
+    assert set(table) == set(GAME_KEYS) and round(table["pet"]) == 33 and round(table["whosthat"]) == 17
 
 
 def test_old_per_game_timers_become_weights():

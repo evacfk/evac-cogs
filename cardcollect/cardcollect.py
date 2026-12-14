@@ -35,7 +35,7 @@ import discord
 from redbot.core import Config, bank, commands
 from redbot.core.data_manager import cog_data_path
 
-from . import embeds, engine, imagegen, import_characters, sources, storage, views
+from . import embeds, engine, imagegen, import_characters, sources, storage, views, whosthat_art
 from . import panel as panel_specs
 from .settings_panel import PanelError, open_panel
 from .tradeup_ui import TradeUpActions
@@ -112,6 +112,7 @@ DEFAULT_GUILD = {
     "draw_window_seconds": DEFAULT_DRAW_WINDOW_SECONDS,
     "sell_prices": dict(DEFAULT_SELL_PRICES),
     "test_mode": False,
+    "whosthat_recent": [],  # card ids of the last Who's that? rounds (minigamehub), newest last, for the no-repeat rule
     "activity_tracking": {"hourly_buckets": {}, "sampling_since": 0},
     "stats": _new_stats(),
     "request_channel_id": None,
@@ -1466,6 +1467,36 @@ class CardCollect(TradeUpActions, commands.Cog):
             await self._save_member_state(member, state)
         await self._bump_stats(guild, prize_cards=1)
         return {"card": card, "outcome": outcome, "price": price, "set_done": set_done}
+
+    async def whosthat_round(self, guild: discord.Guild, rarities=("epic", "legendary"), widths=whosthat_art.DEFAULT_STAGES,
+                             no_repeat: int = 40, record: bool = True) -> Optional[dict]:
+        """A card for minigamehub's "Who's that?" drop: a random active card of these rarities that has art on disk
+        and wasn't used in the last `no_repeat` rounds (the window shrinks if the pool is smaller than that).
+        Returns {"card_id", "name", "series", "rarity", "stages": [png bytes], "reveal": png bytes}, or None.
+        `record=False` (a `.mgh test`) leaves the no-repeat list alone."""
+        cards = [c for c in await self._rollable_pool_cards(guild)
+                 if c.rarity in rarities and storage.card_image_exists(self.data_path, guild.id, c.card_id)]
+        if not cards:
+            return None
+        recent = list(await self.config.guild(guild).whosthat_recent())
+        window = min(no_repeat, max(0, len(cards) - 1))
+        blocked = set(recent[-window:]) if window else set()
+        rng = self._rng or random
+        candidates = [c for c in cards if c.card_id not in blocked] or cards
+        for card in rng.sample(candidates, len(candidates)):
+            art = storage.read_card_image(self.data_path, guild.id, card.card_id)
+            try:
+                frames = await asyncio.to_thread(whosthat_art.stages, art, widths)
+                clear = await asyncio.to_thread(whosthat_art.reveal, art)
+            except Exception:
+                log.warning("cardcollect: Who's that? skipped card %s, its art wouldn't load", card.card_id, exc_info=True)
+                continue
+            if record:
+                recent = [cid for cid in recent if cid != card.card_id] + [card.card_id]
+                await self.config.guild(guild).whosthat_recent.set(recent[-max(no_repeat, 1):])
+            return {"card_id": card.card_id, "name": card.name, "series": card.display_series, "rarity": card.rarity,
+                    "stages": frames, "reveal": clear}
+        return None
 
     # -- finishes and upgrades ------------------------------------------------
 
