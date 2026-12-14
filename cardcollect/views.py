@@ -35,7 +35,6 @@ from .constants import (
     TIERS,
     TRADE_MAX_CARDS,
     TRADE_TIMEOUT_SECONDS,
-    TRADE_UP_COUNT,
     UPLOAD_CANCELLED,
 )
 
@@ -1683,13 +1682,10 @@ class PackConfirmView(discord.ui.View):
 
 
 class SellView(_InvokerView):
-    """`.card sell`: your duplicate tokens. Two screens:
-
-    - Sell: one button per rarity that sells all of that rarity's tokens except
-      ones kept for an upgrade you've started (engine.kept_for_upgrades), plus
-      one dropdown per rarity to sell exactly the tokens you pick.
-    - Trade up: one dropdown per rarity with 5+ tokens; pick 5 to swap for a
-      random card one rarity up.
+    """`.card sell`: your duplicate tokens. One button per rarity sells all of
+    that rarity's tokens except ones kept for an upgrade you've started
+    (engine.kept_for_upgrades), one dropdown per rarity sells exactly the tokens
+    you pick, and "Trade up" opens tradeup_ui.TradeUpView.
 
     Every dropdown holds at most 25 tokens (Discord's limit), listed A-Z."""
 
@@ -1700,16 +1696,14 @@ class SellView(_InvokerView):
         self.cog = cog
         self.member = member
         self._busy = False
-        self.mode = "sell"
         self.sell_buttons = {}
         self.sell_lists = {}
-        self.trade_ups = {}
-        self.trade_up = None
+        self.trade_up_button = None
 
     async def start(self, ctx):
         embed = await self._build()
         if embed is None:
-            await ctx.send("No duplicate tokens on hand. You get one when you win a card you already have 2 copies of.")
+            await ctx.send("No duplicate tokens or cards yet.")
             return
         self.message = await ctx.send(embed=embed, view=self)
 
@@ -1719,9 +1713,8 @@ class SellView(_InvokerView):
         state = await self.cog._member_state(self.member)
         tokens = state.sell_tokens
         self.clear_items()
-        self.sell_buttons, self.sell_lists, self.trade_ups = {}, {}, {}
-        self.trade_up = None
-        if not tokens:
+        self.sell_buttons, self.sell_lists = {}, {}
+        if not tokens and not state.collection:
             return None
         prices = await self.cog.config.guild(guild).sell_prices()
         pool = {c.card_id: c for c in await self.cog._pool_cards(guild)}
@@ -1741,70 +1734,43 @@ class SellView(_InvokerView):
             keep = sum(1 for t in ts if t.token_id in kept)
             tail = f" ({keep} kept for upgrades)" if keep else ""
             lines.append(f"{embeds.RARITY_EMOJI[rarity]} {rarity.title()} × {len(ts)} — {len(ts) * price:,}{tail}")
-        embed.description = "\n".join(lines)
-        tradeable = [r for r in TIERS[:-1] if len(by_rarity.get(r, [])) >= TRADE_UP_COUNT]
-
-        if self.mode == "tradeup" and tradeable:
-            back = discord.ui.Button(label="◀ Back to selling", style=discord.ButtonStyle.secondary, row=0)
-            back.callback = self._mode_callback("sell")
-            self.add_item(back)
-            for row, rarity in enumerate(tradeable, start=1):
-                ts = by_rarity[rarity]
-                select = discord.ui.Select(
-                    placeholder=_clip(f"Trade up {TRADE_UP_COUNT} {rarity} → 1 {engine.upgrade_tier(rarity)} "
-                                      f"(you have {len(ts)})", 150),
-                    min_values=TRADE_UP_COUNT, max_values=TRADE_UP_COUNT,
-                    options=self._token_options(ts[:25], names, kept, lambda t: None), row=row,
-                )
-                select.callback = self._trade_up_callback(select)
-                self.trade_ups[rarity] = select
-                self.add_item(select)
-            self.trade_up = next(iter(self.trade_ups.values()), None)
+        embed.description = "\n".join(lines) or "No duplicate tokens. You can still trade cards up."
+        for rarity in reversed(TIERS):
+            ts = by_rarity.get(rarity)
+            if not ts:
+                continue
+            sellable = [t for t in ts if t.token_id not in kept]
+            total = len(sellable) * prices.get(rarity, 0)
+            button = discord.ui.Button(
+                label=f"Sell {embeds.plural(rarity)} ({len(sellable)} · {total:,})",
+                style=discord.ButtonStyle.success, disabled=not sellable, row=0,
+            )
+            button.callback = self._sell_rarity_callback(rarity)
+            self.sell_buttons[rarity] = button
+            self.add_item(button)
+        self.trade_up_button = discord.ui.Button(label="Trade up ▸", style=discord.ButtonStyle.primary, row=0)
+        self.trade_up_button.callback = self._open_trade_up
+        self.add_item(self.trade_up_button)
+        for row, rarity in enumerate((r for r in reversed(TIERS) if r in by_rarity), start=1):
+            ts = by_rarity[rarity][:25]
+            select = discord.ui.Select(
+                placeholder=f"Sell {rarity} tokens one by one…",
+                min_values=1, max_values=len(ts),
+                options=self._token_options(
+                    ts, names, kept, lambda t: f"{prices.get(t.rarity, 0):,} wondercoin"
+                ),
+                row=row,
+            )
+            select.callback = self._sell_list_callback(select)
+            self.sell_lists[rarity] = select
+            self.add_item(select)
+        if kept:
             embed.add_field(
-                name="Trade up",
-                value=(f"Pick {TRADE_UP_COUNT} tokens of one rarity to swap for a random card one rarity up "
-                       "(one you don't own yet, when there is one)."),
+                name="Kept for upgrades",
+                value=("The rarity buttons skip duplicates of cards you've started upgrading (Holo → Prismatic). "
+                       "Pick them from a list to sell them anyway."),
                 inline=False,
             )
-        else:
-            self.mode = "sell"
-            for rarity in reversed(TIERS):
-                ts = by_rarity.get(rarity)
-                if not ts:
-                    continue
-                sellable = [t for t in ts if t.token_id not in kept]
-                total = len(sellable) * prices.get(rarity, 0)
-                button = discord.ui.Button(
-                    label=f"Sell {embeds.plural(rarity)} ({len(sellable)} · {total:,})",
-                    style=discord.ButtonStyle.success, disabled=not sellable, row=0,
-                )
-                button.callback = self._sell_rarity_callback(rarity)
-                self.sell_buttons[rarity] = button
-                self.add_item(button)
-            if tradeable:
-                go = discord.ui.Button(label="Trade up ▸", style=discord.ButtonStyle.primary, row=0)
-                go.callback = self._mode_callback("tradeup")
-                self.add_item(go)
-            for row, rarity in enumerate((r for r in reversed(TIERS) if r in by_rarity), start=1):
-                ts = by_rarity[rarity][:25]
-                select = discord.ui.Select(
-                    placeholder=f"Sell {rarity} tokens one by one…",
-                    min_values=1, max_values=len(ts),
-                    options=self._token_options(
-                        ts, names, kept, lambda t: f"{prices.get(t.rarity, 0):,} wondercoin"
-                    ),
-                    row=row,
-                )
-                select.callback = self._sell_list_callback(select)
-                self.sell_lists[rarity] = select
-                self.add_item(select)
-            if kept:
-                embed.add_field(
-                    name="Kept for upgrades",
-                    value=("The rarity buttons skip duplicates of cards you've started upgrading (Holo → Prismatic). "
-                           "Pick them from a list to sell them anyway."),
-                    inline=False,
-                )
         more = [r for r, ts in by_rarity.items() if len(ts) > 25]
         footer = f"{len(tokens)} token{'s' if len(tokens) != 1 else ''} · tokens also pay for card upgrades"
         if more:
@@ -1828,18 +1794,15 @@ class SellView(_InvokerView):
             ))
         return options
 
-    def _mode_callback(self, mode: str):
-        async def callback(interaction: discord.Interaction):
-            self.mode = mode
-            embed = await self._build()
-            if embed is None:  # spent or sold elsewhere while this was open
-                self.stop()
-                embed = discord.Embed(title="Your duplicate tokens", description="No tokens left.", color=embeds.EMBED_COLOR)
-                await interaction.response.edit_message(embed=embed, view=None)
-                return
-            await interaction.response.edit_message(embed=embed, view=self)
+    async def _open_trade_up(self, interaction: discord.Interaction):
+        from .tradeup_ui import TradeUpView
 
-        return callback
+        await interaction.response.defer()
+        view = TradeUpView(self.cog, self.member)
+        view.message = self.message
+        embed, file = await view.build()
+        self.stop()
+        await interaction.edit_original_response(embed=embed, view=view, attachments=[file])
 
     def _sell_rarity_callback(self, rarity: str):
         async def callback(interaction: discord.Interaction):
@@ -1879,37 +1842,3 @@ class SellView(_InvokerView):
                 await interaction.followup.send(note, ephemeral=True)
         finally:
             self._busy = False
-
-    def _trade_up_callback(self, select):
-        async def callback(interaction: discord.Interaction):
-            await self._on_trade_up(interaction, select)
-
-        return callback
-
-    async def _on_trade_up(self, interaction: discord.Interaction, select=None):
-        select = select or self.trade_up
-        if self._busy:
-            await interaction.response.send_message("One moment.", ephemeral=True)
-            return
-        self._busy = True
-        try:
-            await interaction.response.defer()
-            result = await self.cog.trade_up(interaction.guild, self.member, list(select.values))
-            embed = await self._build()
-            if embed is None:
-                await interaction.edit_original_response(
-                    embed=discord.Embed(title="Your duplicate tokens", description="No tokens left.", color=embeds.EMBED_COLOR),
-                    view=None,
-                )
-                self.stop()
-            else:
-                await interaction.edit_original_response(embed=embed, view=self)
-            if isinstance(result, str):
-                await interaction.followup.send(result, ephemeral=True)
-                return
-            card, outcome, set_done = result
-            await self.cog.announce_trade_up(interaction.channel, self.member, card, outcome, set_done)
-        finally:
-            self._busy = False
-
-

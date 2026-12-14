@@ -76,9 +76,14 @@ FEATURED_HISTORY = 6
 # double, a Prismatic triple. Spares and sell tokens don't count.
 SCORE_POINTS = {"common": 1, "rare": 3, "epic": 8, "legendary": 20}
 
-# Trade-up (`.card sell`): this many sell tokens of one rarity become a random
-# card of the next rarity up.
-TRADE_UP_COUNT = 5
+# Trade-up (`.card sell`): this many cards of one rarity (duplicate tokens,
+# spare copies or last copies) become one card a rarity up. Fees and daily
+# limits are keyed by the rarity that comes out; a limit of 0 means none.
+TRADE_UP_COUNTS = {"common": 5, "rare": 5, "epic": 8}
+DEFAULT_TRADE_UP_FEES = {"rare": 5000, "epic": 15000, "legendary": 50000}
+DEFAULT_TRADE_UP_CAPS = {"epic": 3, "legendary": 1}
+TRADE_UP_HOLO_CHANCE = 0.05
+TRADE_UP_REVEAL_SECONDS = 4
 
 DEFAULT_DROP_SIZE = 3
 
@@ -159,7 +164,7 @@ FIND_GRID_PAGE_SIZE = GALLERY_PAGE_SIZE  # `.card find` picture view: one 4x3 gr
 GALLERY_VIEW_TIMEOUT_SECONDS = 180  # a stale pager after this just stops responding
 
 # bumped on every deploy so `.card version` can confirm the new build is live
-COG_VERSION = "2.22.0"
+COG_VERSION = "2.23.0"
 
 UPLOAD_CANCELLED = "cancelled"  # what wait_for_upload returns when the admin backs out
 UPLOAD_CANCEL_WORDS = ("cancel", "stop", "nevermind", "never mind", "exit", "quit")

@@ -116,6 +116,9 @@ class MemberState:
     extra_packs_total: int = 0  # lifetime, for the buyer count in diagnostics
     finishes: dict = field(default_factory=dict)  # card_id -> finish level (1 holo, 2 prismatic) of the copy they keep
 
+    tradeup_date: str = ""  # ISO date (Pacific) tradeup_counts is for
+    tradeup_counts: dict = field(default_factory=dict)  # result rarity -> trade-ups that day
+
     def finish_of(self, card_id: int) -> int:
         return int(self.finishes.get(card_id, 0)) if card_id in self.collection else 0
 
@@ -140,6 +143,8 @@ class MemberState:
             "extra_packs_today": self.extra_packs_today,
             "extra_packs_total": self.extra_packs_total,
             "finishes": {str(k): int(v) for k, v in self.finishes.items() if v},
+            "tradeup_date": self.tradeup_date,
+            "tradeup_counts": dict(self.tradeup_counts),
         }
 
     @staticmethod
@@ -167,6 +172,8 @@ class MemberState:
             extra_packs_today=int(data.get("extra_packs_today", 0) or 0),
             extra_packs_total=int(data.get("extra_packs_total", 0) or 0),
             finishes={int(k): int(v) for k, v in (data.get("finishes") or {}).items() if v},
+            tradeup_date=data.get("tradeup_date", "") or "",
+            tradeup_counts=dict(data.get("tradeup_counts") or {}),
         )
 
 

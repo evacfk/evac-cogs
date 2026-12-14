@@ -149,7 +149,7 @@ def _legendary_rate_line(stats: dict) -> str:
     return f"\nLegendaries offered: **{found}** in {tracked} drops ({rate})"
 
 
-COIN_STAT_KEYS = ("coin_set_bonus", "coin_token_sales", "coin_packs", "coin_upgrades")
+COIN_STAT_KEYS = ("coin_set_bonus", "coin_token_sales", "coin_packs", "coin_upgrades", "coin_trade_fees")
 
 
 def diagnostics_embed(
@@ -205,7 +205,8 @@ def diagnostics_embed(
         embed.add_field(
             name="Economy",
             value=(f"Packs opened: **{stats.get('packs', 0)}** · Upgrades: **{stats.get('upgrades', 0)}** · "
-                   f"Trades: **{stats.get('trades', 0)}** · Trade-ups: **{stats.get('trade_ups', 0)}**\n"
+                   f"Trades: **{stats.get('trades', 0)}** · Trade-ups: **{stats.get('trade_ups', 0)}** "
+                   f"(legendary {stats.get('legendary_trade_ups', 0)})\n"
                    f"Extra packs: **{stats.get('extra_packs', 0)}** · Buyers: **{stats.get('extra_buyers', 0)}** · "
                    f"Coin burned on extras: **{stats.get('coin_extra_packs', 0):,}**"),
             inline=False,
@@ -221,12 +222,13 @@ def diagnostics_embed(
     if stats and any(stats.get(k) for k in COIN_STAT_KEYS):
         sets, tokens = stats.get("coin_set_bonus", 0), stats.get("coin_token_sales", 0)
         packs, upgrades = stats.get("coin_packs", 0), stats.get("coin_upgrades", 0)
-        paid, spent = sets + tokens, packs + upgrades
+        fees = stats.get("coin_trade_fees", 0)
+        paid, spent = sets + tokens, packs + upgrades + fees
         since = datetime.datetime.fromtimestamp(stats.get("coin_since") or sampling_since, tz=datetime.timezone.utc)
         embed.add_field(
             name=f"Wondercoin since {since.strftime('%Y-%m-%d')}",
             value=(f"Paid out: **{paid:,}** (set bonuses {sets:,} · duplicate-token sales {tokens:,})\n"
-                   f"Taken in: **{spent:,}** (packs {packs:,} · upgrades {upgrades:,})\n"
+                   f"Taken in: **{spent:,}** (packs {packs:,} · upgrades {upgrades:,} · trade-ups {fees:,})\n"
                    f"Net created: **{paid - spent:+,}** (positive means this cog added coin to the economy)"),
             inline=False,
         )

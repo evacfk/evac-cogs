@@ -5,8 +5,8 @@ import random
 
 import pytest
 
-from cardcollect import engine, views
-from cardcollect.constants import MAX_COPIES_KEPT, TRADE_UP_COUNT
+from cardcollect import engine, tradeup, tradeup_ui, views
+from cardcollect.constants import MAX_COPIES_KEPT
 from cardcollect.models import Card, SellToken
 from test_cardcollect_smoke import (
     FakeAttachment,
@@ -76,48 +76,6 @@ async def test_the_leaderboard_ranks_by_score_and_can_switch_to_card_count(cog):
     assert a.mention in press.response.edited["embed"].description.splitlines()[0]
 
 
-@pytest.mark.asyncio
-async def test_five_tokens_of_one_rarity_trade_up_for_a_card_one_rarity_higher(cog):
-    guild, _ad, a, _b, channel, ids = await setup(cog, 802)
-    tokens = [SellToken(f"t{i}", ids["C1"], "common", 0.0) for i in range(5)] + [SellToken("keep", ids["R1"], "rare", 0.0)]
-    await set_state(cog, a, collection=[ids["R1"], ids["R1"]], sell_tokens=tokens)
-    card, outcome, _set = await cog.trade_up(guild, a, [f"t{i}" for i in range(5)])
-    assert card.card_id == ids["R2"] and outcome == "new"  # the rare they didn't own
-    state = await cog._member_state(a)
-    assert [t.token_id for t in state.sell_tokens] == ["keep"]
-
-
-@pytest.mark.asyncio
-async def test_trade_up_needs_five_of_the_same_rarity_and_not_legendary(cog):
-    guild, _ad, a, _b, _c, ids = await setup(cog, 803)
-    mixed = [SellToken(f"c{i}", ids["C1"], "common", 0.0) for i in range(4)] + [SellToken("r", ids["R1"], "rare", 0.0)]
-    legend = [SellToken(f"l{i}", ids["L1"], "legendary", 0.0) for i in range(5)]
-    await set_state(cog, a, sell_tokens=mixed + legend)
-    assert "same rarity" in await cog.trade_up(guild, a, ["c0", "c1", "c2", "c3", "r"])
-    assert "exactly" in await cog.trade_up(guild, a, ["c0", "c1", "c2"])
-    assert "top rarity" in await cog.trade_up(guild, a, [f"l{i}" for i in range(5)])
-    assert len((await cog._member_state(a)).sell_tokens) == 10  # nothing was spent
-
-
-@pytest.mark.asyncio
-async def test_the_sell_view_offers_trade_up_only_with_enough_tokens(cog):
-    guild, _ad, a, _b, channel, ids = await setup(cog, 804)
-    await set_state(cog, a, sell_tokens=[SellToken(f"t{i}", ids["C1"], "common", 0.0) for i in range(4)])
-    view = views.SellView(cog, a)
-    await view.start(FakeCtx(a, guild, channel))
-    assert not any(getattr(c, "label", "") == "Trade up ▸" for c in view.children)
-    await set_state(cog, a, sell_tokens=[SellToken(f"t{i}", ids["C1"], "common", 0.0) for i in range(5)])
-    view = views.SellView(cog, a)
-    await view.start(FakeCtx(a, guild, channel))
-    go = next(c for c in view.children if getattr(c, "label", "") == "Trade up ▸")
-    await go.callback(TradeInter(a, channel))
-    assert view.trade_up is not None and view.trade_up.min_values == TRADE_UP_COUNT
-    view.trade_up._values = [f"t{i}" for i in range(5)]
-    await view._on_trade_up(TradeInter(a, channel))
-    assert "traded up" in channel.sent[-1].content
-    assert (await cog._member_state(a)).sell_tokens == []
-
-
 class RoleGuild(FakeGuild):
     def __init__(self, id_, role):
         super().__init__(id_)
@@ -160,27 +118,3 @@ async def test_a_drop_without_a_legendary_is_unchanged(cog):
     await cog.card.commands["addcard"].callback(cog, ctx, "rare", name_and_series="Small | Show")
     assert await cog._post_drop(channel, guild, is_test=False) is None
     assert channel.sent[-1].content.startswith("\U0001f3b4 **A drop!**")
-
-
-@pytest.mark.asyncio
-async def test_every_rarity_gets_its_own_trade_up_list_even_with_lots_of_tokens(cog):
-    # live report: with 25+ rare tokens, the single trade-up list was all rares and commons couldn't be picked
-    guild, _ad, a, _b, channel, ids = await setup(cog, 807)
-    rares = [SellToken(f"r{i:02d}", ids["R1" if i % 2 else "R2"], "rare", 0.0) for i in range(30)]
-    commons = [SellToken(f"c{i}", ids["C1"], "common", 0.0) for i in range(6)]
-    await set_state(cog, a, sell_tokens=rares + commons)
-    view = views.SellView(cog, a)
-    await view.start(FakeCtx(a, guild, channel))
-    view.mode = "tradeup"
-    await view._build()
-    assert set(view.trade_ups) == {"common", "rare"}
-    common_list = view.trade_ups["common"]
-    assert sorted(o.value for o in common_list.options) == [f"c{i}" for i in range(6)]
-    assert "C1 (1)" in [o.label for o in common_list.options]  # same card twice: told apart
-    assert len(view.trade_ups["rare"].options) == 25
-    assert "first 25 rare" in (await view._build()).footer.text
-    common_list._values = [f"c{i}" for i in range(5)]
-    await common_list.callback(TradeInter(a, channel))
-    state = await cog._member_state(a)
-    assert ids["R2"] in state.collection or ids["R1"] in state.collection
-    assert [t.token_id for t in state.sell_tokens if t.rarity == "common"] == ["c5"]

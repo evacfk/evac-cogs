@@ -83,6 +83,21 @@ def _sell_prices_fmt(v, guild):
     return " · ".join(f"{t} {v[t]:,}" for t in ("common", "rare", "epic", "legendary"))
 
 
+async def _trade_up_get(cog, guild):
+    conf = cog.config.guild(guild)
+    fees, caps = await conf.tradeup_fees(), await conf.tradeup_caps()
+    out = {f"fee_{t}": int(fees.get(t, 0)) for t in ("rare", "epic", "legendary")}
+    out.update({f"cap_{t}": int(caps.get(t, 0)) for t in ("epic", "legendary")})
+    return out
+
+
+def _trade_up_fmt(v, guild):
+    if not v:
+        return "?"
+    return (f"fees {v['fee_rare']:,} / {v['fee_epic']:,} / {v['fee_legendary']:,} · "
+            f"a day: epic {v['cap_epic']}, legendary {v['cap_legendary']}")
+
+
 async def _upgrade_costs_get(cog, guild):
     costs = await cog.config.guild(guild).upgrade_costs()
     return {f"{finish}_{part}": (costs.get(finish) or {}).get(part, 0)
@@ -197,6 +212,14 @@ def build_specs():
                            max_length=9)),
              help="What it takes to upgrade a card from `.card find`: duplicates of that card (its sell tokens, "
                   "then the spare copy) plus wondercoin. Prismatic is the second upgrade, on top of Holo."),
+        Spec("tradeup", "Trade-ups", "Economy", "modal", get=_trade_up_get, apply=_apply("_apply_trade_up"),
+             fmt=_trade_up_fmt, button="Edit…",
+             fields=tuple(Field(key, label, value=lambda v, key=key: str(v[key]), max_length=9) for key, label in (
+                 ("fee_rare", "Fee for a rare result"), ("fee_epic", "Fee for an epic result"),
+                 ("fee_legendary", "Fee for a legendary result"), ("cap_epic", "Epic results a day (0 = no limit)"),
+                 ("cap_legendary", "Legendary results a day (0 = no limit)"))),
+             help="`.card sell` → Trade up: 5 commons, 5 rares or 8 epics become one card a rarity up. The fee "
+                  "is paid to nobody. Limits reset at midnight Pacific."),
         Spec("featured", "Weekly featured series", "Featured", "toggle", get=_featured_get,
              apply=_apply("_apply_featured_enabled"),
              help="Every Monday (Pacific) a random series is featured and announced in the drop channel; its cards "

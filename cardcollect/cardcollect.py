@@ -38,6 +38,7 @@ from redbot.core.data_manager import cog_data_path
 from . import embeds, engine, imagegen, import_characters, sources, storage, views
 from . import panel as panel_specs
 from .settings_panel import PanelError, open_panel
+from .tradeup_ui import TradeUpActions
 from .constants import (
     ACTIVITY_TIMEZONE,
     ART_MAX_UPLOAD_BYTES,
@@ -65,7 +66,8 @@ from .constants import (
     MAX_DROP_SIZE,
     MAX_SHOWCASE_SLOTS,
     TRADE_MAX_CARDS,
-    TRADE_UP_COUNT,
+    DEFAULT_TRADE_UP_CAPS,
+    DEFAULT_TRADE_UP_FEES,
     MIN_DRAW_WINDOW_SECONDS,
     PACK_PITY_AFTER,
     PACK_SIZE,
@@ -124,6 +126,8 @@ DEFAULT_GUILD = {
     "featured": {"week": "", "series": "", "history": []},
     "legendary_ping_role_id": None,
     "drop_ping_role_id": 1573451042304299188,  # opt-in role pinged on every real drop (button under the drop toggles it)
+    "tradeup_fees": dict(DEFAULT_TRADE_UP_FEES),
+    "tradeup_caps": dict(DEFAULT_TRADE_UP_CAPS),
     "set_roles": {},  # sets completed (str) -> role id given on reaching that many
 }
 
@@ -144,10 +148,12 @@ DEFAULT_MEMBER = {
     "extra_packs_today": 0,
     "extra_packs_total": 0,
     "finishes": {},
+    "tradeup_date": "",
+    "tradeup_counts": {},
 }
 
 
-class CardCollect(commands.Cog):
+class CardCollect(TradeUpActions, commands.Cog):
     """Ambient anime-character card collecting, driven by chat activity."""
 
     def __init__(self, bot):
@@ -2096,60 +2102,11 @@ class CardCollect(commands.Cog):
                     tokens.append(nudge)
         return {"set_lines": set_lines, "token_lines": tokens}
 
-    async def trade_up(self, guild: discord.Guild, member: discord.Member, token_ids: List[str]):
-        """Turn TRADE_UP_COUNT sell tokens of one rarity into a random card one
-        rarity up. Returns an error string, or (card, outcome, set_done)."""
-        async with self._get_claim_lock(guild.id):
-            state = await self._member_state(member)
-            chosen = [t for t in state.sell_tokens if t.token_id in set(token_ids)]
-            if len(chosen) != TRADE_UP_COUNT or len(set(token_ids)) != TRADE_UP_COUNT:
-                return f"Pick exactly {TRADE_UP_COUNT} of your duplicate tokens."
-            rarities = {t.rarity for t in chosen}
-            if len(rarities) != 1:
-                return f"All {TRADE_UP_COUNT} tokens have to be the same rarity."
-            rarity = rarities.pop()
-            if rarity == TIERS[-1]:
-                return "Legendary is already the top rarity."
-            target = engine.upgrade_tier(rarity)
-            card = engine.pick_trade_up(
-                await self._rollable_pool_cards(guild), target, state.collection, MAX_COPIES_KEPT, rng=self._rng
-            )
-            if card is None:
-                return f"There are no {target} cards in the pool to trade up for right now."
-            state.sell_tokens = [t for t in state.sell_tokens if t not in chosen]
-            outcome, _price = self._grant_card(state, card, await self.config.guild(guild).sell_prices())
-            set_done = await self._complete_set(guild, member, state, card, outcome)
-            await self._save_member_state(member, state)
-        await self._bump_stats(guild, trade_ups=1)
-        return card, outcome, set_done
-
-    async def announce_trade_up(self, channel, member: discord.Member, card: Card, outcome: str, set_done):
-        lines = [f"\U0001f501 {member.mention} traded up {TRADE_UP_COUNT} duplicate tokens for "
-                 f"{embeds.RARITY_EMOJI.get(card.rarity, '')} **{card.name}**"
-                 + (f" ({card.display_series})" if card.display_series else "") + f" · {card.rarity} · `#{card.card_id}`"]
-        if outcome == "duplicate":
-            lines.append("It's a spare copy.")
-        elif outcome == "sell_token":
-            lines.append("They already had 2 copies, so it became a duplicate token (for upgrades, or `.card sell`).")
-        if outcome in ("duplicate", "sell_token"):
-            nudge = await self.upgrade_nudge(member.guild, await self._member_state(member), card)
-            if nudge:
-                lines.append(nudge)
-        if set_done is not None:
-            lines.append(f"\U0001f3c6 Set complete: **{set_done[0]}**! +{set_done[1]:,} wondercoin.")
-        kwargs = {"content": "\n".join(lines), "allowed_mentions": discord.AllowedMentions.none()}
-        image_bytes = self._read_card_image(member.guild, card.card_id)
-        if image_bytes is not None:
-            kwargs["file"] = await self.render_card_file(member.guild, card, image_bytes, name="trade_up")
-        await self._post_to_channel(channel, **kwargs)
-
     @card.command(name="sell", aliases=["tokens"])
     @commands.guild_only()
     async def card_sell(self, ctx: commands.Context):
-        """Your duplicate tokens (copies past 2 of a card): sell them by rarity or
-        one by one, or trade 5 of one rarity up for a card one rarity higher.
-        Tokens are also what card upgrades use; selling by rarity keeps the ones
-        for upgrades you've started."""
+        """Sell your duplicate tokens (copies past 2 of a card), or trade cards up:
+        5 commons make a rare, 5 rares an epic, 8 epics a legendary."""
         view = views.SellView(self, ctx.author)
         await view.start(ctx)
 
@@ -2326,6 +2283,14 @@ class CardCollect(commands.Cog):
         await self.config.guild(guild).upgrade_costs.set(costs)
         return (f"Holo now costs {costs['holo']['dupes']} duplicate(s) + {costs['holo']['coins']:,}; Prismatic "
                 f"{costs['prismatic']['dupes']} duplicate(s) + {costs['prismatic']['coins']:,}.")
+
+    async def _apply_trade_up(self, guild, member, values) -> str:
+        fees = {t: self._whole(values, f"fee_{t}", f"{t.title()} fee", 0) for t in ("rare", "epic", "legendary")}
+        caps = {t: self._whole(values, f"cap_{t}", f"{t.title()} daily limit", 0) for t in ("epic", "legendary")}
+        await self.config.guild(guild).tradeup_fees.set(fees)
+        await self.config.guild(guild).tradeup_caps.set(caps)
+        return ("Trade-up fees: " + ", ".join(f"{t} {v:,}" for t, v in fees.items())
+                + f". Daily limits: epic {caps['epic']}, legendary {caps['legendary']} (0 = none).")
 
     # -- featured series (panel) ----------------------------------
 
