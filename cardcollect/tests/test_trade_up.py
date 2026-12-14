@@ -188,3 +188,14 @@ async def test_the_settings_panel_saves_fees_and_limits(cog):
                                              "cap_epic": "4", "cap_legendary": "0"})
     assert await cog.config.guild(guild).tradeup_fees() == {"rare": 1, "epic": 2, "legendary": 3}
     assert await cog.config.guild(guild).tradeup_caps() == {"epic": 4, "legendary": 0}
+
+
+@pytest.mark.asyncio
+async def test_confirm_works_with_the_live_bots_empty_rng(cog, bank):
+    # live bug: the cog's _rng is None outside tests, so Confirm crashed
+    guild, _ad, a, _b, channel, ids = await setup(cog, 909)
+    cog._rng = None
+    await set_state(cog, a, sell_tokens=tokens(ids["C1"], 5))
+    result = await cog.trade_up(guild, a, "common", keys(5))
+    assert result["card"].rarity == "rare"
+    assert await cog._trade_up_reel(guild, result["card"]) is not None

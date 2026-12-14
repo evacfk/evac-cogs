@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+import random
 from collections import Counter
 
 import discord
@@ -75,7 +76,8 @@ class TradeUpActions:
             for cid, n in copies.items():
                 for _ in range(n):
                     collection_after.remove(cid)
-            card = tradeup.pick_result(targets, series, collection_after, self._rng)
+            rng = self._rng or random  # None on the live bot; tests seed it
+            card = tradeup.pick_result(targets, series, collection_after, rng)
             if card is None:
                 return f"There are no {target} cards in the pool to trade up for right now."
             lost = tradeup.lost_cards(state.collection, copies)
@@ -89,7 +91,7 @@ class TradeUpActions:
                 state.sell_tokens = [t for t in state.sell_tokens if t.token_id not in set(token_ids)]
                 outcome, _price = self._grant_card(state, card, await self.config.guild(guild).sell_prices())
                 holo = (card.card_id in state.collection and not state.finish_of(card.card_id)
-                        and self._rng.random() < TRADE_UP_HOLO_CHANCE)
+                        and rng.random() < TRADE_UP_HOLO_CHANCE)
                 if holo:
                     state.finishes[card.card_id] = 1
                 set_done = await self._complete_set(guild, member, state, card, outcome)
@@ -153,7 +155,7 @@ class TradeUpActions:
         if winner_art is None:
             return None
         fillers = [c for c in await self._rollable_pool_cards(guild) if c.rarity == winner.rarity]
-        self._rng.shuffle(fillers)
+        (self._rng or random).shuffle(fillers)
         drawn = [(winner, winner_art)]
         for c in fillers:
             art = self._read_card_image(guild, c.card_id) if c.card_id != winner.card_id else None
