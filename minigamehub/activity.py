@@ -23,6 +23,7 @@ from .constants import RESET_TIMEZONE
 HISTORY_SEED_HOURS = 48
 HISTORY_SEED_LIMIT = 2000  # hard cap on the one-time seed fetch, regardless of window
 CONCURRENCY_WINDOW_SECONDS = 300  # 5-minute rolling window for the "concurrent talkers" proxy
+KEEP_AUTHORS_SECONDS = 3600  # how far back the in-memory author log reaches (covers the quiet-pause window)
 
 
 def _hour_key(dt: datetime) -> str:
@@ -60,10 +61,8 @@ class ActivityTracker:
             bucket["max_gap_seconds"] = gap
 
         self._recent_authors.append((now, message.author.id))
-        cutoff = now - CONCURRENCY_WINDOW_SECONDS
-        while self._recent_authors and self._recent_authors[0][0] < cutoff:
-            self._recent_authors.popleft()
-        distinct_now = len({a for _, a in self._recent_authors})
+        self._prune(now)
+        distinct_now = self.talkers_within(CONCURRENCY_WINDOW_SECONDS, now)
         bucket["concurrency_samples"].append(distinct_now)
 
         self._flush_counter += 1
@@ -85,11 +84,21 @@ class ActivityTracker:
         would be actively misleading, whereas a stale "was recently active"
         boolean degrades safely to just re-opening on the next real message).
         """
-        now = time.time()
-        cutoff = now - CONCURRENCY_WINDOW_SECONDS
+        return self.talkers_within(CONCURRENCY_WINDOW_SECONDS)
+
+    def talkers_within(self, seconds: float, now: float = None) -> int:
+        """Distinct people who posted in the spawn channel in the last `seconds`
+        (up to KEEP_AUTHORS_SECONDS). In-memory only: 0 right after a reload
+        until people post again, which the quiet pause treats as quiet."""
+        now = time.time() if now is None else now
+        self._prune(now)
+        cutoff = now - seconds
+        return len({a for ts, a in self._recent_authors if ts >= cutoff})
+
+    def _prune(self, now: float) -> None:
+        cutoff = now - KEEP_AUTHORS_SECONDS
         while self._recent_authors and self._recent_authors[0][0] < cutoff:
             self._recent_authors.popleft()
-        return len({a for _, a in self._recent_authors})
 
     async def maybe_flush(self, force: bool = False) -> None:
         if not self._dirty_buckets:
@@ -151,18 +160,6 @@ class ActivityTracker:
             tracking["sampling_since"] = time.time()
             tracking["hourly_buckets"] = dict(seed_buckets)
 
-        # Bootstrap the live spawn gate too -- without this, is_channel_active()
-        # stays blocked after every restart until a brand-new live message
-        # arrives, no matter how recently active the channel actually was,
-        # since it only ever looks at self.last_message_at (in-memory).
+        # Remember when the channel was last active, for `.mgh schedule`.
         if newest_ts is not None:
             self.last_message_at = newest_ts
-
-
-async def is_channel_active(config: Config, channel: discord.abc.Messageable, tracker: "ActivityTracker") -> bool:
-    """The spawn gate: has there been a real message within activity_window?"""
-    guild = channel.guild
-    window = await config.guild(guild).activity_window()
-    if not tracker.last_message_at:
-        return False
-    return (time.time() - tracker.last_message_at) < window

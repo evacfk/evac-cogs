@@ -20,6 +20,29 @@ def retire_games(games: dict) -> bool:
     return bool(gone)
 
 
+OLD_TIMER_FIELDS = ("min_frequency", "max_frequency", "next_spawn", "adaptive_pacing")
+REFERENCE_GAP = 3000  # the old default per-game average (25-75 min); a game on that average gets weight 1
+
+
+def move_to_shared_timer(games: dict) -> bool:
+    """Swap each game's own timer for a weight on the shared drop timer (2026-12). Returns True if anything changed.
+
+    A game's weight comes from its old average gap, so an admin's relative mix carries over: a game set to
+    come round twice as often as the default gets weight 2, half as often gets 0.5. Idempotent.
+    """
+    changed = False
+    for conf in games.values():
+        if not isinstance(conf, dict) or not any(f in conf for f in OLD_TIMER_FIELDS):
+            continue
+        lo, hi = conf.get("min_frequency"), conf.get("max_frequency")
+        if "weight" not in conf and lo and hi:
+            conf["weight"] = max(0.1, round(REFERENCE_GAP / ((lo + hi) / 2), 1))
+        for field in OLD_TIMER_FIELDS:
+            conf.pop(field, None)
+        changed = True
+    return changed
+
+
 def upgrade_pacing(pacing_conf: dict) -> bool:
     """Raise the shared daily cap from the old default once (a cap an admin changed is left alone)."""
     if pacing_conf.get("cap_v2"):

@@ -12,7 +12,6 @@ import copy
 import io
 import json
 import logging
-import random
 import time
 from datetime import datetime
 from typing import Optional
@@ -22,15 +21,14 @@ from discord.ext import tasks
 from redbot.core import Config, bank, commands
 from redbot.core.utils.chat_formatting import box, humanize_list, pagify
 
-from . import migrations, offerings, pacing, plant, scenarios as scenario_data, stats
-from .activity import ActivityTracker, is_channel_active
+from . import droptimer, migrations, offerings, pacing, plant, scenarios as scenario_data, stats
+from .activity import ActivityTracker
 from .config_schema import DEFAULT_GUILD, DEFAULT_MEMBER
 from .constants import COG_VERSION, CONFIG_IDENTIFIER, GAME_KEYS, MOD_ROLE_ID, RESET_TIMEZONE, SCHEDULER_TICK_SECONDS
 from .games import GAME_REGISTRY
 from . import panel as panel_specs
 from .settings_panel import PanelError, open_panel
 from .settings_ui import ConfigView, HuntAnimalsView
-from .settings_ui import _parse_range as parse_range
 
 log = logging.getLogger("red.minigamehub")
 
@@ -52,70 +50,27 @@ def _fmt_range(lo, hi) -> str:
     return f"{lo:,}-{hi:,}"
 
 
-def _stagger(games: dict, now: float, sep: float, reroll=(), mult: float = 1.0) -> None:
-    """Give every enabled game its own future slot, at least `sep` apart.
-
-    - Games in `reroll`, and any other enabled game that's currently overdue
-      (e.g. piled up while chat was quiet, or while another game was
-      running), all get a fresh random time from their own normal min/max
-      window -- the exact same roll a game gets on any ordinary day. Bug fix
-      (evac report, 2026-09-24): this used to give overdue-but-not-picked
-      games a much shorter "catch-up" window (`sep` to their own
-      min_frequency, often just 2-10 minutes) instead of their real window,
-      which crammed a whole backlog of overdue games into the first few
-      minutes after a quiet channel woke back up -- exactly the "games fire
-      back to back, especially during quiet hours" symptom. Using the same
-      full-window reroll for both cases means a backlog drains back into the
-      game's normal cadence instead of bursting, and -- since this reads
-      min_frequency/max_frequency generically off each game's own config --
-      any new game type added later gets this for free, no special-casing.
-    - `mult` scales that window for adaptive pacing (see
-      MinigameHub._pacing_multiplier): 1.0 leaves it alone, >1 spaces games
-      out further (quieter channel), <1 would tighten it (not currently
-      used -- busy is defined as the un-scaled baseline, not a speed-up).
-      Only applied to games with their own "adaptive_pacing" flag on
-      (defaults True if the field's missing, so a new game type opts in
-      automatically).
-    - Then timers are walked in order and any two closer than `sep` are
-      nudged apart, so no two games land on top of each other.
-    Mutates `games` in place.
-    """
-    for k, g in games.items():
-        if not g.get("enabled"):
-            continue
-        if k in reroll or g.get("next_spawn", 0) <= now:
-            lo, hi = g["min_frequency"], g["max_frequency"]
-            game_mult = mult if g.get("adaptive_pacing", True) else 1.0
-            g["next_spawn"] = now + random.uniform(lo * game_mult, hi * game_mult)
-    order = sorted((k for k, g in games.items() if g.get("enabled")), key=lambda k: games[k]["next_spawn"])
-    prev = None
-    for k in order:
-        t = games[k]["next_spawn"]
-        if prev is not None and t < prev + sep:
-            t = prev + sep + random.uniform(0, sep)
-            games[k]["next_spawn"] = t
-        prev = t
-
-
-def _schedule_lines(games: dict, now: float) -> list:
-    rows = []
-    for k in GAME_KEYS:
-        g = games[k]
-        if g.get("enabled"):
-            rows.append((g.get("next_spawn", 0), k))
-    rows.sort()
-    lines = []
-    for ts, k in rows:
-        d = ts - now
-        lines.append(f"{k:<12} {'due now' if d <= 0 else 'in ' + _fmt_secs(d)}")
-    off = [k for k in GAME_KEYS if not games[k].get("enabled")]
+def _schedule_lines(timer: dict, games: dict, now: float, quiet: bool, talkers: int, mult: float) -> list:
+    """`.mgh schedule`: when the next drop is due, whether the room counts as quiet, and each game's share."""
+    window = _fmt_secs(timer["quiet_window"])
+    if quiet:
+        lines = [f"paused       room is quiet ({talkers} talker{'s' if talkers != 1 else ''} in the last {window})",
+                 f"             drops resume once {timer['quiet_talkers'] + 1}+ people talk, after {_fmt_secs(timer['wake_delay'])}"]
+    else:
+        d = timer.get("next_drop", 0) - now
+        lines = [f"next drop    {'due now' if d <= 0 else 'in ' + _fmt_secs(d)}",
+                 f"             {talkers} talkers in the last {window}, pacing {mult:.2f}x"]
+    lines.append(f"gap          {_fmt_secs(timer['gap_min'])}-{_fmt_secs(timer['gap_max'])} when busy")
+    for key, pct in droptimer.chance_table(games, GAME_KEYS).items():
+        lines.append(f"{key:<12} {pct:.0f}% of drops")
+    off = [k for k in GAME_KEYS if not games[k].get("enabled") or games[k].get("weight", 1) <= 0]
     if off:
         lines.append(f"{'(off)':<12} {', '.join(off)}")
     return lines
 
 
 class ScheduleView(discord.ui.View):
-    """`.mgh schedule` output with a Shuffle button that re-rolls every timer."""
+    """`.mgh schedule` output with a Shuffle button that re-rolls the drop timer."""
 
     def __init__(self, cog: "MinigameHub", guild: discord.Guild):
         super().__init__(timeout=300)
@@ -162,6 +117,9 @@ class MinigameHub(commands.Cog):
         self.active_game: dict = {}       # guild_id -> game key currently running
         self.trackers: dict = {}          # guild_id -> ActivityTracker
         self._seeded_guilds: set = set()  # guild_ids seeded this process, avoids re-checking every tick
+        # guild_id -> True while the room counts as quiet. Starts quiet after a reload, so the first drop
+        # after a deploy also waits out the wake delay.
+        self._quiet: dict = {}
         # For adaptive pacing's startup grace period (_pacing_multiplier) --
         # process-wide, not per-guild, since a reload/restart resets every
         # guild's live concurrency reading at the same moment.
@@ -205,6 +163,8 @@ class MinigameHub(commands.Cog):
         in anything missing here, once per process per guild, avoids that.
         """
         async with self.config.guild(guild).games() as games:
+            # 2026-12: per-game timers became one shared drop timer; each game's old rate becomes its weight
+            migrations.move_to_shared_timer(games)
             for key in GAME_KEYS:
                 defaults = DEFAULT_GUILD["games"][key]
                 game_conf = games.setdefault(key, {})
@@ -223,6 +183,9 @@ class MinigameHub(commands.Cog):
             migrations.retire_games(games)
         async with self.config.guild(guild).payout_pacing() as pacing_conf:
             migrations.upgrade_pacing(pacing_conf)
+        # settings the shared drop timer replaced
+        for gone in ("activity_window", "min_separation"):
+            await self.config.guild(guild).clear_raw(gone)
         self._seeded_guilds.add(guild.id)
 
     def _get_tracker(self, guild: discord.Guild) -> ActivityTracker:
@@ -235,9 +198,8 @@ class MinigameHub(commands.Cog):
     async def _pacing_multiplier(self, guild: discord.Guild) -> float:
         """Adaptive spawn pacing (evac request, 2026-09-24): how much to
         stretch out adaptive-pacing games' frequency windows right now.
-        1.0 = full "busy" speed (games' min/max_frequency used as-is, tuned
-        for roughly a spawn every 5-10 min combined). Scales linearly up to
-        `quiet_multiplier` (tuned for roughly every 15-30 min combined) as
+        1.0 = full "busy" speed (the drop timer's gap used as-is). Scales
+        linearly up to `quiet_multiplier` as
         the live "distinct talkers in the last 5 min" reading drops from
         `busy_threshold` down to `quiet_threshold`.
 
@@ -339,25 +301,28 @@ class MinigameHub(commands.Cog):
 
         tracker = self._get_tracker(guild)
         if not tracker.last_message_at:
-            # No live data yet this process -- try a one-time bounded history seed
-            # so the gate isn't permanently closed after every restart.
+            # one-time bounded history seed for diagnostics on a new server
             await tracker.seed_from_history(channel)
-        if not await is_channel_active(self.config, channel, tracker):
-            return  # stay quiet in a dead channel; re-check next tick
 
-        enabled_games = [k for k in GAME_KEYS if guild_conf["games"][k]["enabled"]]
-        if not enabled_games:
-            return
-
-        # Each game type has its own next_spawn -- a long cooldown on one game must
-        # not block a short cooldown on another. Only games
-        # that are individually due are eligible this tick.
+        timer = guild_conf["drop_timer"]
         now = time.time()
-        due_games = [k for k in enabled_games if now >= guild_conf["games"][k].get("next_spawn", 0)]
-        if not due_games:
+        talkers = tracker.talkers_within(timer["quiet_window"], now)
+        if droptimer.is_quiet(talkers, timer):
+            self._quiet[guild.id] = True
+            return  # nobody to play with; puzzle and member coin drops aren't on this timer
+        if self._quiet.get(guild.id, True):
+            # the room just woke up (or the cog just loaded): give chat a few minutes before a game lands
+            self._quiet[guild.id] = False
+            next_drop = droptimer.after_wake(timer.get("next_drop", 0), now, timer)
+            if next_drop != timer.get("next_drop"):
+                await self.config.guild(guild).drop_timer.set_raw("next_drop", value=next_drop)
             return
-        candidates = [k for k in due_games if k != guild_conf["last_game"]] or due_games
-        key = random.choice(candidates)
+        if now < timer.get("next_drop", 0):
+            return
+
+        key = droptimer.pick_game(guild_conf["games"], GAME_KEYS, guild_conf["last_game"])
+        if key is None:
+            return
         game_conf = guild_conf["games"][key]
 
         # Claim the slot now so the next tick can't fire a second game before
@@ -370,15 +335,24 @@ class MinigameHub(commands.Cog):
         await self._log_spawn(guild, key, await self._pacing_multiplier(guild))
         self.bot.loop.create_task(self._run_game(guild, channel, key, game_conf))
 
-    async def _shuffle(self, guild: discord.Guild) -> list:
-        """Re-roll every enabled game's timer from its own window, spaced apart."""
-        sep = await self.config.guild(guild).min_separation()
+    async def _roll_next_drop(self, guild: discord.Guild) -> float:
+        """Set the next drop a fresh gap from now (stretched by adaptive pacing) and return it."""
         mult = await self._pacing_multiplier(guild)
-        now = time.time()
-        async with self.config.guild(guild).games() as games:
-            _stagger(games, now, sep, reroll=set(games), mult=mult)
-            lines = _schedule_lines(games, now)
-        return lines
+        async with self.config.guild(guild).drop_timer() as timer:
+            timer["next_drop"] = time.time() + droptimer.roll_gap(timer, mult)
+            return timer["next_drop"]
+
+    async def _shuffle(self, guild: discord.Guild) -> list:
+        """Re-roll the drop timer and return the schedule lines."""
+        await self._roll_next_drop(guild)
+        return await self._schedule(guild)
+
+    async def _schedule(self, guild: discord.Guild) -> list:
+        conf = await self.config.guild(guild).all()
+        timer = conf["drop_timer"]
+        talkers = self._get_tracker(guild).talkers_within(timer["quiet_window"])
+        quiet = droptimer.is_quiet(talkers, timer)
+        return _schedule_lines(timer, conf["games"], time.time(), quiet, talkers, await self._pacing_multiplier(guild))
 
     async def _run_game(self, guild: discord.Guild, channel: discord.TextChannel, key: str, game_conf: dict) -> None:
         try:
@@ -386,14 +360,11 @@ class MinigameHub(commands.Cog):
         except Exception:
             log.exception("MinigameHub game %r crashed in guild %s", key, guild.id)
         finally:
-            # Hold the slot until timers are rewritten so a tick landing during
-            # these awaits can't see stale timers and fire again immediately.
+            # Hold the slot until the timer is rewritten so a tick landing during
+            # these awaits can't see a stale timer and fire again immediately.
             self.active_game[guild.id] = key
             try:
-                sep = await self.config.guild(guild).min_separation()
-                mult = await self._pacing_multiplier(guild)
-                async with self.config.guild(guild).games() as games:
-                    _stagger(games, time.time(), sep, reroll={key}, mult=mult)
+                await self._roll_next_drop(guild)
             finally:
                 self.active_game.pop(guild.id, None)
 
@@ -428,7 +399,7 @@ class MinigameHub(commands.Cog):
         await self.config.guild(guild).enabled.set(bool(on))
         if on:
             await self._seed_scenarios(guild)
-            # Fresh, spaced-out timers for every game rather than whatever was left over from before.
+            # A fresh drop timer rather than whatever was left over from before.
             await self._shuffle(guild)
         return f"MinigameHub is now {'on' if on else 'off'} in this server."
 
@@ -438,42 +409,42 @@ class MinigameHub(commands.Cog):
         await self.config.guild(guild).spawn_channel.set(channel.id)
         return f"Spawn channel set to {channel.mention}."
 
-    async def _apply_activity_window(self, guild, member, values) -> str:
-        minutes = self._number(values, "minutes", "The activity window")
-        seconds = round(minutes * 60)
-        if seconds < 10:
-            raise PanelError("That's too short: pick at least 1/6 of a minute (10 seconds).")
-        await self.config.guild(guild).activity_window.set(seconds)
-        return f"Activity window set to {minutes:g} min ({_fmt_secs(seconds)})."
+    async def _apply_drop_gap(self, guild, member, values) -> str:
+        lo = self._number(values, "gap_min", "The shortest gap")
+        hi = self._number(values, "gap_max", "The longest gap")
+        if lo < 1 or hi < lo:
+            raise PanelError("The shortest gap must be at least 1 minute and the longest can't be below it.")
+        async with self.config.guild(guild).drop_timer() as timer:
+            timer["gap_min"], timer["gap_max"] = round(lo * 60), round(hi * 60)
+        await self._roll_next_drop(guild)
+        return f"One drop every {lo:g}-{hi:g} min when chat is busy (stretched when it's thinner)."
 
-    async def _apply_spacing(self, guild, member, values) -> str:
-        minutes = self._number(values, "minutes", "The spacing")
-        if minutes < 0:
-            raise PanelError("Spacing can't be negative.")
-        await self.config.guild(guild).min_separation.set(round(minutes * 60))
-        return f"Minimum spacing between games set to {minutes:g} min."
+    async def _apply_quiet_pause(self, guild, member, values) -> str:
+        talkers = self._number(values, "talkers", "The talker count", integer=True)
+        window = self._number(values, "window", "The window")
+        wake = self._number(values, "wake", "The wake delay")
+        if talkers < 0 or window < 1 or window > 60 or wake < 0 or wake > 60:
+            raise PanelError("Talkers can't be negative; the window is 1-60 min and the wake delay 0-60 min.")
+        async with self.config.guild(guild).drop_timer() as timer:
+            timer["quiet_talkers"], timer["quiet_window"], timer["wake_delay"] = talkers, round(window * 60), round(wake * 60)
+        return (f"Drops pause when {talkers} or fewer people talked in the last {window:g} min, "
+                f"and wait {wake:g} min once chat picks back up.")
 
     async def _apply_game_toggle(self, guild, member, game_key) -> str:
         if game_key not in GAME_KEYS:
             raise PanelError("Unknown game.")
-        sep = await self.config.guild(guild).min_separation()
-        mult = await self._pacing_multiplier(guild)
         async with self.config.guild(guild).games() as games:
             games[game_key]["enabled"] = not games[game_key]["enabled"]
             state = "on" if games[game_key]["enabled"] else "off"
-            if games[game_key]["enabled"]:
-                _stagger(games, time.time(), sep, reroll={game_key}, mult=mult)
         return f"`{game_key}` is now {state}."
 
     async def _apply_game_save(self, guild, member, game_key, values, picked=None) -> str:
-        """Frequency (minutes) and the base reward range."""
+        """Weight (share of drops) and the base reward range."""
         if game_key not in GAME_KEYS:
             raise PanelError("Unknown game.")
-        lo_min = self._number(values, "min_minutes", "The shortest wait")
-        hi_min = self._number(values, "max_minutes", "The longest wait")
-        min_seconds, max_seconds = round(lo_min * 60), round(hi_min * 60)
-        if min_seconds <= 0 or max_seconds < min_seconds:
-            raise PanelError("The shortest wait must be positive and the longest can't be below it.")
+        weight = self._number(values, "weight", "The weight")
+        if not 0 <= weight <= 100:
+            raise PanelError("The weight must be between 0 and 100 (0 = never picked).")
         reward = None
         raw_lo = str(values.get("reward_min") or "").strip()
         raw_hi = str(values.get("reward_max") or "").strip()
@@ -484,16 +455,12 @@ class MinigameHub(commands.Cog):
                 raise PanelError("Fill in both reward boxes with whole numbers, or leave both blank.")
             if reward[0] < 0 or reward[1] < reward[0]:
                 raise PanelError("The reward minimum must be 0 or more, and the maximum can't be below it.")
-        sep = await self.config.guild(guild).min_separation()
-        mult = await self._pacing_multiplier(guild)
         async with self.config.guild(guild).games() as games:
-            games[game_key]["min_frequency"] = min_seconds
-            games[game_key]["max_frequency"] = max_seconds
+            games[game_key]["weight"] = weight
             if reward is not None:
                 games[game_key]["reward_range"] = reward
-            # Re-roll this game against its new window so an old timer doesn't linger.
-            _stagger(games, time.time(), sep, reroll={game_key}, mult=mult)
-        text = f"`{game_key}` every {_fmt_secs(min_seconds)} to {_fmt_secs(max_seconds)}"
+            share = droptimer.chance_table(games, GAME_KEYS).get(game_key, 0)
+        text = f"`{game_key}` weight {weight:g} (about {share:.0f}% of drops)"
         return text + (f", reward {_fmt_range(*reward)}." if reward else ".")
 
     async def _apply_pacing(self, guild, member, values) -> str:
@@ -561,15 +528,8 @@ class MinigameHub(commands.Cog):
 
     @minigamehub.command(name="schedule")
     async def mgh_schedule(self, ctx: commands.Context):
-        """Show when each game fires next, with a Shuffle button."""
-        games = await self.config.guild(ctx.guild).games()
-        lines = _schedule_lines(games, time.time())
-        await ctx.send(box("\n".join(lines), lang="text"), view=ScheduleView(self, ctx.guild))
-
-    @minigamehub.command(name="shuffle")
-    async def mgh_shuffle(self, ctx: commands.Context):
-        """Re-roll every game's timer to a new random time from its own frequency, spaced apart."""
-        lines = await self._shuffle(ctx.guild)
+        """When the next drop is due, whether the room is quiet, and each game's share. Shuffle re-rolls the timer."""
+        lines = await self._schedule(ctx.guild)
         await ctx.send(box("\n".join(lines), lang="text"), view=ScheduleView(self, ctx.guild))
 
     @minigamehub.command(name="settings")
@@ -593,7 +553,7 @@ class MinigameHub(commands.Cog):
         """Spawn one game right here for testing -- no currency or stats change.
 
         Runs in this channel regardless of the configured spawn channel or
-        activity gate, so you can test from anywhere. Only one game (real or
+        the quiet pause, and doesn't touch the drop timer, so you can test from anywhere. Only one game (real or
         test) can be active per server at a time.
         """
         game_key = game_key.lower()
@@ -627,9 +587,7 @@ class MinigameHub(commands.Cog):
         for key in GAME_KEYS:
             g = guild_conf["games"][key]
             status = "on" if g["enabled"] else "off"
-            freq = f"{_fmt_secs(g['min_frequency'])}-{_fmt_secs(g['max_frequency'])}"
-            adaptive = " (adaptive)" if g.get("adaptive_pacing", True) else ""
-            lines.append(f"{key:<12} [{status:>3}]  every {freq}{adaptive}")
+            lines.append(f"{key:<12} [{status:>3}]  weight {g.get('weight', 1):g}")
         await ctx.send(box("\n".join(lines), lang="text"))
 
     @mgh_game.command(name="settings")
@@ -667,8 +625,8 @@ class MinigameHub(commands.Cog):
 
     # -- adaptive spawn pacing -------------------------------------------- #
     # Not to be confused with `pacing` above (per-user daily reward cap) or
-    # `spacing` (the flat minimum gap between any two games' scheduled
-    # times) -- this is "how much to slow spawns down as chat gets quieter."
+    # the quiet pause (no drops at all) -- this is "how much to stretch the
+    # drop timer as chat thins out but isn't empty."
 
     @minigamehub.group(name="adaptive")
     async def mgh_adaptive(self, ctx: commands.Context):
@@ -686,7 +644,7 @@ class MinigameHub(commands.Cog):
             f"enabled:            {conf['enabled']}",
             f"busy_threshold:     {conf['busy_threshold']} talkers (last 5 min) -> full speed",
             f"quiet_threshold:    {conf['quiet_threshold']} talkers (last 5 min) -> slowest",
-            f"quiet_multiplier:   {conf['quiet_multiplier']:g}x slower than each game's normal min/max_frequency, once fully quiet",
+            f"quiet_multiplier:   {conf['quiet_multiplier']:g}x longer gap than the busy drop timer, at the quiet threshold",
             f"startup_grace:      {conf['startup_grace_seconds']}s after every reload/restart before trusting live data",
             "",
             f"current talkers (last 5 min): {concurrency}",
@@ -1218,15 +1176,14 @@ class MinigameHub(commands.Cog):
         ]
 
         suggestion = {
-            "activity_window": 300 if busy_hours >= 4 else 600,
             "payout_pacing": {
                 "daily_cap_per_user": current_caps["daily_cap_per_user"],
             },
             "note": (
                 f"Sampling since {since_txt}, {total_messages} messages seen in the spawn channel. "
                 f"{active_hours}/24 hours have any activity, {busy_hours}/24 look 'busy' by this rough heuristic. "
-                "Frequencies aren't auto-changed -- review and apply with "
-                "the Games section of the `.minigamehub` panel."
+                "Nothing is auto-changed -- review and apply with "
+                "the Drop timer and Quiet pause settings in the `.minigamehub` panel."
             ),
         }
 

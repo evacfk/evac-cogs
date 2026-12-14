@@ -18,7 +18,7 @@ Use it to answer "does a cog already cover this?" and "what depends on this cog?
 - **gamble** 1.8.1: Per-user gambling threads plus the Wondercasino hub menu.
 - **hungergames** 1.4.1: A weekly Hunger Games: Reaping, training challenges, live arena broadcasts and Wondercoin sponsorship.
 - **lurker** 2.7.0: Auto-hide inactive members behind a Lurker role.
-- **minigamehub** 1.5.0: Unified, config-driven minigame spawner (pet/mathdrop/hunt/lootdrop).
+- **minigamehub** 1.6.0: Unified, config-driven minigame spawner (pet/mathdrop/hunt/lootdrop).
 - **puzzle** 1.8.2: Image-reveal puzzle game with an auto-rotating image pool.
 - **redditfeed** source-v10: Config-driven subreddit-to-channel image feed (Arctic Shift-backed, swappable source).
 - **rejoinwatch** 1.1.0: Tracks voluntary leaves; warns rejoiners and flags repeat leavers to mods with a ban button.
@@ -119,9 +119,9 @@ Needs: no extra pip packages · Config scopes: guild, member
 Data: This cog stores member IDs, role IDs, last-activity timestamps, and display names of members flagged or restored since the last mod report.
 
 ### minigamehub
-v1.5.0 · MinigameHub · 4201 lines · 34 tests
+v1.6.0 · MinigameHub · 4217 lines · 46 tests
 Commands:
-- `.minigamehub|mgh`: adaptive{show}, diagnostics{reset}, game{list, settings}, huntanimals, huntsafe{add, list, penalty, reaction, remove, reward, text, word}, leaderboard, scenario{add, export, import, list, remove}, schedule, settings, shuffle, stats, test, version, wipedata, wipestats
+- `.minigamehub|mgh`: adaptive{show}, diagnostics{reset}, game{list, settings}, huntanimals, huntsafe{add, list, penalty, reaction, remove, reward, text, word}, leaderboard, scenario{add, export, import, list, remove}, schedule, settings, stats, test, version, wipedata, wipestats
 - Standalone: `.dropcoins`
 Links: calls lurker; called by wonderland
 Needs: no extra pip packages · Config scopes: guild, member

@@ -3,11 +3,12 @@
 Specs only; every change goes through the cog's `_apply_*` methods. Per-game details (messages, timeouts,
 rewards) stay in `.minigamehub settings`, hunt's animals in `.minigamehub huntanimals`.
 """
+from . import droptimer
 from .constants import GAME_KEYS
 from .settings_panel import Field, ItemAction, PanelError, Spec
 
 INTRO = ("Pick a section, then a setting. Changes save as soon as you choose. More: `.minigamehub settings` (per-game "
-         "messages, timeouts and rewards), `huntanimals`, `schedule`, `shuffle`, `test <game>`, `diagnostics`, `stats`.")
+         "messages, timeouts and rewards), `huntanimals`, `schedule`, `test <game>`, `diagnostics`, `stats`.")
 
 
 def _fmt_secs(seconds) -> str:
@@ -39,24 +40,21 @@ def _apply(name):
     return apply
 
 
-def _minutes(key):
-    async def get(cog, guild):
-        return {"minutes": await getattr(cog.config.guild(guild), key)()}
-    return get
-
-
-def _minutes_value(v):
-    return f"{v['minutes'] / 60:g}"
+async def _timer_get(cog, guild):
+    t = await cog.config.guild(guild).drop_timer()
+    return {"gap_min": t["gap_min"] / 60, "gap_max": t["gap_max"] / 60, "talkers": t["quiet_talkers"],
+            "window": t["quiet_window"] / 60, "wake": t["wake_delay"] / 60}
 
 
 async def _games_get(cog, guild):
     games = await cog.config.guild(guild).games()
+    shares = droptimer.chance_table(games, GAME_KEYS)
     out = []
     for key in GAME_KEYS:
         g = games[key]
         reward = "" if "reward_range" not in g else f", reward {g['reward_range'][0]:,}-{g['reward_range'][1]:,}"
-        out.append((key, f"{key} ({'on' if g['enabled'] else 'off'})",
-                    f"every {_fmt_secs(g['min_frequency'])} to {_fmt_secs(g['max_frequency'])}{reward}"))
+        share = f"{shares[key]:.0f}% of drops" if key in shares else "never picked"
+        out.append((key, f"{key} ({'on' if g['enabled'] else 'off'})", f"weight {g.get('weight', 1):g} ({share}){reward}"))
     return out
 
 
@@ -66,8 +64,7 @@ async def _game_get(cog, guild, key):
         raise PanelError("That game no longer exists.")
     g = games[key]
     reward = g.get("reward_range") or ["", ""]
-    return {"min_minutes": f"{g['min_frequency'] / 60:g}", "max_minutes": f"{g['max_frequency'] / 60:g}",
-            "reward_min": str(reward[0]), "reward_max": str(reward[1])}
+    return {"weight": f"{g.get('weight', 1):g}", "reward_min": str(reward[0]), "reward_max": str(reward[1])}
 
 
 async def _game_save(cog, guild, member, key, values, picked):
@@ -112,24 +109,29 @@ def build_specs():
              help="Turning it on seeds the scenario pools and re-rolls every game's timer."),
         Spec("channel", "Spawn channel", "Spawning", "channel", get=_conf("spawn_channel"), apply=_apply("_apply_channel"),
              fmt=_channel_fmt, channel_types=("text",), help="Games only spawn here, and only while it is active."),
-        Spec("activity_window", "Activity window", "Spawning", "modal", get=_minutes("activity_window"),
-             apply=_apply("_apply_activity_window"), fmt=lambda v, g: f"{v['minutes'] / 60:g} min" if v else "?",
+        Spec("drop_gap", "Drop timer", "Spawning", "modal", get=_timer_get, apply=_apply("_apply_drop_gap"),
+             fmt=lambda v, g: f"one drop every {v['gap_min']:g}-{v['gap_max']:g} min when busy" if v else "?",
              button="Edit…",
-             fields=(Field("minutes", "Minutes a message must be recent (at least 0.17)", value=_minutes_value, max_length=8),),
-             help="Spawns only fire when someone has talked in the spawn channel this recently."),
-        Spec("spacing", "Spacing between games", "Spawning", "modal", get=_minutes("min_separation"),
-             apply=_apply("_apply_spacing"), fmt=lambda v, g: f"{v['minutes'] / 60:g} min" if v else "?", button="Edit…",
-             fields=(Field("minutes", "Minimum minutes between any two games", value=_minutes_value, max_length=8),)),
+             fields=(Field("gap_min", "Shortest gap between drops, minutes", value=lambda v: f"{v['gap_min']:g}", max_length=6),
+                     Field("gap_max", "Longest gap between drops, minutes", value=lambda v: f"{v['gap_max']:g}", max_length=6)),
+             help="One clock for every game. Adaptive pacing stretches the gap when chat thins out."),
+        Spec("quiet_pause", "Quiet pause", "Spawning", "modal", get=_timer_get, apply=_apply("_apply_quiet_pause"),
+             fmt=lambda v, g: (f"pause at {v['talkers']} talker{'s' if v['talkers'] != 1 else ''} or fewer in {v['window']:g} min, "
+                               f"{v['wake']:g} min wait after" if v else "?"),
+             button="Edit…",
+             fields=(Field("talkers", "Pause at this many talkers or fewer", value=lambda v: str(v["talkers"]), max_length=3),
+                     Field("window", "Counted over the last N minutes", value=lambda v: f"{v['window']:g}", max_length=5),
+                     Field("wake", "Minutes of chat before the first drop", value=lambda v: f"{v['wake']:g}", max_length=5)),
+             help="No drops at all while the room is this quiet. Puzzle and member coin drops aren't affected."),
         Spec("games", "Games", "Spawning", "collection", get=_games_get, item_get=_game_get, save=_game_save,
              can_add=False,
-             fields=(Field("min_minutes", "Shortest wait, minutes", value=lambda r: r.get("min_minutes", ""), max_length=8),
-                     Field("max_minutes", "Longest wait, minutes", value=lambda r: r.get("max_minutes", ""), max_length=8),
+             fields=(Field("weight", "Weight: share of drops (0 = never)", value=lambda r: r.get("weight", "1"), max_length=6),
                      Field("reward_min", "Reward minimum (blank = unchanged)", value=lambda r: r.get("reward_min", ""),
                            required=False, max_length=9),
                      Field("reward_max", "Reward maximum (blank = unchanged)", value=lambda r: r.get("reward_max", ""),
                            required=False, max_length=9)),
              item_actions=(ItemAction("Turn on / off", _game_toggle),),
-             help="Pick a game to edit how often it spawns and its base reward, or turn it on or off."),
+             help="Pick a game to change its share of drops and its base reward, or turn it on or off."),
         # -- Pacing ----------------------------------------------------------------------------------
         Spec("payout", "Daily payout cap", "Pacing", "modal", get=_pacing_get, apply=_apply("_apply_pacing"),
              fmt=lambda v, g: (f"{v['daily_cap']:,} per user, taper {v['taper_start']:g}% down to {v['taper_floor']:g}%" if v else "?"),

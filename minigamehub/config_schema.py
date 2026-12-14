@@ -4,7 +4,10 @@ Mirrors the schema in claude/minigamehub-cog-design.md. Kept in its own module
 so the shape is easy to diff against the design doc, and so games/migration
 code can import DEFAULT_GUILD without pulling in the whole cog module.
 """
+import copy
+
 from .constants import DEFAULT_SPAWN_CHANNEL_ID
+from .droptimer import DEFAULT_TIMER
 
 # lootdrop's 54 scenarios are seeded in from
 # scenarios.py at cog_load time (see minigamehub.py:_seed_scenarios), not
@@ -14,19 +17,13 @@ from .constants import DEFAULT_SPAWN_CHANNEL_ID
 DEFAULT_GUILD = {
     "enabled": False,
     "spawn_channel": DEFAULT_SPAWN_CHANNEL_ID,
-    "activity_window": 300,  # seconds of required recent activity in spawn_channel
+    # One shared clock for every game, plus the quiet-room pause (droptimer.py).
+    "drop_timer": copy.deepcopy(DEFAULT_TIMER),
 
     "games": {
         "pet": {
             "enabled": True,
-            # Busy-tier baseline (evac tuning, 2026-09-24): the number used
-            # as-is when the channel's busy, and stretched by
-            # adaptive_pacing's quiet_multiplier as it gets quieter -- see
-            # "adaptive_pacing" below and MinigameHub._pacing_multiplier.
-            "min_frequency": 1500,
-            "max_frequency": 4500,
-            "next_spawn": 0,
-            "adaptive_pacing": True,  # scale with how busy the channel is (see top-level "adaptive_pacing")
+            "weight": 1,  # share of drops relative to the other games (0 = never picked)
             "reward_range": [100, 500],
             "spawn_message": "Hi! Can someone pet me?",
             "pet_reaction": "\U0001F44B",  # 👋
@@ -35,10 +32,7 @@ DEFAULT_GUILD = {
         },
         "mathdrop": {
             "enabled": True,
-            "min_frequency": 1500,
-            "max_frequency": 4500,
-            "next_spawn": 0,
-            "adaptive_pacing": True,
+            "weight": 1,
             "reward_range": [50, 550],
             "operators": ["+", "-", "*", "/"],
             "response_timeout": 10,
@@ -46,10 +40,7 @@ DEFAULT_GUILD = {
         },
         "hunt": {
             "enabled": True,
-            "min_frequency": 1500,
-            "max_frequency": 4500,
-            "next_spawn": 0,
-            "adaptive_pacing": True,
+            "weight": 1,
             "reward_range": [50, 400],
             "response_timeout": 20,
             "trigger_mode": "both",  # "both" | "word" | "reaction"
@@ -92,10 +83,7 @@ DEFAULT_GUILD = {
         },
         "lootdrop": {
             "enabled": True,
-            "min_frequency": 750,
-            "max_frequency": 3750,
-            "next_spawn": 0,
-            "adaptive_pacing": True,
+            "weight": 1,
             "reward_range": [100, 1000],
             "bad_outcome_chance": 30,
             "streak_bonus": 10,
@@ -119,9 +107,8 @@ DEFAULT_GUILD = {
 
     # Adaptive spawn pacing (evac request, 2026-09-24) -- separate from
     # payout_pacing above (that's the per-user daily reward cap; this is how
-    # often games spawn at all). Scales every game's min/max_frequency (that
-    # has "adaptive_pacing": True in its own config -- see "games" above) up
-    # as chat gets quieter, so spawns thin out during dead stretches instead
+    # often games spawn at all). Stretches the shared drop timer's gap
+    # (drop_timer above) as chat gets quieter, so spawns thin out during dead stretches instead
     # of firing at the same rate as a busy afternoon. See
     # MinigameHub._pacing_multiplier for the exact math.
     "adaptive_pacing": {
@@ -129,8 +116,8 @@ DEFAULT_GUILD = {
         # "How busy" is read as distinct people who've talked in the spawn
         # channel in the last 5 minutes (activity.py's concurrency window --
         # the same number diagnostics reports as avg_concurrency).
-        "busy_threshold": 5,   # >= this many talkers = fully busy (games' min/max_frequency used as-is)
-        "quiet_threshold": 3,  # <= this many = fully quiet (frequencies stretched by quiet_multiplier)
+        "busy_threshold": 5,   # >= this many talkers = fully busy (the drop timer's gap used as-is)
+        "quiet_threshold": 3,  # <= this many = slowest (gap stretched by quiet_multiplier)
         "quiet_multiplier": 3.0,
         # After every process restart/cog reload, the live "how busy" reading
         # is blank for a while (see ActivityTracker.current_concurrency) --
@@ -169,10 +156,6 @@ DEFAULT_GUILD = {
 
     "last_game": None,
 
-    # Minimum seconds between any two games' scheduled times. Used only to
-    # nudge colliding timers apart -- each game still runs on its own
-    # random frequency.
-    "min_separation": 120,
 }
 
 DEFAULT_MEMBER = {

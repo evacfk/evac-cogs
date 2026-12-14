@@ -27,4 +27,4 @@ GAME_KEYS = ["pet", "mathdrop", "hunt", "lootdrop"]
 CONFIG_IDENTIFIER = 0xE7ACF3E5  # arbitrary, stable, evac/minigamehub
 
 # Bumped on every deploy so `.minigamehub version` can confirm the new build is live.
-COG_VERSION = "1.5.0"
+COG_VERSION = "1.6.0"

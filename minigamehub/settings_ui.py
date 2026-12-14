@@ -14,13 +14,10 @@ PARAM_SCHEMA maps game_key -> list of param specs:
   path:    single Config key (str) for scalar kinds, or a (min_key, max_key)
            tuple for "range_int"
   choices: allowed values, only for kind == "choice"
-  unit:    optional, "minutes" -- the field is stored in seconds (Config,
-           game logic) but shown/edited in minutes here, same convention as
-           the `.minigamehub` panel's frequency and
-           activity-window settings. Reserved for "how often"/"how long the whole
-           event runs" fields (spawn frequency); short
-           per-action timeouts (claim_timeout, etc.) stay
-           in seconds since minutes would just be awkward decimals there.
+  unit:    optional, "minutes" -- the field is stored in seconds but shown
+           and edited in minutes. No game field uses it any more (spawn timing
+           moved to the shared drop timer in the `.minigamehub` panel); short
+           per-action timeouts (claim_timeout, etc.) stay in seconds.
 """
 import re
 from typing import Optional
@@ -36,7 +33,6 @@ GAME_LABELS = {
 
 PARAM_SCHEMA = {
     "pet": [
-        {"key": "frequency", "label": "Spawn frequency (min)", "kind": "range_int", "path": ("min_frequency", "max_frequency"), "unit": "minutes"},
         {"key": "reward_range", "label": "Reward range", "kind": "range_int", "path": ("reward_range.0", "reward_range.1")},
         {"key": "window_seconds", "label": "Claim window (sec)", "kind": "int", "path": "window_seconds"},
         {"key": "pet_reaction", "label": "Pet reaction emoji", "kind": "str", "path": "pet_reaction"},
@@ -44,13 +40,11 @@ PARAM_SCHEMA = {
         {"key": "goodbye_message", "label": "Goodbye message", "kind": "str", "path": "goodbye_message"},
     ],
     "mathdrop": [
-        {"key": "frequency", "label": "Spawn frequency (min)", "kind": "range_int", "path": ("min_frequency", "max_frequency"), "unit": "minutes"},
         {"key": "reward_range", "label": "Reward range", "kind": "range_int", "path": ("reward_range.0", "reward_range.1")},
         {"key": "response_timeout", "label": "Answer timeout (sec)", "kind": "int", "path": "response_timeout"},
         {"key": "timeout_message", "label": "Timeout message", "kind": "str", "path": "timeout_message"},
     ],
     "hunt": [
-        {"key": "frequency", "label": "Spawn frequency (min)", "kind": "range_int", "path": ("min_frequency", "max_frequency"), "unit": "minutes"},
         {"key": "reward_range", "label": "Reward range", "kind": "range_int", "path": ("reward_range.0", "reward_range.1")},
         {"key": "response_timeout", "label": "Response timeout (sec)", "kind": "int", "path": "response_timeout"},
         {"key": "trigger_mode", "label": "Trigger mode", "kind": "choice", "path": "trigger_mode", "choices": ["both", "word", "reaction"]},
@@ -60,7 +54,6 @@ PARAM_SCHEMA = {
         {"key": "safe_reaction", "label": "Safe reaction emoji", "kind": "str", "path": "safe_reaction"},
     ],
     "lootdrop": [
-        {"key": "frequency", "label": "Spawn frequency (min)", "kind": "range_int", "path": ("min_frequency", "max_frequency"), "unit": "minutes"},
         {"key": "reward_range", "label": "Reward range", "kind": "range_int", "path": ("reward_range.0", "reward_range.1")},
         {"key": "bad_outcome_chance", "label": "Bad outcome chance (%)", "kind": "int", "path": "bad_outcome_chance"},
         {"key": "streak_bonus", "label": "Streak bonus (% per streak)", "kind": "int", "path": "streak_bonus"},

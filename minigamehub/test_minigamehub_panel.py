@@ -151,18 +151,22 @@ async def test_enabling_seeds_and_reshuffles_and_channel_is_required():
     assert g.spawn_channel.data == 10
 
 
-async def test_activity_window_and_spacing_are_validated_in_minutes():
+async def test_drop_timer_and_quiet_pause_are_validated_in_minutes():
     cog, g, _ = make()
-    for bad in ("0.1", "x", ""):
+    for bad in ({"gap_min": "0", "gap_max": "15"}, {"gap_min": "15", "gap_max": "12"}, {"gap_min": "x", "gap_max": "15"}):
         with pytest.raises(PanelError):
-            await cog._apply_activity_window(None, None, {"minutes": bad})
-    assert g.activity_window.data == 300
-    await cog._apply_activity_window(None, None, {"minutes": "10"})
-    assert g.activity_window.data == 600
-    with pytest.raises(PanelError):
-        await cog._apply_spacing(None, None, {"minutes": "-1"})
-    await cog._apply_spacing(None, None, {"minutes": "3"})
-    assert g.min_separation.data == 180
+            await cog._apply_drop_gap(None, None, bad)
+    assert (g.drop_timer.data["gap_min"], g.drop_timer.data["gap_max"]) == (720, 900)
+    await cog._apply_drop_gap(None, None, {"gap_min": "10", "gap_max": "20"})
+    t = g.drop_timer.data
+    assert (t["gap_min"], t["gap_max"]) == (600, 1200) and t["next_drop"] > 0  # timer re-rolled against the new gap
+    ok = {"talkers": "2", "window": "15", "wake": "5"}
+    for bad in ({**ok, "talkers": "-1"}, {**ok, "window": "0"}, {**ok, "window": "61"}, {**ok, "wake": "-1"}, {**ok, "talkers": "x"}):
+        with pytest.raises(PanelError):
+            await cog._apply_quiet_pause(None, None, bad)
+    await cog._apply_quiet_pause(None, None, ok)
+    t = g.drop_timer.data
+    assert (t["quiet_talkers"], t["quiet_window"], t["wake_delay"]) == (2, 900, 300)
 
 
 async def test_game_toggle_and_save_validation():
@@ -171,15 +175,16 @@ async def test_game_toggle_and_save_validation():
     assert "on" in await cog._apply_game_toggle(None, None, "pet") and g.games.data["pet"]["enabled"] is True
     with pytest.raises(PanelError):
         await cog._apply_game_toggle(None, None, "nope")
-    ok = {"min_minutes": "10", "max_minutes": "20", "reward_min": "5", "reward_max": "50"}
-    for bad in ({**ok, "min_minutes": "0"}, {**ok, "max_minutes": "5"}, {**ok, "reward_min": "50", "reward_max": "5"},
-                {**ok, "reward_min": "5", "reward_max": ""}, {**ok, "min_minutes": "x"}):
+    ok = {"weight": "2", "reward_min": "5", "reward_max": "50"}
+    for bad in ({**ok, "weight": "-1"}, {**ok, "weight": "101"}, {**ok, "weight": "x"},
+                {**ok, "reward_min": "50", "reward_max": "5"}, {**ok, "reward_min": "5", "reward_max": ""}):
         with pytest.raises(PanelError):
             await cog._apply_game_save(None, None, "pet", bad)
-    assert g.games.data["pet"]["min_frequency"] == 1500
-    await cog._apply_game_save(None, None, "pet", ok)
+    assert g.games.data["pet"]["weight"] == 1
+    text = await cog._apply_game_save(None, None, "pet", ok)
     pet = g.games.data["pet"]
-    assert (pet["min_frequency"], pet["max_frequency"], pet["reward_range"]) == (600, 1200, [5, 50])
+    assert (pet["weight"], pet["reward_range"]) == (2, [5, 50])
+    assert "40%" in text  # 2 of 5 total weight across the four games
     await cog._apply_game_save(None, None, "pet", {**ok, "reward_min": "", "reward_max": ""})
     assert g.games.data["pet"]["reward_range"] == [5, 50]
 
@@ -215,11 +220,11 @@ async def test_panel_lists_games_and_edits_one_through_the_form():
     click = Click(a)
     await p._on_item_edit(click)
     modal = click.response.modal
-    assert [modal.boxes[k].default for k in ("min_minutes", "max_minutes", "reward_min", "reward_max")] == ["25", "75", "50", "550"]
-    modal.boxes["max_minutes"]._value = "90"
+    assert [modal.boxes[k].default for k in ("weight", "reward_min", "reward_max")] == ["1", "50", "550"]
+    modal.boxes["weight"]._value = "0.5"
     done = Click(a)
     await modal.on_submit(done)
-    assert "\u2705" in note(done) and g.games.data["mathdrop"]["max_frequency"] == 5400
+    assert "\u2705" in note(done) and g.games.data["mathdrop"]["weight"] == 0.5
     await p._on_item(Click(a, ["mathdrop"]))
     toggle = Click(a)
     await p._make_item_action(0)(toggle)
@@ -237,9 +242,9 @@ async def test_panel_gating():
 
 def test_removed_setters_are_gone_and_probe_exists():
     names = {c.name for c in MinigameHub.minigamehub.commands}
-    for gone in ("toggle", "spacing", "channel", "activitywindow", "pacing"):
+    for gone in ("toggle", "spacing", "channel", "activitywindow", "pacing", "shuffle"):
         assert gone not in names
-    for kept in ("version", "settings", "schedule", "shuffle", "test", "stats", "leaderboard", "huntanimals", "game", "adaptive",
+    for kept in ("version", "settings", "schedule", "test", "stats", "leaderboard", "huntanimals", "game", "adaptive",
                  "scenario", "huntsafe", "diagnostics", "wipedata", "wipestats"):
         assert kept in names
     game = {c.name for c in MinigameHub.minigamehub.get_command("game").commands}
