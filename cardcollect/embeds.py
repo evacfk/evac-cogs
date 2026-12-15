@@ -10,7 +10,7 @@ from typing import Dict, List, Optional, Sequence, Tuple
 import discord
 
 from . import import_characters
-from .constants import ACTIVITY_TIMEZONE, SCORE_POINTS, SET_MIN_CARDS, TIERS, WISHLIST_MAX
+from .constants import ACTIVITY_TIMEZONE, DRAW_NAMES_MAX, SCORE_POINTS, SET_MIN_CARDS, TIERS, WISHLIST_MAX
 from .imagegen import RARITY_COLORS
 from .models import Card, SellToken, SeriesPreview
 
@@ -435,10 +435,14 @@ def draw_results_embed(
     set_lines: Sequence[str] = (),
     is_test: bool = False,
     upgrade_lines: Sequence[str] = (),
+    others: Optional[Dict[int, Sequence[str]]] = None,
 ) -> discord.Embed:
-    """The drop message after its draw: one line per card with the winner, how
-    many picked it, and what it was to them. Pick counts are shown only now
-    that the draw is over."""
+    """The drop message after its draw: one line per card with the winner and
+    what it was to them, then a small line naming everyone else who picked it.
+    `others` maps a card's position to those members' display names (plain
+    text, so the winner is the only mention). Picks are shown only now that the
+    draw is over."""
+    others = others or {}
     embed = discord.Embed(
         title="Test draw (nothing awarded)" if is_test else "Draw results",
         color=TEST_COLOR if is_test else EMBED_COLOR,
@@ -460,7 +464,14 @@ def draw_results_embed(
         else:
             tag = "" if is_test else _OUTCOME_TAG.get(result["outcome"], "")
             extra = f" · {tag}" if tag else ""
-            lines.append(f"{head} — <@{result['winner']}> ({result['pickers']} picked){extra}")
+            lines.append(f"{head} — <@{result['winner']}>{extra}")
+            names = others.get(result["position"], ())
+            if names:
+                shown = ", ".join(
+                    discord.utils.escape_mentions(discord.utils.escape_markdown(n)) for n in names[:DRAW_NAMES_MAX]
+                )
+                more = f" +{len(names) - DRAW_NAMES_MAX} more" if len(names) > DRAW_NAMES_MAX else ""
+                lines.append(f"-# also picked by {shown}{more}")
     if not is_test and any(r["winner"] is not None for r in results):
         lines.append("\nShowcase a win: `.card showcase add <ID>` (the number after the card)")
     embed.description = "\n".join(lines)

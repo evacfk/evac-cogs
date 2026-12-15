@@ -104,6 +104,7 @@ PICK_BUTTON_PREFIX = "cardcollect:pick:"  # + the card's position in the drop (0
 # member's draw weight, up to PITY_CAP times a normal entry; winning resets it.
 PITY_STEP = 0.25
 PITY_CAP = 2.0
+DRAW_NAMES_MAX = 10  # most losing pickers named per card in the results, the rest as "+N more"
 
 # Wishlist: how many cards a member can wish for, how many members one drop's
 # ping line names per card (the rest become "+N more"), and the ping line's reply.
@@ -164,7 +165,7 @@ FIND_GRID_PAGE_SIZE = GALLERY_PAGE_SIZE  # `.card find` picture view: one 4x3 gr
 GALLERY_VIEW_TIMEOUT_SECONDS = 180  # a stale pager after this just stops responding
 
 # bumped on every deploy so `.card version` can confirm the new build is live
-COG_VERSION = "2.24.0"
+COG_VERSION = "2.25.0"
 
 UPLOAD_CANCELLED = "cancelled"  # what wait_for_upload returns when the admin backs out
 UPLOAD_CANCEL_WORDS = ("cancel", "stop", "nevermind", "never mind", "exit", "quit")

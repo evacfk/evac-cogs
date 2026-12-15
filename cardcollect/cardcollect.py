@@ -793,7 +793,15 @@ class CardCollect(TradeUpActions, commands.Cog):
                     guild, picks=len(picks), cards_unpicked=unpicked, contested=sum(1 for r in results if r["contested"])
                 )
 
-        embed = embeds.draw_results_embed(results, cards, len(picks), set_lines, drop.is_test, upgrade_lines)
+        others = {
+            r["position"]: [
+                member.display_name
+                for uid, pos in picks.items()
+                if pos == r["position"] and uid != r["winner"] and (member := guild.get_member(uid)) is not None
+            ]
+            for r in results
+        }
+        embed = embeds.draw_results_embed(results, cards, len(picks), set_lines, drop.is_test, upgrade_lines, others)
         await self._edit_drop_message(drop, embed)
         return results
 

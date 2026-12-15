@@ -13,10 +13,29 @@ def test_draw_results_embed_shows_winner_picker_count_and_outcome():
         {"position": 0, "card_id": 10, "pickers": 3, "winner": 5, "outcome": "new", "contested": True, "boosted": False},
         {"position": 1, "card_id": 11, "pickers": 0, "winner": None, "outcome": None, "contested": False, "boosted": False},
     ]
-    embed = embeds.draw_results_embed(results, cards, 3, [], is_test=False)
+    embed = embeds.draw_results_embed(results, cards, 3, [], is_test=False, others={0: ["Ann", "Bo"]})
     text = embed.title + " " + (embed.description or "") + " ".join(f.name + f.value for f in embed.fields)
-    assert "Frieren" in text and "<@5>" in text and "3 picked" in text
-    assert "Fern" in text
+    assert "Frieren" in text and "<@5>" in text
+    assert "-# also picked by Ann, Bo" in text.split("\n")
+    assert "Fern" in text and embed.footer.text == "3 members picked"
+
+
+def test_draw_results_embed_names_nobody_when_the_winner_was_alone():
+    cards = {10: Card(10, "A", "S", "common", "10.png")}
+    won = [{"position": 0, "card_id": 10, "pickers": 1, "winner": 5, "outcome": "new", "contested": False, "boosted": False}]
+    text = embeds.draw_results_embed(won, cards, 1, others={0: []}).description
+    assert "also picked" not in text and "1 picked" not in text
+
+
+def test_draw_results_embed_caps_long_picker_lists_and_escapes_names():
+    cards = {i: Card(i, "N" * 100, "S" * 100, "common", "10.png") for i in (10, 11, 12)}
+    won = [{"position": p, "card_id": 10 + p, "pickers": 41, "winner": 10**18, "outcome": "sell_token", "contested": True, "boosted": False}
+           for p in range(3)]
+    names = ["_Romance Grinch_", "@everyone"] + ["*" * 32] * 38
+    text = embeds.draw_results_embed(won, cards, 123, others={0: names, 1: names, 2: names}).description
+    assert "\\_Romance Grinch\\_" in text and "@everyone" not in text
+    assert f"+{40 - embeds.DRAW_NAMES_MAX} more" in text
+    assert len(text) <= 4096
 
 
 def test_draw_results_embed_shows_card_ids_and_showcase_hint_only_for_real_wins():

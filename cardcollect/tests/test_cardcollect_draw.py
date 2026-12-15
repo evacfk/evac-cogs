@@ -1201,3 +1201,20 @@ async def test_the_first_pick_on_a_real_drop_counts_for_the_daily_quest_but_a_ch
     await cog.handle_pick(b, message.id, 0)
     assert _quest_hits(cog) == [(a.id, "pick")]
 
+
+
+@pytest.mark.asyncio
+async def test_results_name_everyone_who_picked_a_card_and_lost(cog):
+    guild, admin, members, channel, drop, message, ids = await ready_draw(cog, 931, n_members=4, n_cards=2)
+    for i, member in enumerate(members):
+        member.display_name = f"Picker{i}"
+    for member in members[:3]:
+        cog.register_pick(member, message.id, 0)
+    cog.register_pick(members[3], message.id, 1)
+    results = await cog._resolve_drop(drop)
+    lines = message.embeds[-1].description.split("\n")
+    also = [line for line in lines if line.startswith("-# also picked by ")]
+    assert len(also) == 1  # the second card had one picker, so it names nobody
+    losers = {m.display_name for m in members[:3] if m.id != results[0]["winner"]}
+    assert set(also[0].removeprefix("-# also picked by ").split(", ")) == losers
+    assert f"<@{results[0]['winner']}>" in lines[lines.index(also[0]) - 1]
