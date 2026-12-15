@@ -44,6 +44,7 @@ from .constants import (
     ART_MAX_UPLOAD_BYTES,
     COG_VERSION,
     DAILY_STREAK_BONUS_EVERY,
+    DUP_TIPS_SHOWN,
     DEFAULT_DAILY_WEIGHTS,
     DEFAULT_DRAW_WINDOW_SECONDS,
     DEFAULT_DROP_CHANCE,
@@ -617,6 +618,17 @@ class CardCollect(TradeUpActions, commands.Cog):
         return (f"You already have 2 copies, so this one became a **duplicate token**: keep it to upgrade "
                 f"**{card.name}** (`.card find {card.card_id}`), or {sell}.")
 
+    async def _take_dup_tip(self, guild: discord.Guild, member: discord.Member) -> bool:
+        """True (and counted) while this member is still owed the full duplicate-token explanation on their
+        daily pull; False once they've had DUP_TIPS_SHOWN of them and the reply goes down to one short line."""
+        async with self._get_claim_lock(guild.id):
+            state = await self._member_state(member)
+            if state.dup_tips >= DUP_TIPS_SHOWN:
+                return False
+            state.dup_tips += 1
+            await self._save_member_state(member, state)
+            return True
+
     async def upgrade_ready(self, guild: discord.Guild, state: MemberState, card: Card) -> Optional[dict]:
         """The upgrade plan if this member now holds enough duplicates of `card`
         for its next finish (wondercoin aside), else None."""
@@ -624,11 +636,16 @@ class CardCollect(TradeUpActions, commands.Cog):
         plan = engine.upgrade_plan(state.collection, state.sell_tokens, card.card_id, state.finish_of(card.card_id), costs)
         return plan if plan["ok"] else None
 
-    async def upgrade_nudge(self, guild: discord.Guild, state: MemberState, card: Card, who: str = "You") -> Optional[str]:
-        """"✨ You have enough duplicates to upgrade X to Holo ..." or None."""
+    async def upgrade_nudge(self, guild: discord.Guild, state: MemberState, card: Card, who: str = "You",
+                            compact: bool = False) -> Optional[str]:
+        """"✨ You have enough duplicates to upgrade X to Holo ..." or None. `compact` is the one-line form the
+        daily pull uses once a member has seen the full wording."""
         plan = await self.upgrade_ready(guild, state, card)
         if plan is None:
             return None
+        if compact:
+            price = f" ({plan['coins']:,})" if plan["coins"] else ""
+            return f"✨ {card.name} can upgrade to {plan['finish'].title()}{price}: `.card find {card.card_id}`"
         cost = f" for {plan['coins']:,} wondercoin" if plan["coins"] else ""
         have = "have" if who == "You" else "has"
         return (f"✨ {who} {have} enough duplicates to upgrade **{card.name}** to **{plan['finish'].title()}**"
@@ -717,6 +734,8 @@ class CardCollect(TradeUpActions, commands.Cog):
                 stats["since"] = time.time()
             if any(key.startswith("coin_") for key in counts) and not stats.get("coin_since"):
                 stats["coin_since"] = time.time()  # when the wondercoin counters started
+            if any(key.startswith("pull_via_") for key in counts) and not stats.get("pull_via_since"):
+                stats["pull_via_since"] = time.time()  # when hub-vs-typed pull counting started
             for key, value in counts.items():
                 stats[key] = stats.get(key, 0) + value
             if daily_pull_date:
@@ -1387,41 +1406,52 @@ class CardCollect(TradeUpActions, commands.Cog):
                 pack_view.message = sent
             return
         card, outcome, price, streak, bonus, set_done = result
-        lines = [f"\U0001f3b4 {ctx.author.mention} pulled **{card.name}**"
-                 + (f" ({card.display_series})" if card.display_series else "") + f" · **{card.rarity}** · `#{card.card_id}`"]
-        if outcome == "duplicate":
-            lines.append("Spare copy: trade or gift it, or use it to upgrade your card.")
-        elif outcome == "sell_token":
-            lines.append(self.token_note(card, price))
-        if outcome in ("duplicate", "sell_token"):
-            nudge = await self.upgrade_nudge(ctx.guild, await self._member_state(ctx.author), card)
-            if nudge:
-                lines.append(nudge)
+        await self._bump_stats(ctx.guild, **{"pull_via_hub" if private else "pull_via_typed": 1})
+        # The pull itself (and a finished set, which is worth a cheer) is the public part. Everything else is a
+        # short status line and one footer line; when the hub runs this they go to the clicker privately.
+        public = [f"\U0001f3b4 {ctx.author.mention} pulled **{card.name}**"
+                  + (f" ({card.display_series})" if card.display_series else "") + f" · **{card.rarity}** · `#{card.card_id}`"]
         if set_done is not None:
-            lines.append(f"\U0001f3c6 Set complete: **{set_done[0]}**! +{set_done[1]:,} wondercoin.")
-        streak_line = f"\U0001f525 Streak: **{streak}** day{'s' if streak != 1 else ''}"
+            public.append(f"\U0001f3c6 Set complete: **{set_done[0]}**! +{set_done[1]:,} wondercoin.")
+        status = []
+        if outcome in ("duplicate", "sell_token"):
+            full = await self._take_dup_tip(ctx.guild, ctx.author)  # the first few get the whole explanation
+            if full:
+                status.append("Spare copy: trade or gift it, or use it to upgrade your card." if outcome == "duplicate"
+                              else self.token_note(card, price))
+            elif outcome == "duplicate":
+                status.append("Spare copy (tradeable)")
+            else:
+                status.append("Duplicate token" + (f" · sells for {price:,}" if price else ""))
+            nudge = await self.upgrade_nudge(ctx.guild, await self._member_state(ctx.author), card, compact=not full)
+            if nudge:
+                status.append(nudge)
+        footer = f"\U0001f525 {streak}-day streak"
         if bonus:
-            streak_line += " — bonus day, rarity bumped up!"
+            footer += " · bonus day"
         else:
             left = DAILY_STREAK_BONUS_EVERY - (streak % DAILY_STREAK_BONUS_EVERY)
-            streak_line += f" · bonus pull in {left} day{'s' if left != 1 else ''}"
-        lines.append(streak_line)
-        if extra_pack:
-            lines.append(f"\U0001f381 Extra packs are available: {pack_price:,} wondercoin each.")
-        elif pack_view is not None:
-            if bonus and pack_price:
-                lines.append(f"\U0001f381 Streak bonus: today's pack is **half price** ({pack_price:,}). "
-                             f"{PACK_SIZE} cards, one guaranteed rare or better.")
-            else:
-                lines.append(f"\U0001f381 Want more? Today's pack: {PACK_SIZE} cards, one guaranteed rare or better.")
+            footer += f" · bonus in {left} day{'s' if left != 1 else ''}"
+        if bonus and pack_price and pack_view is not None and not extra_pack:
+            footer += " · \U0001f381 pack half price"  # the button carries the price; this only flags the discount
+        status.append(footer)
         image_bytes = self._read_card_image(ctx.guild, card.card_id)
-        if image_bytes is None:
-            sent = await ctx.send("\n".join(lines), allowed_mentions=discord.AllowedMentions.none(), **extra)
-        else:
-            rendered = await asyncio.to_thread(imagegen.render_single, card, image_bytes,
+        rendered = None
+        if image_bytes is not None:
+            rendered = await asyncio.to_thread(imagegen.render_thumb, card, image_bytes,
                                                (await self._member_state(ctx.author)).collection.count(card.card_id))
-            sent = await ctx.send("\n".join(lines), file=discord.File(rendered, filename="daily.png"),
-                                  allowed_mentions=discord.AllowedMentions.none(), **extra)
+        none = discord.AllowedMentions.none()
+        files = {"file": discord.File(rendered, filename="daily.png")} if rendered is not None else {}
+        if private:
+            await ctx.send("\n".join(public), allowed_mentions=none, **files)
+            try:
+                sent = await private("\n".join(status), **extra)
+            except discord.HTTPException:
+                log.warning("cardcollect: couldn't send %s the private pull details; posting them instead",
+                            getattr(ctx.author, "id", "?"), exc_info=True)
+                sent = await ctx.send("\n".join(status), allowed_mentions=none, **extra)
+        else:
+            sent = await ctx.send("\n".join(public + status), allowed_mentions=none, **files, **extra)
         if pack_view is not None:
             pack_view.message = sent
 

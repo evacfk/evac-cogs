@@ -158,6 +158,8 @@ ACTIVITY_TIMEZONE = "America/Los_Angeles"
 CARD_IMAGE_SIZE = (400, 560)  # portrait card aspect, consistent tile size for drops + gallery
 GALLERY_TILE_SIZE = (140, 196)
 GALLERY_FAVORITE_TILE_SIZE = (240, 336)
+DAILY_THUMB_SIZE = (240, 336)  # the card image under a `.card daily` pull: small, so the reply doesn't fill the screen
+DUP_TIPS_SHOWN = 3  # the first few duplicates a member pulls get the full explanation; after that, one short line
 GALLERY_COLUMNS = 4
 GALLERY_ROWS_PER_PAGE = 3  # keeps a page's image small enough to read on mobile
 GALLERY_PAGE_SIZE = GALLERY_COLUMNS * GALLERY_ROWS_PER_PAGE
@@ -165,7 +167,7 @@ FIND_GRID_PAGE_SIZE = GALLERY_PAGE_SIZE  # `.card find` picture view: one 4x3 gr
 GALLERY_VIEW_TIMEOUT_SECONDS = 180  # a stale pager after this just stops responding
 
 # bumped on every deploy so `.card version` can confirm the new build is live
-COG_VERSION = "2.25.0"
+COG_VERSION = "2.26.0"
 
 UPLOAD_CANCELLED = "cancelled"  # what wait_for_upload returns when the admin backs out
 UPLOAD_CANCEL_WORDS = ("cancel", "stop", "nevermind", "never mind", "exit", "quit")

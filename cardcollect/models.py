@@ -118,6 +118,7 @@ class MemberState:
 
     tradeup_date: str = ""  # ISO date (Pacific) tradeup_counts is for
     tradeup_counts: dict = field(default_factory=dict)  # result rarity -> trade-ups that day
+    dup_tips: int = 0  # times `.card daily` has spelled out the duplicate-token rules (it stops after DUP_TIPS_SHOWN)
 
     def finish_of(self, card_id: int) -> int:
         return int(self.finishes.get(card_id, 0)) if card_id in self.collection else 0
@@ -145,6 +146,7 @@ class MemberState:
             "finishes": {str(k): int(v) for k, v in self.finishes.items() if v},
             "tradeup_date": self.tradeup_date,
             "tradeup_counts": dict(self.tradeup_counts),
+            "dup_tips": self.dup_tips,
         }
 
     @staticmethod
@@ -174,6 +176,7 @@ class MemberState:
             finishes={int(k): int(v) for k, v in (data.get("finishes") or {}).items() if v},
             tradeup_date=data.get("tradeup_date", "") or "",
             tradeup_counts=dict(data.get("tradeup_counts") or {}),
+            dup_tips=int(data.get("dup_tips", 0) or 0),
         )
 
 

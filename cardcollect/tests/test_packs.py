@@ -288,22 +288,25 @@ async def test_hub_already_pulled_is_private_and_a_confirmed_pack_reveals_in_the
 
 
 @pytest.mark.asyncio
-async def test_hub_fresh_pull_is_public_with_the_pack_button_and_the_reveal_stays_there(cog):
+async def test_hub_fresh_pull_is_public_but_the_pack_button_is_private_and_the_reveal_stays_public(cog):
+    # 2.26.0: only the pull is public; the status lines and the pack button go to the clicker privately.
     guild, _a, member, channel = await setup(cog, 414)
     hub = FakeChannel(41499, guild)
     ctx = FakeCtx(member, guild, channel)
     ctx.reply_privately = private = PrivateReplies()
     await cog.card.commands["daily"].callback(cog, ctx)
-    assert private.replies == []  # a real pull isn't private
     pulled = ctx.sent[-1]
-    assert "pulled" in pulled.content and isinstance(pulled.view, views.PackView)
-    assert pulled.view.reveal_channel is channel
-    press = Inter(member, channel, message=pulled)
-    await pulled.view.button.callback(press)
-    yes = Inter(member, channel)
+    assert "pulled" in pulled.content and pulled.view is None
+    (text, kwargs, private_msg), = private.replies
+    pack_view = kwargs["view"]
+    assert isinstance(pack_view, views.PackView) and pack_view.reveal_channel is channel
+    assert pack_view.message is private_msg
+    press = Inter(member, hub, message=private_msg)  # the clicker presses it on the private message, in the hub
+    await pack_view.button.callback(press)
+    yes = Inter(member, hub)
     await press.sent_views[-1].confirm.callback(yes)
     assert "opened today's pack" in channel.sent[-1].content and hub.sent == []
-    assert yes.original_edit["content"] == "Pack opened! The cards are in the channel."  # same channel: no mention
+    assert channel.mention in yes.original_edit["content"]  # the clicker is told where to look
 
 
 @pytest.mark.asyncio

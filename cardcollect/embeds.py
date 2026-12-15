@@ -244,6 +244,17 @@ def diagnostics_embed(
             inline=False,
         )
 
+    if stats and (stats.get("pull_via_hub") or stats.get("pull_via_typed")):
+        hub, typed = stats.get("pull_via_hub", 0), stats.get("pull_via_typed", 0)
+        since_ts = stats.get("pull_via_since")
+        since_day = (datetime.datetime.fromtimestamp(since_ts, tz=datetime.timezone.utc).strftime("%Y-%m-%d")
+                     if since_ts else "?")
+        embed.add_field(
+            name=f"Daily pulls by source (since {since_day})",
+            value=f"Hub **{hub}** · typed **{typed}** ({hub / (hub + typed) * 100:.0f}% hub)",
+            inline=False,
+        )
+
     embed.add_field(name="Suggested drop_chance", value=f"{suggested_drop_chance * 100:.3f}%", inline=True)
     embed.add_field(name="Suggested drop_cooldown_seconds", value=str(suggested_drop_cooldown_seconds), inline=True)
     embed.set_footer(text="Full data attached as JSON. Re-run periodically as activity patterns shift.")

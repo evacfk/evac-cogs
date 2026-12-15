@@ -23,6 +23,7 @@ from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont
 
 from .constants import (
     CARD_IMAGE_SIZE,
+    DAILY_THUMB_SIZE,
     FINISHES,
     GALLERY_COLUMNS,
     GALLERY_FAVORITE_TILE_SIZE,
@@ -680,6 +681,16 @@ def render_single(card: Card, image_bytes: bytes, quantity: int = 1, finish: int
     if animate and is_animated(finish):
         return encode_gif(render_card_frames(card, image_bytes, quantity=quantity, show_id=True, finish=finish))
     tile = render_card(card, image_bytes, quantity=quantity, show_id=True, finish=finish)
+    buf = io.BytesIO()
+    tile.convert("RGBA").save(buf, format="PNG")
+    buf.seek(0)
+    return buf
+
+
+def render_thumb(card: Card, image_bytes: bytes, quantity: int = 1, size: Tuple[int, int] = DAILY_THUMB_SIZE) -> io.BytesIO:
+    """A small card picture (with its "#<id>" and "xN" badges) for the `.card daily` reply, so a pull doesn't
+    push the chat up by a screenful. `.card show` still uses render_single for the full-size card."""
+    tile = render_card(card, image_bytes, quantity=quantity, show_id=True, size=size)
     buf = io.BytesIO()
     tile.convert("RGBA").save(buf, format="PNG")
     buf.seek(0)
