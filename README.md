@@ -1,7 +1,7 @@
 # evac-cogs
 
 Custom Red-DiscordBot cogs for the Wonderland server, running on **Hana** (Red 3.5, prefix `.`).
-19 cogs, each a folder with its own `info.json`. Install name = folder name.
+Each cog has its own folder and `info.json` file. Use the folder name to install the cog.
 Versions, full command lists and cross-cog links are in [`INDEX.md`](INDEX.md), generated from the code on every push (`python build_index.py`).
 
 Most cogs are set up through an interactive **settings panel**: dropdowns for channels and roles, buttons for on/off,
