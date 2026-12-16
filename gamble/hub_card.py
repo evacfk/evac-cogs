@@ -169,7 +169,7 @@ if V2:
         """The hub card. Built fresh on every render; one routing copy is registered at load."""
 
         def __init__(self, cog, games: dict, quests: bool, flagship_keys: Iterable[str],
-                     quests_custom_id: str, banner: bool = True, duel: bool = False):
+                     quests_custom_id: str, banner: bool = True, duel: Optional[int] = None):
             super().__init__(timeout=None)
             grey, blurple = discord.ButtonStyle.secondary, discord.ButtonStyle.primary
 
@@ -191,8 +191,9 @@ if V2:
             children.append(discord.ui.ActionRow(*row))
             children.append(discord.ui.ActionRow(_MoreSelect(cog, more_options(games, flagship_keys, True))))
             bottom = [_HubButton(cog, "active", "gamblehub:active", "Active Tables", "\U0001F4CB", grey)]
-            if duel:
-                bottom.append(_HubButton(cog, "duel", DUEL_CUSTOM_ID, "Find a duel", "\u2694\ufe0f", grey))
+            if duel is not None:                      # None: matchmaking is off, no button. A number: how many are waiting
+                label = "Find a duel" + (f" \u00b7 {duel} waiting" if duel else "")
+                bottom.append(_HubButton(cog, "duel", DUEL_CUSTOM_ID, label, "\u2694\ufe0f", grey))
             children.append(discord.ui.ActionRow(*bottom))
             children.append(discord.ui.Separator())
             children.append(discord.ui.TextDisplay(FOOTER))

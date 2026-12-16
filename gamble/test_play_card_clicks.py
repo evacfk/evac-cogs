@@ -136,6 +136,9 @@ async def test_hub_duel_click_opens_matchmaking_when_it_is_on():
         async def matchmaking_open(self, guild):
             return True
 
+        def matchmaking_waiting(self, guild):
+            return 2
+
         async def open_matchmaking(self, interaction):
             opened.append(interaction)
 
@@ -162,3 +165,48 @@ async def test_hub_duel_click_says_so_when_matchmaking_is_unavailable(duel):
     ix = SimpleNamespace(guild=object(), response=_Resp())
     await cog.handle_duel_click(ix)
     assert ix.response.sent == ["Duel matchmaking isn't available right now."]
+
+
+@pytest.mark.asyncio
+async def test_queue_changes_bunch_into_one_hub_edit_with_the_latest_number(monkeypatch):
+    import asyncio
+    import gamble.gamblethreads as gt
+    monkeypatch.setattr(gt, "DUEL_COUNT_GAP", 0)
+    state = {"n": 0}
+    refreshed = []
+
+    class FakeDuel:
+        async def matchmaking_open(self, guild):
+            return True
+
+        def matchmaking_waiting(self, guild):
+            return state["n"]
+
+        async def open_matchmaking(self, interaction):
+            pass
+
+    class Conf:
+        async def hub_message_id(self):
+            return 55
+
+    cog = _hub_cog(FakeDuel())
+    cog._duel_tasks, cog._duel_last = {}, {}
+    cog.config = SimpleNamespace(guild=lambda g: Conf())
+
+    async def uses_card(guild):
+        return True
+
+    async def refresh(guild, new_banner=False):
+        refreshed.append(await cog._duel_state(guild))
+
+    cog._hub_uses_card, cog._refresh_hub_message = uses_card, refresh
+    guild = SimpleNamespace(id=1)
+    for n in (1, 2, 3):                       # three changes before the first update lands
+        state["n"] = n
+        await cog.on_wonderland_duel_queue(guild)
+    await asyncio.sleep(1.2)
+    assert refreshed == [3] and cog._duel_tasks == {}
+    state["n"] = 0
+    await cog.on_wonderland_duel_queue(guild)  # a later change gets its own update
+    await asyncio.sleep(1.2)
+    assert refreshed == [3, 0]

@@ -19,7 +19,8 @@ from .settings_panel import PanelError, open_panel
 
 log = logging.getLogger("red.evac-cogs.gamble")
 
-COG_VERSION = "1.12.0"
+COG_VERSION = "1.12.1"
+DUEL_COUNT_GAP = 30                 # seconds between hub edits that only change the duel "waiting" number
 
 # The pixel canvas (canvas_*.py) is built into this cog: no commands of its own. Members open it from the
 # hub's "More…" dropdown (a "canvas" mode entry, handled here instead of resolving a command); mods use
@@ -537,6 +538,8 @@ class GambleThreads(commands.Cog):
         self._canvas_retry: dict = {}    # guild id -> unix time before which the weekly post isn't retried
         self._canvas_live_retry: dict = {}   # guild id -> unix time before which the live message isn't retried
         self._tap_lock = asyncio.Lock()
+        self._duel_tasks: dict = {}      # guild id -> a pending update of the hub's duel "waiting" number
+        self._duel_last: dict = {}       # guild id -> unix time of the last such update
         self._hub_msg_ids: set = set()   # ids of the synthetic messages the hub is invoking right now
         self._nudged: dict = {}          # (user id, command) -> unix time of the last nudge
         self._cleanup_task = self.bot.loop.create_task(self._cleanup_loop())
@@ -550,7 +553,7 @@ class GambleThreads(commands.Cog):
         if hub_card.V2:
             # Same custom_ids as HubView, so either copy routes a click on either look of the hub.
             routing = {k: {"label": k, "emoji": None} for k in ("gamble",) + hub_card.FLAGSHIP_ROW}
-            self.bot.add_view(hub_card.CasinoCard(self, routing, True, FLAGSHIP_KEYS, QUESTS_CUSTOM_ID, banner=False, duel=True))
+            self.bot.add_view(hub_card.CasinoCard(self, routing, True, FLAGSHIP_KEYS, QUESTS_CUSTOM_ID, banner=False, duel=0))
         self.bot.add_view(CloseTableView(self))
         self.bot.add_check(self._hub_only_check)
         self.bot.add_view(canvas_ui.LiveView(self))
@@ -559,6 +562,8 @@ class GambleThreads(commands.Cog):
     def cog_unload(self):
         self.bot.remove_check(self._hub_only_check)
         self._cleanup_task.cancel()
+        for task in getattr(self, "_duel_tasks", {}).values():
+            task.cancel()
         seed_task = getattr(self, "_seed_task", None)
         if seed_task is not None:
             seed_task.cancel()
@@ -1465,13 +1470,38 @@ class GambleThreads(commands.Cog):
             return
         await opener(interaction)
 
-    async def _duel_available(self, guild: discord.Guild) -> bool:
-        """Whether the duel cog is loaded with matchmaking switched on, so the hub shows Find a duel."""
+    async def _duel_state(self, guild: discord.Guild) -> Optional[int]:
+        """None when matchmaking is off (no button on the hub), else how many members are searching right now."""
         try:
             duel = self.bot.get_cog("Duel")
-            return bool(hasattr(duel, "open_matchmaking") and await duel.matchmaking_open(guild))
+            if hasattr(duel, "open_matchmaking") and await duel.matchmaking_open(guild):
+                return int(duel.matchmaking_waiting(guild))
         except Exception:
-            return False
+            log.exception("gamble: couldn't read the duel queue")
+        return None
+
+    async def _duel_available(self, guild: discord.Guild) -> bool:
+        return await self._duel_state(guild) is not None
+
+    @commands.Cog.listener()
+    async def on_wonderland_duel_queue(self, guild: discord.Guild) -> None:
+        """The duel queue changed: update the hub's "N waiting". Bunched to one edit per DUEL_COUNT_GAP seconds."""
+        if guild.id in self._duel_tasks:
+            return                                  # one is already on its way and will read the latest number
+        wait = max(1.0, self._duel_last.get(guild.id, 0) + DUEL_COUNT_GAP - time.time())
+        task = asyncio.create_task(self._duel_count_later(guild, wait))
+        self._duel_tasks[guild.id] = task
+
+    async def _duel_count_later(self, guild: discord.Guild, wait: float) -> None:
+        await asyncio.sleep(wait)
+        self._duel_tasks.pop(guild.id, None)        # a change from here on gets its own update
+        self._duel_last[guild.id] = time.time()
+        try:
+            conf = self.config.guild(guild)
+            if await conf.hub_message_id() and await self._hub_uses_card(guild):
+                await self._refresh_hub_message(guild)
+        except Exception:
+            log.exception("gamble: updating the hub's duel count failed")
 
     async def handle_duel_click(self, interaction: discord.Interaction) -> None:
         """The hub's Find a duel button: hands over to the duel cog, which asks for a wager limit."""
@@ -1522,7 +1552,7 @@ class GambleThreads(commands.Cog):
 
         try:
             if await self._hub_uses_card(guild):
-                duel = await self._duel_available(guild)
+                duel = await self._duel_state(guild)
                 view = hub_card.CasinoCard(self, games, quests, FLAGSHIP_KEYS, QUESTS_CUSTOM_ID, duel=duel)
                 banner = hub_card.pick_banner(self._data_path())
                 if message is None:

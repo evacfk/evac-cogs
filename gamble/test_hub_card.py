@@ -423,7 +423,7 @@ async def test_only_commands_with_a_hub_button_can_be_made_button_only(tmp_path)
 
 
 def test_hub_shows_find_a_duel_next_to_active_tables_only_when_asked():
-    view = hub_card.CasinoCard(object(), LIVE, True, FLAGSHIP_KEYS, QUESTS_CUSTOM_ID, duel=True)
+    view = hub_card.CasinoCard(object(), LIVE, True, FLAGSHIP_KEYS, QUESTS_CUSTOM_ID, duel=0)
     parts = list(walk(view.to_components()))
     buttons = {b["custom_id"]: b for b in parts if b["type"] == 2}
     assert buttons[hub_card.DUEL_CUSTOM_ID]["label"] == "Find a duel"
@@ -438,7 +438,14 @@ def test_hub_shows_find_a_duel_next_to_active_tables_only_when_asked():
 async def test_duel_button_routes_to_the_cog():
     calls = []
     cog = SimpleNamespace(handle_duel_click=lambda i: _rec(calls, ("duel",)))
-    view = hub_card.CasinoCard(cog, LIVE, True, FLAGSHIP_KEYS, QUESTS_CUSTOM_ID, duel=True)
+    view = hub_card.CasinoCard(cog, LIVE, True, FLAGSHIP_KEYS, QUESTS_CUSTOM_ID, duel=0)
     items = {getattr(i, "custom_id", None): i for i in view.walk_children()}
     await items[hub_card.DUEL_CUSTOM_ID].callback(None)
     assert calls == [("duel",)]
+
+
+def test_find_a_duel_label_shows_how_many_are_waiting():
+    def label(n):
+        view = hub_card.CasinoCard(object(), LIVE, True, FLAGSHIP_KEYS, QUESTS_CUSTOM_ID, duel=n)
+        return next(p["label"] for p in walk(view.to_components()) if p.get("custom_id") == hub_card.DUEL_CUSTOM_ID)
+    assert (label(0), label(1), label(4)) == ("Find a duel", "Find a duel · 1 waiting", "Find a duel · 4 waiting")
