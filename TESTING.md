@@ -11,17 +11,17 @@ Always also run `pytest test_index.py test_panel_sync.py` (green in A, B and C) 
 | Env | What it is | Setup |
 |---|---|---|
 | **A. Stub** | Python 3.13, no discord.py, no Red. `conftest.py` stubs both. | `pip install --break-system-packages pytest pytest-asyncio pillow jinja2 aiohttp` in a venv that has no discord.py |
-| **B. discord.py + stubbed Red** | Python 3.13, real discord.py, Red still stubbed. The default sandbox setup. | `pip install --break-system-packages discord.py pytest pytest-asyncio` |
+| **B. discord.py + stubbed Red** | Python 3.13, real discord.py, Red still stubbed. The default sandbox setup. | `pip install --break-system-packages discord.py pytest pytest-asyncio pillow jinja2` |
 | **C. Real Red** | Python 3.11 with Red-DiscordBot installed (Red does not install on 3.13). | `uv venv --python 3.11 /tmp/redvenv`, then `uv pip install --python /tmp/redvenv/bin/python Red-DiscordBot pytest pytest-asyncio pillow jinja2 pip` |
 
 ## Which env for which cog
 
-Green means the whole suite passes. Checked on 2026-11-27.
+Checked on 2026-12-16. Some stub suites skip integration tests. Use C for full Red coverage where indicated.
 
 | Cog | Use | Notes |
 |---|---|---|
 | afterdark | A or B | Fails in C (tests call stub command objects via `.func`) |
-| bumpreward | `bash bumpreward/run_tests.sh` | Own runner loads `_redbot_stub`; plain `pytest bumpreward` errors |
+| bumpreward | B, `bash bumpreward/run_tests.sh` | Own runner loads `_redbot_stub`; plain `pytest bumpreward` errors |
 | blackjacktable | C | Needs real `redbot.core.bank` |
 | cardcollect | B | Errors in A and C |
 | celebrations | A, B or C | |
@@ -30,15 +30,16 @@ Green means the whole suite passes. Checked on 2026-11-27.
 | gamble | C | Needs real `redbot.core.bank` |
 | hungergames | B or C | 38 failures in A |
 | lurker | B or C | |
-| minigamehub | B or C | Some tests skip in A |
+| minigamehub | C | Needs real redbot.core.bank |
 | puzzle | C | Needs real `redbot.core.bank` |
 | redditfeed | A | 3 tests fail in B and C: they read stub-only attributes (`embed.image_url`, `embed.footer_text`) |
 | rejoinwatch | A, B or C | |
-| serverpulse | A | 9 tests fail in B and C: they read stub-only attributes (`embed.footer_text`, `modal.box`, `.callback`). `test_dashboard.py` also needs `jinja2` |
+| secrethunt | C | Retired cog cleanup tests |
+| serverpulse | A | Allow local loopback for the mock HTTP server. 9 tests fail in B and C: they read stub-only attributes (`embed.footer_text`, `modal.box`, `.callback`). `test_dashboard.py` also needs `jinja2` |
 | tgfeed | A or B | |
 | verdict | B or C | Errors in A |
 | wonderevents | A, B or C | |
-| wonderland | B or C | Failures and errors in A |
+| wonderland | C | Needs Red’s config_fr fixture |
 | wonderpet | B or C | Errors in A |
 
 ## Reading a failure

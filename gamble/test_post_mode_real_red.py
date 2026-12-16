@@ -113,6 +113,8 @@ async def world(red, monkeypatch):
     monkeypatch.setattr(commands.Context, "send", fake_send, raising=False)
     await red.set_prefixes(prefixes=["."])  # like the real bot
     red._red_ready.set()  # a bot that never connected must still look "ready" to Red's before-invoke hook
+    # Load the synthetic guild members even when the Red fixture disables caching.
+    monkeypatch.setattr(red._connection, "member_cache_flags", discord.MemberCacheFlags.all())
     red._connection.user = discord.ClientUser(state=red._connection, data=_user(BOT_ID, "Hana", bot=True))
     seen = {}
 
