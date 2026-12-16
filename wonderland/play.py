@@ -94,7 +94,7 @@ def _row_text(row: dict) -> str:
             return "new ones waiting, tap Daily Quests"
         return f"{row['count']}/{row['total']} done" + ("" if row["done"] else ", tap Daily Quests")
     if key == "pet":
-        return "done" if row["done"] else f"your free care is waiting in {where}"
+        return "done" if row["done"] else "your free care is waiting, pick one below"
     if key == "verdict":
         return "answered" if row["done"] else f"not answered yet, in {where}"
     if key == "acro":
@@ -125,7 +125,7 @@ def day_text(rows: List[dict]) -> str:
 # ------------------------------------------------------------------ tap counts
 
 KEEP_DAYS = 35
-BUTTONS = {"day": "Your day", "quests": "Daily Quests", "cards": "Daily Cards", "payday": "Payday"}
+BUTTONS = {"day": "Your day", "quests": "Daily Quests", "cards": "Daily Cards", "payday": "Payday", "pet": "Pet care (on Your day)"}
 
 
 def count_tap(days: Dict[str, dict], day: str, key: str, place: str, user_id: int) -> None:

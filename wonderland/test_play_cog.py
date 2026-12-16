@@ -279,6 +279,33 @@ async def test_each_button_reaches_its_feature_and_is_counted(w):
     assert "0 different members" in await w.cog._play_apply_usage(w.guild, None)
 
 
+async def test_pet_care_is_done_from_the_private_panel_and_the_line_turns_done(w):
+    used = []
+
+    async def care(interaction, kind):
+        used.append(kind)
+        await interaction.response.send_message("You fed Bun.", ephemeral=True)
+    w.quests.day_status = lambda m: _ret([{"key": "pet", "done": bool(used), "channel": CUDDLE}])
+    embed, view = await w.cog._play_day_parts(None)                    # pet cog gone: no line, no dead buttons
+    assert view is None and "Pet care" not in embed.description
+
+    w.cogs["WonderPet"] = SimpleNamespace(handle_action=care)
+    embed, view = await w.cog._play_day_parts(None)
+    assert "pick one below" in embed.description and f"<#{CUDDLE}>" not in embed.description
+    assert [b.label for b in view.children] == ["Feed", "Play", "Clean"]
+    click, edits = Click(w.guild), []
+    click.message = SimpleNamespace(id=55)
+
+    async def edit_message(mid, **kw):
+        edits.append((mid, kw))
+    click.followup.edit_message = edit_message
+    await view.children[0].callback(click)
+    assert used == ["feed"] and click.sent == ["You fed Bun."]
+    (mid, kw), = edits
+    assert mid == 55 and "✅ **Pet care** · done" in kw["embed"].description and kw["view"] is None
+    await asyncio.gather(*w.cog._play_bg)
+
+
 async def test_a_tap_on_something_gone_or_broken_still_gets_an_answer(w):
     w.quests.on = False
     click = Click(w.guild)

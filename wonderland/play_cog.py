@@ -81,6 +81,23 @@ if V2:
             self.add_item(discord.ui.Container(*parts, accent_colour=discord.Colour(ACCENT)))
 
 
+class PetCareView(discord.ui.View):
+    """Feed / Play / Clean under a member's private Your day panel: the pet's own free care, no need to find its card."""
+
+    def __init__(self, cog):
+        super().__init__(timeout=600)
+        self.cog = cog
+        for kind, label, emoji in (("feed", "Feed", "🥩"), ("play", "Play", "🎾"), ("clean", "Clean", "🫧")):
+            button = discord.ui.Button(label=label, emoji=emoji, style=discord.ButtonStyle.success)
+            button.callback = self._care(kind)
+            self.add_item(button)
+
+    def _care(self, kind: str):
+        async def callback(interaction: discord.Interaction):
+            await self.cog.play_pet_care(interaction, kind)
+        return callback
+
+
 class PlayMixin:
     """Needs `self.bot` and `self.config` (guild values `play` and `play_taps`) from the cog it is mixed into."""
 
@@ -264,10 +281,35 @@ class PlayMixin:
 
     async def _play_your_day(self, interaction: discord.Interaction) -> None:
         await interaction.response.defer(ephemeral=True, thinking=True)
-        rows = await self.bot.get_cog("DailyQuests").day_status(interaction.user)
+        embed, view = await self._play_day_parts(interaction.user)
+        await interaction.followup.send(embed=embed, ephemeral=True, **({"view": view} if view is not None else {}))
+
+    async def _play_day_parts(self, member) -> tuple:
+        """(embed, pet care buttons or None). With no way to care for the pet from here, its line is left out."""
+        rows = await self.bot.get_cog("DailyQuests").day_status(member)
+        pet_open = any(r["key"] == "pet" and not r["done"] for r in rows)
+        can_care = hasattr(self.bot.get_cog("WonderPet"), "handle_action")
+        if pet_open and not can_care:
+            rows = [r for r in rows if r["key"] != "pet"]
         embed = discord.Embed(title="☀️ Your day", description=play.day_text(rows), color=discord.Color(ACCENT))
         embed.set_footer(text="Only you can see this. Cards and quests reset at midnight Pacific.")
-        await interaction.followup.send(embed=embed, ephemeral=True)
+        return embed, (PetCareView(self) if pet_open and can_care else None)
+
+    async def play_pet_care(self, interaction: discord.Interaction, kind: str) -> None:
+        """A pet button on Your day: the pet cog does the care and answers privately, then the panel is updated."""
+        self._play_count(interaction, "pet")
+        try:
+            await self.bot.get_cog("WonderPet").handle_action(interaction, kind)
+        except Exception:
+            log.exception("play: pet care from Your day failed")
+            if not interaction.response.is_done():
+                await interaction.response.send_message("Something went wrong. Try again in a moment.", ephemeral=True)
+            return
+        try:
+            embed, view = await self._play_day_parts(interaction.user)
+            await interaction.followup.edit_message(interaction.message.id, embed=embed, view=view)
+        except Exception:
+            log.debug("play: couldn't refresh the Your day panel", exc_info=True)   # cosmetic: the care is done
 
     def _play_count(self, interaction, key: str) -> None:
         """Count the tap in the background, so it never eats into the 3 seconds Discord allows for the reply."""
