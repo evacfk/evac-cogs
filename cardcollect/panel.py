@@ -194,16 +194,16 @@ def build_specs():
         Spec("packprice", "Pack price", "Economy", "modal", get=_pack_price_get, apply=_apply("_apply_pack_price"),
              fmt=lambda v, g: f"{v['price']:,} wondercoin" if v else "?", button="Edit…",
              fields=(Field("price", "Wondercoin per pack (0 = free)", value=lambda v: str(v["price"]), max_length=9),),
-             help="Keep it above what a pack's cards sell back for (about 11,000 with the default prices), "
-                  "or members can open packs just to sell the duplicates."),
+             help="Winter 2026 pricing uses a flat 50,000 for the Regular Pack. Otherwise, keep the saved price "
+                  "above what a pack's cards sell back for (about 11,000 with the default prices)."),
         Spec("extrapacks", "Extra packs", "Economy", "modal", get=_extra_packs_get,
              apply=_apply("_apply_extra_packs"),
              fmt=lambda v, g: (f"{v['cap']} a day at {v['price']:,}" if v["cap"] else "off") if v else "?",
              button="Edit…",
              fields=(Field("price", "Wondercoin per extra pack", value=lambda v: str(v["price"]), max_length=9),
                      Field("cap", "Extra packs per day (0 = off)", value=lambda v: str(v["cap"]), max_length=2)),
-             help="Sold on `.card daily` after today's pack. A legendary is guaranteed by a member's 20th own pack "
-                  "without one."),
+             help="Sold on `.card daily` after today's pack outside the Winter 2026 pricing window. "
+                  "A legendary is guaranteed by a member's 20th own pack without one."),
         Spec("sellprices", "Sell prices", "Economy", "modal", get=_sell_prices_get,
              apply=_apply("_apply_sell_prices"), fmt=_sell_prices_fmt, button="Edit…",
              fields=tuple(Field(t, f"{t.title()} token sells for", value=lambda v, t=t: str(v[t]), max_length=9)

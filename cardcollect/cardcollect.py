@@ -28,6 +28,7 @@ from collections import Counter
 from datetime import datetime
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
+from weakref import WeakSet
 from zoneinfo import ZoneInfo
 
 import aiohttp
@@ -182,6 +183,7 @@ class CardCollect(winter.WinterActions, TradeUpActions, commands.Cog):
         # never read the same member state and overwrite each other.
         self._claim_locks: Dict[int, asyncio.Lock] = {}  # guild_id -> lock
         self._persistent_views: List[discord.ui.View] = []
+        self._pack_views = WeakSet()
         # AniList's public API rate-limits aggressively; without this, two imports or searches fired close
         # together multiply the request rate against the same limit and trip 429s. This lock is process-wide
         # (not per-guild) since it's AniList's own global limit being protected, not anything guild-scoped.
@@ -230,6 +232,8 @@ class CardCollect(winter.WinterActions, TradeUpActions, commands.Cog):
         except Exception:
             log.exception("cardcollect: final activity flush failed")
         for view in self._persistent_views:
+            view.stop()
+        for view in list(self._pack_views):
             view.stop()
         if self._session is not None:
             await self._session.close()
@@ -1412,15 +1416,31 @@ class CardCollect(winter.WinterActions, TradeUpActions, commands.Cog):
         private = getattr(ctx, "reply_privately", None)
         extra_pack = pack_price is not None and await self.next_pack_is_extra(ctx.guild, ctx.author)
         winter_price = await self.winter_pack_offer(ctx.guild, ctx.author)
+        today = engine.today_str(ACTIVITY_TIMEZONE)
+        seasonal = await self._winter_regular_pack_offer(ctx.guild, today)
+        regular_status = winter_status = None
+        conf = self.config.guild(ctx.guild)
+        if seasonal and await conf.packs_enabled():
+            if pack_price is None:
+                regular_status = "used today"
+            if winter_price is None:
+                state = await self._member_state(ctx.author)
+                if state.winter_pack_date == today:
+                    winter_status = "used today"
+                elif await conf.winter_published():
+                    winter_status = "unavailable"
+                else:
+                    winter_status = "opens at launch"
         pack_view = (views.PackView(self, ctx.author, pack_price, reveal_channel=ctx.channel if private else None,
-                                    extra=extra_pack, winter_price=winter_price)
-                     if pack_price is not None or winter_price is not None else None)
+                                    extra=extra_pack, winter_price=winter_price,
+                                    regular_status=regular_status, winter_status=winter_status)
+                     if pack_price is not None or winter_price is not None or regular_status or winter_status else None)
         extra = {"view": pack_view} if pack_view is not None else {}
         if isinstance(result, str):
             if extra_pack:
-                result += f"\nExtra packs are available: {pack_price:,} wondercoin each."
+                result += f"\nExtra regular packs are available: {pack_price:,} wondercoin each."
             elif pack_price is not None:
-                result += f"\nToday's pack is still waiting: {PACK_SIZE} cards, one guaranteed rare or better."
+                result += f"\nToday's regular pack is still waiting: {PACK_SIZE} cards, one guaranteed rare or better."
             sent = await (private or ctx.send)(result, **extra)
             if pack_view is not None:
                 pack_view.message = sent
@@ -1452,7 +1472,7 @@ class CardCollect(winter.WinterActions, TradeUpActions, commands.Cog):
         else:
             left = DAILY_STREAK_BONUS_EVERY - (streak % DAILY_STREAK_BONUS_EVERY)
             footer += f" · bonus in {left} day{'s' if left != 1 else ''}"
-        if bonus and pack_price and pack_view is not None and not extra_pack:
+        if bonus and pack_price and not (extra_pack or seasonal):
             footer += " · \U0001f381 pack half price"  # the button carries the price; this only flags the discount
         status.append(footer)
         rendered = None
@@ -1732,7 +1752,9 @@ class CardCollect(winter.WinterActions, TradeUpActions, commands.Cog):
         return max(0, int(await self.config.guild(guild).extra_pack_cap()) - used)
 
     async def _winter_regular_pack_offer(self, guild: discord.Guild, today: str) -> bool:
-        return today < winter.RETIRE_ON and await self.config.guild(guild).winter_published()
+        return today < winter.RETIRE_ON and (
+            guild.id == winter.WONDERLAND_GUILD_ID or await self.config.guild(guild).winter_published()
+        )
 
     async def next_pack_is_extra(self, guild: discord.Guild, member: discord.Member) -> bool:
         state = await self._member_state(member)
@@ -1748,9 +1770,8 @@ class CardCollect(winter.WinterActions, TradeUpActions, commands.Cog):
 
     async def _regular_pack_price(self, guild: discord.Guild, state: MemberState, today: str) -> int:
         if await self._winter_regular_pack_offer(guild, today):
-            price = winter.REGULAR_PACK_PRICE
-        else:
-            price = int(await self.config.guild(guild).pack_price())
+            return winter.REGULAR_PACK_PRICE
+        price = int(await self.config.guild(guild).pack_price())
         return self._pack_price_for(price, state, today)
 
     async def open_pack(self, guild: discord.Guild, member: discord.Member, *, expected_price: Optional[int] = None):
@@ -1811,6 +1832,8 @@ class CardCollect(winter.WinterActions, TradeUpActions, commands.Cog):
                 if gift:
                     return "You've already used today's pack. Only today's first pack can be gifted."
                 if await self.extra_packs_left(guild, buyer_state, today) <= 0:
+                    if await self._winter_regular_pack_offer(guild, today):
+                        return "You've already used today's Regular Pack. More at midnight Pacific."
                     return "You've already used today's pack and any extras. More at midnight Pacific."
             state = await self._member_state(recipient) if gift else buyer_state
             available = await self._rollable_pool_cards(guild)

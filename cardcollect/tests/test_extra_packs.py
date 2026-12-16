@@ -62,5 +62,5 @@ async def test_the_extra_button_has_no_gift_option(cog):
     ctx = FakeCtx(member, guild, channel)
     await cog.card.commands["daily"].callback(cog, ctx)
     view = ctx.sent[-1].view
-    assert isinstance(view, views.PackView) and view.button.label == "Open an extra pack · 100,000"
+    assert isinstance(view, views.PackView) and view.button.label == "Extra Regular Pack · 100,000"
     assert view.gift_button not in view.children

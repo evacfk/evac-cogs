@@ -16,6 +16,7 @@ MIN_CARDS = 8
 MAX_CARDS = 12
 PACK_PRICE = 100_000
 REGULAR_PACK_PRICE = 50_000
+WONDERLAND_GUILD_ID = 93284396739604480
 
 log = logging.getLogger("red.evac-cogs.cardcollect")
 

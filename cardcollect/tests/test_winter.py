@@ -171,9 +171,9 @@ async def test_regular_pack_promo_uses_one_slot_then_restores_guild_settings(cog
     assert "price changed" in await cog.gift_pack(guild, a, b, expected_price=70_000)
     assert bank.balances[guild.id, a.id] == 10_000
     await set_state(cog, a, daily_pull_date="2027-01-14", daily_streak=7)
-    assert await cog.pack_offer(guild, a) == 25_000
+    assert await cog.pack_offer(guild, a) == 50_000
     bank.balances[guild.id, a.id] = 75_000
-    assert (await cog.open_pack(guild, a))["price"] == 25_000
+    assert (await cog.open_pack(guild, a))["price"] == 50_000
     assert await cog.pack_offer(guild, a) is None
     assert "already used" in await cog.open_pack(guild, a)
     assert await cog.winter_pack_offer(guild, a) == 100_000
@@ -223,3 +223,33 @@ async def test_hub_winter_pack_confirmation_reveals_in_the_public_channel(cog, m
     await confirm.confirm.callback(Inter(a, channel))
     assert any("opened a Winter Pack" in (msg.content or "") and msg.files for msg in channel.sent)
     assert view.winter_button.disabled and not view.button.disabled
+
+
+@pytest.mark.asyncio
+async def test_wonderland_shows_both_packs_before_launch_at_the_correct_price(cog, monkeypatch):
+    guild, a, _b, channel, _ids = await setup(cog, 93284396739604480)
+    at(monkeypatch, 7, 59)
+    await set_state(cog, a, daily_pull_date="2027-01-14", daily_streak=7)
+    bank.balances[guild.id, a.id] = 250_000
+    ctx = FakeCtx(a, guild, channel)
+    await cog.card_daily.callback(cog, ctx)
+    view = ctx.sent[-1].view
+    assert view.button.label == "Regular Pack · 50,000" and not view.button.disabled
+    assert view.winter_button.disabled and "opens at launch" in view.winter_button.label
+
+    assert (await cog.open_pack(guild, a))["price"] == 50_000
+    ctx = FakeCtx(a, guild, channel)
+    await cog.card_daily.callback(cog, ctx)
+    view = ctx.sent[-1].view
+    assert view.button.disabled and "used today" in view.button.label
+    assert view.winter_button.disabled
+    assert "already used" in await cog.open_pack(guild, a, expected_price=100_000)
+    assert bank.balances[guild.id, a.id] == 200_000 + engine.set_bonus(3)
+
+    await stage_roster(cog, guild, channel)
+    await cog._apply_winter_launch(guild, a, None)
+    ctx = FakeCtx(a, guild, channel)
+    await cog.card_daily.callback(cog, ctx)
+    view = ctx.sent[-1].view
+    assert view.button.disabled and "used today" in view.button.label
+    assert view.winter_button.label == "Winter Pack · 100,000" and not view.winter_button.disabled
