@@ -6,7 +6,7 @@ import time
 import discord
 
 from . import engine
-from .constants import BANNER_BASE, CHALLENGE_LABEL, CHALLENGES, ITEMS, MAX_TRIBUTES, PHASE_LABEL, STRATEGIES
+from .constants import BANNER_BASE, BROADCASTS, CHALLENGE_LABEL, CHALLENGES, ITEMS, MAX_TRIBUTES, PHASE_LABEL, STRATEGIES
 
 GOLD = 0xD4A017
 RED = 0xB22222
@@ -124,10 +124,21 @@ def challenge_menu_line() -> str:
     return " · ".join(f"{CHALLENGE_LABEL[k][1]} {CHALLENGE_LABEL[k][0]}" for k in CHALLENGES) + " · 🎤 Interview"
 
 
+def _next_show(ed: dict) -> str:
+    for kind, at in ed["schedule"][ed["step"]:]:
+        if kind in ("broadcast", "finale"):
+            label = "Finale" if kind == "finale" else f"Broadcast {ed['broadcasts_done'] + 1}"
+            return f"📺 **{label}** · {ts(at, 'F')} ({ts(at)})"
+    return ""
+
+
 def scores_embed(ed: dict) -> "discord.Embed":
-    e = _embed(f"📊 {engine.edition_title(ed)} — Training Scores",
-               "The Gamemakers have judged. Sponsorship is now **open**: tap **🪂 Sponsor** to send a parachute.\n"
-               "Tributes: tap **📋 My plan** to choose how you play each night.")
+    if ed["broadcasts_done"]:
+        desc = "Sponsorship is paused during broadcasts. Use the latest arena board between shows."
+    else:
+        desc = (_next_show(ed) + "\n🪂 Sponsorship is **open**. Tap **Sponsor** to send a parachute.\n"
+                "Tributes: tap **📋 My plan** to choose how you play each night.")
+    e = _embed(f"📊 {engine.edition_title(ed)} — Training Scores", desc)
     rows = []
     for uid in engine.ranking(ed["roster"]):
         t = ed["roster"][uid]
@@ -216,26 +227,41 @@ def fallen_embed(ed: dict, item: dict, avatar_for=None, shown: int | None = None
     return e
 
 
-def board_embed(ed: dict, now: float | None = None) -> "discord.Embed":
-    """The arena board, posted fresh at the bottom of the channel after each night's cannons."""
-    n = ed.get("broadcasts_done", 0)
-    e = _embed(f"🏟️ The Arena — after night {n}", "", GOLD)
+def board_embed(ed: dict) -> "discord.Embed":
+    """Show only completed nights, even when restoring a board mid-broadcast."""
+    live = engine.broadcasting(ed)
+    number = ed["broadcasts_done"]
+    completed = number - int(live)
     roster = ed["roster"]
-    alive = [u for u in roster if roster[u]["alive"]]
-    alive.sort(key=lambda u: (-roster[u]["kills"], -roster[u]["parachutes"], roster[u]["name"].lower()))
-    fallen = [u for u in roster if not roster[u]["alive"]]
+    hidden = engine.pending_deaths(ed)
+    kills = {u: engine.shown_kills(ed, u, hidden) for u in roster}
+    alive = [u for u in roster if roster[u]["alive"] or u in hidden]
+    alive.sort(key=lambda u: (-kills[u], -roster[u]["parachutes"], roster[u]["name"].lower()))
+    fallen = [u for u in roster if u not in alive]
     fallen.sort(key=lambda u: -(roster[u].get("death") or {}).get("broadcast", 0))
-    rows = [f"🟢 **{roster[u]['name']}** · 🗡️{roster[u]['kills']} · 🪂{roster[u]['parachutes']} · score {roster[u]['score']}"
+
+    lines = []
+    if live:
+        label = "Finale" if number > BROADCASTS else f"Broadcast {number}"
+        lines.append(f"🔴 **{label} live** · Results after the cannons")
+    elif upcoming := _next_show(ed):
+        lines.append(upcoming)
+    if engine.shop_open(ed):
+        lines.append("🪂 Sponsorship **open** · Tap **Sponsor** to send a parachute.")
+    elif live and number <= BROADCASTS:
+        lines.append("🪂 Sponsorship **paused** until the broadcast ends.")
+    else:
+        lines.append("🪂 Sponsorship **closed**.")
+    if completed:
+        lost = sum((roster[u].get("death") or {}).get("broadcast") == completed for u in fallen)
+        lines.append(f"Night {completed} · {lost} fallen · **{len(alive)} of {len(roster)} standing**")
+    e = _embed(f"🏟️ The Arena — {engine.edition_title(ed)}", "\n".join(lines), GOLD)
+    rows = [f"🟢 **{roster[u]['name']}** · 🗡️{kills[u]} · 🪂{roster[u]['parachutes']} · score {roster[u]['score']}"
             for u in alive]
     e.add_field(name=f"Still standing ({len(alive)})", value="\n".join(rows) or "—", inline=False)
     if fallen:
         out = [f"💀 {roster[u]['name']} · night {(roster[u].get('death') or {}).get('broadcast', '?')}" for u in fallen]
         e.add_field(name=f"Fallen ({len(fallen)})", value="\n".join(out), inline=False)
-    nxt = ""
-    if ed["step"] < len(ed["schedule"]):
-        name, at = ed["schedule"][ed["step"]]
-        nxt = f"\nNext: **{PHASE_LABEL.get(name, name)}** {ts(at)}"
-    e.description = "Sponsorship is **open**: tap **🪂 Sponsor** to send a parachute." + nxt
     return e
 
 

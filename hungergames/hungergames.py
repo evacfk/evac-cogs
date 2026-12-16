@@ -59,6 +59,7 @@ class HungerGames(commands.Cog):
         self._sessions: dict = {}
         self._pins: set = set()   # messages we pinned: Discord's "pinned a message" notice for them gets deleted
         self._shops = weakref.WeakSet()
+        self._board_updates = {}  # guild -> (last rendered state, earliest retry time)
         self._unloaded = False
         self.views = ui.persistent_views(self)
         if hasattr(bot, "add_view"):
@@ -331,6 +332,7 @@ class HungerGames(commands.Cog):
                 if due and ed is not None and ed.get("test"):
                     await self._send(self._channel(guild, s, ed), "🛑 Test run stopped: the real Reaping is starting.")
                     await self._cleanup_threads(guild, ed)
+                    await self._retire_board(self._channel(guild, s, ed), ed)
                     ed = None
                 if due and ed is None:
                     await gconf.last_sunday.set(sunday.isoformat())
@@ -358,7 +360,8 @@ class HungerGames(commands.Cog):
                         await self._review(guild, ed, "legacy finale and stats", ed["victor"], amount)
                 await self._finish(guild, s, ed)
                 return
-            if b and b["pos"] < len(b["queue"]):
+            if engine.broadcasting(ed):
+                await self._refresh_board(guild, s, ed, now)
                 if now >= b["next_ts"]:
                     item = b["queue"][b["pos"]]
                     b["pos"] += 1
@@ -390,6 +393,7 @@ class HungerGames(commands.Cog):
                 await gconf.current.set(ed)   # mark it first: never double-ping after a crash
                 await self._remind_training(guild, ed)
             if step is None:
+                await self._refresh_board(guild, s, ed, now)
                 if b is not None:
                     await gconf.current.set(ed)
                 return
@@ -400,6 +404,8 @@ class HungerGames(commands.Cog):
                 return
             ed["step"] += 1
             await gconf.current.set(ed)
+            if step in ("broadcast", "finale"):
+                await self._refresh_board(guild, s, ed, now)
 
     # =================================================================================================
     # steps
@@ -568,8 +574,8 @@ class HungerGames(commands.Cog):
     async def _step_scores(self, guild, s, ed, now):
         channel = self._channel(guild, s, ed)
         prefix, mentions = self._pings(s, ed, [])
-        msg = await self._send(channel, f"{prefix}📊 The Training Scores are in. **Sponsorship is open!**",
-                               embed=embeds.scores_embed(ed), view=ui.ArenaView(self), allowed_mentions=mentions)
+        msg = await self._send(channel, f"{prefix}📊 The Training Scores are in.",
+                               embed=embeds.scores_embed(ed), view=self._arena_view(), allowed_mentions=mentions)
         if msg is not None:
             ed["messages"]["scores"] = msg.id
             await self._pin(channel, msg, ed)
@@ -721,14 +727,67 @@ class HungerGames(commands.Cog):
             except _DISCORD_ERRORS:
                 log.warning("hungergames: could not attach the Fallen wall (needs Attach Files)", exc_info=True)
 
+    def _arena_view(self):
+        view = ui.ArenaView(self)
+        self._shops.add(view)  # stop message-specific callbacks on unload
+        return view
+
+    @staticmethod
+    def _board_state(ed):
+        board = ed["messages"].get("board")
+        return (board or ed["messages"].get("scores"), ed["step"], engine.broadcasting(ed),
+                len(ed["ledger"]) if board else 0)
+
+    async def _refresh_board(self, guild, s, ed, now):
+        """Repaint on reload, phase changes and purchases, never on every story line."""
+        state = self._board_state(ed)
+        mid, _, live, _ = state
+        previous, retry = self._board_updates.get(guild.id, (None, 0))
+        if not mid or (previous == state and (not retry or now < retry)):
+            return
+        channel = self._channel(guild, s, ed)
+        if channel is None:
+            return
+        board = ed["messages"].get("board")
+        # A restart after the first cannon wall can leave only the scores pinned.
+        if board or not ed["broadcasts_done"] or live:
+            embed = embeds.board_embed(ed) if board else embeds.scores_embed(ed)
+            view = self._arena_view() if engine.shop_open(ed) else None
+            # Older score announcements advertised an open shop in their message text.
+            content = {"content": None} if not board and live else {}
+            try:
+                await channel.get_partial_message(mid).edit(embed=embed, view=view, allowed_mentions=NONE, **content)
+            except discord.NotFound:
+                pass  # replace a deleted post below
+            except _DISCORD_ERRORS:
+                self._board_updates[guild.id] = (state, now + 60)
+                log.warning("hungergames: could not refresh spectator message %s", mid, exc_info=True)
+                return
+            else:
+                self._board_updates[guild.id] = (state, 0)
+                return
+        await self._post_board(channel, ed)
+        if ed["messages"].get("board") != board:
+            await self.config.guild(guild).current.set(ed)
+        else:
+            self._board_updates[guild.id] = (state, now + 60)
+
+    async def _retire_board(self, channel, ed):
+        await self._delete_message(channel, ed["messages"].get("board"))
+        if not ed["broadcasts_done"] and ed["messages"].get("scores"):
+            await self._edit(channel, ed["messages"]["scores"], content="This edition was cancelled.",
+                             embed=None, view=None)
+
     async def _post_board(self, channel, ed):
         """A fresh arena board at the bottom of the channel after each night: it is always the last thing there.
         The previous night's board is deleted and the new one pinned."""
         old = ed["messages"].get("board")
-        msg = await self._send(channel, embed=embeds.board_embed(ed), view=ui.ArenaView(self))
+        view = self._arena_view() if engine.shop_open(ed) else None
+        msg = await self._send(channel, embed=embeds.board_embed(ed), view=view)
         if msg is None:
             return
         ed["messages"]["board"] = msg.id
+        self._board_updates[channel.guild.id] = (self._board_state(ed), 0)
         await self._pin(channel, msg, ed)
         await self._delete_message(channel, old)
 
@@ -1626,6 +1685,7 @@ class HungerGames(commands.Cog):
                             log.exception("hungergames: refund failed")
             await self.config.guild(guild).current.set({})
             await self._cleanup_threads(guild, ed)
+            await self._retire_board(self._channel(guild, s, ed), ed)
             await self._send(self._channel(guild, s, ed), f"🛑 The Gamemakers have cancelled {engine.edition_title(ed)}."
                              + (f" Sponsors were refunded ({refunded:,} in total)." if refunded else ""))
         return f"Cancelled {engine.edition_title(ed)}." + (f" Refunded {refunded:,} to sponsors." if refunded else "")

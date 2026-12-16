@@ -437,7 +437,12 @@ async def test_restart_mid_broadcast_resumes_without_rerolling(mod):
     assert 0 < pos < len(queue)
     cog2 = mod.HungerGames(cog.bot)                              # "restart": same Config, new cog
     cog2.config = cog.config
-    await cog2._tick(guild, now=t + 45 * 8)                      # past the 3-5 minute line gap
+    due = ed["broadcast"]["next_ts"]
+    await cog2._tick(guild, now=due - 1)
+    assert (await cog2.config.guild(guild).current())["broadcast"]["pos"] == pos
+    scores = ch(guild).get_partial_message(ed["messages"]["scores"])
+    assert "paused" in scores.embed.description and scores.view is None
+    await cog2._tick(guild, now=due)
     ed2 = await cog2.config.guild(guild).current()
     assert ed2["broadcast"]["queue"] == queue and ed2["broadcast"]["pos"] == pos + 1
 
@@ -1052,3 +1057,120 @@ async def test_participation_panel_fits_live_three_real_editions_and_reviews(mod
     view.note = await cog._act_report(guild, sponsor, None)
     assert view.note.count("Participants: 1") == 4 and "Test run" not in view.note
     assert view.build_embed().description.endswith(view.note)
+
+
+async def test_spectator_board_first_countdown_then_live_scores_retire_controls(mod):
+    cog, guild, _, t = await _first_broadcast(mod)
+    scores = ch(guild).sent[-1]
+    ed = await cog.config.guild(guild).current()
+    start = mod.engine.step_ts(ed["schedule"], "broadcast")
+    assert "Broadcast 1" in scores.embed.description and f"<t:{int(start)}:R>" in scores.embed.description
+    await cog._tick(guild, now=t)
+    assert "paused" in scores.embed.description and scores.view is None
+    assert "open" not in (scores.content or "").lower()
+    assert "Scores" in scores.embed.fields[0].name
+
+
+async def test_spectator_board_recap_and_live_survivors_hide_simulated_results(mod):
+    cog, guild, _, t = await _first_broadcast(mod)
+    await _drain_broadcast(cog, guild, t, hours=1, step=30)
+    board = ch(guild).sent[-1]
+    ed = await cog.config.guild(guild).current()
+    alive = len(mod.engine.alive_ids(ed))
+    text = board.embed.description
+    assert f"{alive} of {len(ed['roster'])} standing" in text
+    assert f"Night 1 · {len(ed['roster']) - alive} fallen" in text
+    second = mod.engine.step_ts(ed["schedule"], "broadcast", 2)
+    assert "Broadcast 2" in text and f"<t:{int(second)}:F>" in text
+    before = [(f.name, f.value) for f in board.embed.fields]
+    await cog._tick(guild, now=t + 24 * H)
+    assert "Broadcast 2 live" in board.embed.description and "paused" in board.embed.description
+    assert board.view is None
+    assert [(f.name, f.value) for f in board.embed.fields] == before
+    cog = restart(mod, cog)
+    await cog._tick(guild, now=t + 24 * H + 1)
+    assert [(f.name, f.value) for f in board.embed.fields] == before
+
+
+async def test_spectator_board_drained_queue_finale_and_no_future_event(mod):
+    cog, guild, _, t = await _first_broadcast(mod)
+    ed = await cog.config.guild(guild).current()
+    ed["step"] = len(ed["schedule"]) - 1
+    ed["broadcasts_done"] = 4
+    ed["broadcast"] = {"queue": [{"t": "fallen"}], "pos": 1}
+    assert mod.engine.shop_open(ed)
+    desc = mod.embeds.board_embed(ed).description
+    assert "Finale" in desc and "open" in desc and "Night 4 · 0 fallen" in desc
+    ed["step"] += 1
+    ed["broadcasts_done"] += 1
+    ed["victor"] = next(iter(ed["roster"]))
+    ed["broadcast"]["pos"] = 0
+    desc = mod.embeds.board_embed(ed).description
+    assert "Finale live" in desc and "closed" in desc and "open" not in desc and "<t:" not in desc
+
+
+async def test_spectator_board_refreshes_purchases_once_and_retires_on_cancel(mod):
+    cog, guild, _, t = await _first_broadcast(mod)
+    await _drain_broadcast(cog, guild, t, hours=1, step=30)
+    board = ch(guild).sent[-1]
+    async with cog.config.guild(guild).current() as ed:
+        uid = mod.engine.alive_ids(ed)[0]
+        mod.engine.apply_purchase(ed, "999", uid, "water", 1500, "today", t + H)
+    await cog._tick(guild, now=t + H)
+    assert "🪂1" in board.embed.fields[0].value
+    count = len(board.edits)
+    await cog._tick(guild, now=t + H + 10)
+    assert len(board.edits) == count and ch(guild).sent[-1] is board
+    await cog._act_cancel(guild, None, None)
+    assert board.deleted
+
+
+async def test_spectator_board_restart_after_final_cannon_restores_missing_board_once(mod):
+    cog, guild, _, t = await _first_broadcast(mod)
+    await cog._tick(guild, now=t)
+    async with cog.config.guild(guild).current() as ed:
+        ed["broadcast"]["pos"] = len(ed["broadcast"]["queue"])
+    cog = restart(mod, cog)
+    await cog._tick(guild, now=t + H)
+    board = ch(guild).sent[-1]
+    assert board.pinned and board.view is not None and "Night 1" in board.embed.description
+    cog = restart(mod, cog)
+    await cog._tick(guild, now=t + H + 30)
+    assert ch(guild).sent[-1] is board
+
+
+async def test_spectator_board_edit_failure_backs_off_without_blocking_story(mod, monkeypatch):
+    cog, guild, _, t = await _first_broadcast(mod)
+    scores = ch(guild).sent[-1]
+    attempts = []
+    original = scores.edit
+
+    async def unavailable(**kwargs):
+        attempts.append(kwargs)
+        if len(attempts) == 1:
+            raise discord.Forbidden(types.SimpleNamespace(status=403, reason="Forbidden"), "no edit")
+        await original(**kwargs)
+
+    monkeypatch.setattr(scores, "edit", unavailable)
+    await cog._tick(guild, now=t)
+    await cog._tick(guild, now=t + 10)
+    assert len(attempts) == 1
+    assert (await cog.config.guild(guild).current())["broadcast"]["pos"] == 1
+    await cog._tick(guild, now=t + 65)
+    assert len(attempts) == 2 and scores.view is None
+
+
+async def test_spectator_board_deleted_message_replaced_on_reload(mod, monkeypatch):
+    cog, guild, _, t = await _first_broadcast(mod)
+    await _drain_broadcast(cog, guild, t, hours=1, step=30)
+    old = ch(guild).sent[-1]
+
+    async def missing(**kwargs):
+        raise discord.NotFound(types.SimpleNamespace(status=404, reason="Not Found"), "deleted")
+
+    monkeypatch.setattr(old, "edit", missing)
+    cog = restart(mod, cog)
+    await cog._tick(guild, now=t + H)
+    fresh = ch(guild).sent[-1]
+    assert fresh is not old and fresh.pinned and fresh.view is not None
+    assert (await cog.config.guild(guild).current())["messages"]["board"] == fresh.id

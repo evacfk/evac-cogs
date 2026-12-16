@@ -917,12 +917,16 @@ def line_gap(queue: list, target: int) -> int:
     return int(min(GAP_MAX, max(GAP_MIN, budget / max(1, slow))))
 
 
+def broadcasting(ed: dict) -> bool:
+    queue = ed.get("broadcast")
+    return bool(queue and queue["pos"] < len(queue["queue"]))
+
+
 def pending_deaths(ed: dict) -> set:
     """Tributes who die in the broadcast that is still being posted. The whole night is simulated up front,
     so anything that shows who is alive (status, plans) must treat these as still standing until the
     broadcast has finished posting, or a slow broadcast spoils its own deaths."""
-    b = ed.get("broadcast")
-    if not b or b["pos"] >= len(b["queue"]):
+    if not broadcasting(ed):
         return set()
     n = ed["broadcasts_done"]
     return {u for u, t in ed["roster"].items() if not t["alive"] and (t.get("death") or {}).get("broadcast") == n}
@@ -980,7 +984,7 @@ def shop_open(ed: dict | None) -> bool:
     done = [s for s, _ in ed["schedule"][: ed["step"]]]
     if "scores" not in done or "finale" in done:
         return False
-    if ed.get("broadcast") and ed["broadcast"].get("queue"):
+    if broadcasting(ed):
         return False
     return bool(alive_ids(ed))
 
