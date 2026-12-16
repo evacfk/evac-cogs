@@ -1519,13 +1519,17 @@ class PackView(_InvokerView):
 
     reject_text = "That's someone else's pack. Tap **Daily Cards** in <#1530348323330986005> for your own."
 
-    def __init__(self, cog, member, price: int, reveal_channel=None, extra: bool = False):
+    def __init__(self, cog, member, price: int | None, reveal_channel=None, extra: bool = False,
+                 winter_price: int | None = None):
         super().__init__(member.id, 600)
         self.cog = cog
         self.member = member
         self.price = price
         self.extra = extra
         self.opened = False
+        self.winter_opened = False
+        self.winter_price = winter_price
+        self.winter_button = None
         # Where the pack reveal is posted. None means "the channel the confirm button was pressed in" (a typed
         # `.card daily`). Set when this view sits on a private message (the hub's Daily Cards entry), so the
         # reveal still goes to the public channel instead of the hub.
@@ -1537,11 +1541,18 @@ class PackView(_InvokerView):
             style=discord.ButtonStyle.success,
         )
         self.button.callback = self._on_press
-        self.add_item(self.button)
+        if price is not None:
+            self.add_item(self.button)
         self.gift_button = discord.ui.Button(label="Gift it instead", emoji="\U0001f49d", style=discord.ButtonStyle.secondary)
         self.gift_button.callback = self._on_gift
-        if not extra:  # only today's first pack can be gifted
+        if price is not None and not extra:  # only today's first pack can be gifted
             self.add_item(self.gift_button)
+        if winter_price is not None:
+            self.winter_button = discord.ui.Button(
+                label=f"Winter Pack · {winter_price:,}", emoji="❄️", style=discord.ButtonStyle.primary,
+            )
+            self.winter_button.callback = self._on_winter_press
+            self.add_item(self.winter_button)
 
     async def _on_gift(self, interaction: discord.Interaction):
         if self.opened:
@@ -1565,12 +1576,27 @@ class PackView(_InvokerView):
             ephemeral=True,
         )
 
-    async def mark_opened(self, label: str = "Pack opened"):
-        self.opened = True
-        self.button.disabled = True
-        self.gift_button.disabled = True
-        self.button.label = label
-        self.stop()
+    async def _on_winter_press(self, interaction: discord.Interaction):
+        if self.winter_opened:
+            await interaction.response.send_message("You've already opened today's Winter Pack.", ephemeral=True)
+            return
+        await interaction.response.send_message(
+            f"Open a Winter Pack for **{self.winter_price:,}** wondercoin? You get {PACK_SIZE} different winter cards.",
+            view=PackConfirmView(self, winter=True), ephemeral=True,
+        )
+
+    async def mark_opened(self, label: str = "Pack opened", *, winter: bool = False):
+        if winter:
+            self.winter_opened = True
+            self.winter_button.disabled = True
+            self.winter_button.label = label
+        else:
+            self.opened = True
+            self.button.disabled = True
+            self.gift_button.disabled = True
+            self.button.label = label
+        if (self.price is None or self.opened) and (self.winter_button is None or self.winter_opened):
+            self.stop()
         if self.message is not None:
             try:
                 await self.message.edit(view=self)
@@ -1617,7 +1643,7 @@ class GiftPackView(discord.ui.View):
         target = self.pack_view.reveal_channel or interaction.channel
         await interaction.response.defer()
         recipient = buyer.guild.get_member(self.recipient.id) or self.recipient
-        result = await cog.gift_pack(buyer.guild, buyer, recipient)
+        result = await cog.gift_pack(buyer.guild, buyer, recipient, expected_price=self.pack_view.price)
         self.stop()
         if isinstance(result, str):
             await interaction.edit_original_response(content=result, view=None)
@@ -1641,9 +1667,10 @@ class GiftPackView(discord.ui.View):
 class PackConfirmView(discord.ui.View):
     """The private "Open it" step for a pack."""
 
-    def __init__(self, pack_view: PackView):
+    def __init__(self, pack_view: PackView, *, winter: bool = False):
         super().__init__(timeout=120)
         self.pack_view = pack_view
+        self.winter = winter
         self._busy = False
 
     @discord.ui.button(label="Open it", style=discord.ButtonStyle.success)
@@ -1655,16 +1682,19 @@ class PackConfirmView(discord.ui.View):
         cog, member = self.pack_view.cog, self.pack_view.member
         target = self.pack_view.reveal_channel or interaction.channel
         await interaction.response.defer()
-        result = await cog.open_pack(member.guild, member, expected_price=self.pack_view.price)
+        if self.winter:
+            result = await cog.open_winter_pack(member.guild, member)
+        else:
+            result = await cog.open_pack(member.guild, member, expected_price=self.pack_view.price)
         self.stop()
         if isinstance(result, str):
             await interaction.edit_original_response(content=result, view=None)
-            if "already used" in result:
-                await self.pack_view.mark_opened()
+            if "already used" in result or (self.winter and "already opened" in result):
+                await self.pack_view.mark_opened(winter=self.winter)
             return
         where = "the channel" if target.id == getattr(interaction.channel, "id", None) else target.mention
         await interaction.edit_original_response(content=f"Pack opened! The cards are in {where}.", view=None)
-        await self.pack_view.mark_opened()
+        await self.pack_view.mark_opened("Winter Pack opened" if self.winter else "Pack opened", winter=self.winter)
         text, file = await cog.pack_result_message(member.guild, member, result)
         kwargs = {"content": text, "allowed_mentions": discord.AllowedMentions.none()}
         if file is not None:

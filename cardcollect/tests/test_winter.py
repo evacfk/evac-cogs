@@ -11,8 +11,9 @@ from cardcollect import engine
 from cardcollect.constants import ACTIVITY_TIMEZONE
 from cardcollect.engine import today_str
 from cardcollect.settings_panel import PanelError
+from test_packs import Inter, PrivateReplies
 from test_trade import setup, set_state
-from test_cardcollect_smoke import cog  # noqa: F401 (fixture)
+from test_cardcollect_smoke import FakeAttachment, FakeCtx, _admin, cog, fake_art_bytes  # noqa: F401
 
 
 def at(monkeypatch, hour, minute):
@@ -20,16 +21,28 @@ def at(monkeypatch, hour, minute):
     monkeypatch.setattr(engine, "today_str", lambda tz: today_str(tz, now=moment.astimezone(ZoneInfo(tz))))
 
 
+async def stage_roster(cog, guild, channel):
+    admin = _admin(guild.id * 10, guild)
+    for index, rarity in enumerate(["common"] * 5 + ["rare"] * 2 + ["epic"]):
+        ctx = FakeCtx(admin, guild, channel, attachments=[FakeAttachment(fake_art_bytes())])
+        await cog.card_addcard.callback(cog, ctx, rarity, name_and_series=f"Winter Hero {index} | Winter 2026")
+
+
 @pytest.mark.asyncio
 async def test_winter_launch_is_idempotent_and_keeps_the_weekly_feature(cog, monkeypatch):
-    guild, a, _b, _channel, _ids = await setup(cog, 1901)
+    guild, a, _b, channel, _ids = await setup(cog, 1901)
     at(monkeypatch, 7, 59)  # January 14, 11:59 p.m. Pacific
+    with pytest.raises(PanelError, match="8"):
+        await cog._apply_winter_launch(guild, a, None)
+    await stage_roster(cog, guild, channel)
+    assert len(await cog._pool_cards(guild)) == 3
     results = await asyncio.gather(*(cog._apply_winter_launch(guild, a, None) for _ in range(2)))
     assert sum("launched" in result for result in results) == 1
     assert sum("already live" in result for result in results) == 1
     pool, boosts = await cog._weighted_pool(guild)
     winter = [c for c in pool if c.series == "Winter 2026"]
     assert len(winter) == 8
+    assert {card.name for card in winter} == {f"Winter Hero {i}" for i in range(8)}
     assert [c.rarity for c in winter].count("common") == 5
     assert [c.rarity for c in winter].count("rare") == 2
     assert all(cog._read_card_image(guild, c.card_id) for c in winter)
@@ -43,8 +56,9 @@ async def test_winter_launch_is_idempotent_and_keeps_the_weekly_feature(cog, mon
 
 @pytest.mark.asyncio
 async def test_winter_cutoff_and_completion_through_trades(cog, monkeypatch):
-    guild, a, b, _channel, _ids = await setup(cog, 1902)
+    guild, a, b, channel, _ids = await setup(cog, 1902)
     at(monkeypatch, 7, 59)
+    await stage_roster(cog, guild, channel)
     await cog._apply_winter_launch(guild, a, None)
     winter = [c for c in await cog._rollable_pool_cards(guild) if c.series == "Winter 2026"]
     ids = [c.card_id for c in winter]
@@ -115,3 +129,97 @@ async def test_drop_daily_and_pack_share_the_cutoff(cog, monkeypatch, hour, minu
     assert isinstance(await cog.daily_pull(guild, a), tuple)
     assert isinstance(await cog.open_bonus_pack(guild, b), dict)
     assert calls == [(active, 3 if active else None)] * 3
+
+
+@pytest.mark.asyncio
+async def test_winter_pack_is_three_distinct_cards_once_per_day(cog, monkeypatch):
+    guild, a, _b, channel, _ids = await setup(cog, 1905)
+    at(monkeypatch, 7, 59)
+    await stage_roster(cog, guild, channel)
+    await cog._apply_winter_launch(guild, a, None)
+    bank.balances[guild.id, a.id] = 250_000
+    await set_state(cog, a, pack_pity=3, legendary_pity=6)
+
+    results = await asyncio.gather(cog.open_winter_pack(guild, a), cog.open_winter_pack(guild, a))
+    result = next(r for r in results if isinstance(r, dict))
+    assert "already" in next(r for r in results if isinstance(r, str))
+    assert result["price"] == 100_000
+    assert {card.series for card, _, _ in result["entries"]} == {"Winter 2026"}
+    assert len({card.card_id for card, _, _ in result["entries"]}) == 3
+    assert bank.balances[guild.id, a.id] == 150_000
+    state = await cog._member_state(a)
+    assert (state.pack_date, state.pack_pity, state.legendary_pity) == ("", 3, 6)
+    assert state.winter_pack_date == "2027-01-14"
+    assert not await cog.winter_pack_offer(guild, a)
+
+    at(monkeypatch, 8, 0)
+    assert "ended" in await cog.open_winter_pack(guild, a)
+    assert bank.balances[guild.id, a.id] == 150_000
+
+
+@pytest.mark.asyncio
+async def test_regular_pack_promo_uses_one_slot_then_restores_guild_settings(cog, monkeypatch):
+    guild, a, b, channel, _ids = await setup(cog, 1906)
+    at(monkeypatch, 7, 59)
+    conf = cog.config.guild(guild)
+    await conf.pack_price.set(70_000)
+    await conf.extra_pack_cap.set(2)
+    assert await cog.pack_offer(guild, a) == 70_000
+    await stage_roster(cog, guild, channel)
+    await cog._apply_winter_launch(guild, a, None)
+    assert await cog.pack_offer(guild, a) == 50_000
+    assert "price changed" in await cog.gift_pack(guild, a, b, expected_price=70_000)
+    assert bank.balances[guild.id, a.id] == 10_000
+    await set_state(cog, a, daily_pull_date="2027-01-14", daily_streak=7)
+    assert await cog.pack_offer(guild, a) == 25_000
+    bank.balances[guild.id, a.id] = 75_000
+    assert (await cog.open_pack(guild, a))["price"] == 25_000
+    assert await cog.pack_offer(guild, a) is None
+    assert "already used" in await cog.open_pack(guild, a)
+    assert await cog.winter_pack_offer(guild, a) == 100_000
+    assert await conf.pack_price() == 70_000 and await conf.extra_pack_cap() == 2
+    at(monkeypatch, 8, 0)
+    assert await cog.pack_offer(guild, a) == 70_000
+    assert await cog.extra_packs_left(guild, await cog._member_state(a), "2027-01-15") == 2
+
+
+@pytest.mark.asyncio
+async def test_winter_pack_that_crosses_cutoff_after_withdrawal_is_refunded(cog, monkeypatch):
+    guild, a, _b, channel, _ids = await setup(cog, 1907)
+    at(monkeypatch, 7, 59)
+    await stage_roster(cog, guild, channel)
+    await cog._apply_winter_launch(guild, a, None)
+    bank.balances[guild.id, a.id] = 100_000
+    withdraw = bank.withdraw_credits
+
+    async def cross_midnight(*args):
+        await withdraw(*args)
+        at(monkeypatch, 8, 0)
+
+    monkeypatch.setattr(bank, "withdraw_credits", cross_midnight)
+    assert "refunded" in await cog.open_winter_pack(guild, a)
+    assert bank.balances[guild.id, a.id] == 100_000
+    state = await cog._member_state(a)
+    assert not state.collection and not state.winter_pack_date
+
+
+@pytest.mark.asyncio
+async def test_hub_winter_pack_confirmation_reveals_in_the_public_channel(cog, monkeypatch):
+    guild, a, _b, channel, _ids = await setup(cog, 1908)
+    at(monkeypatch, 7, 59)
+    await stage_roster(cog, guild, channel)
+    await cog._apply_winter_launch(guild, a, None)
+    bank.balances[guild.id, a.id] = 100_000
+    ctx = FakeCtx(a, guild, channel)
+    ctx.reply_privately = private = PrivateReplies()
+    await cog.card_daily.callback(cog, ctx)
+    _, kwargs, private_message = private.replies[0]
+    view = kwargs["view"]
+    assert "50,000" in view.button.label and "100,000" in view.winter_button.label
+    press = Inter(a, channel, message=private_message)
+    await view.winter_button.callback(press)
+    assert press.response.messages[-1][1] is True
+    confirm = press.sent_views[-1]
+    await confirm.confirm.callback(Inter(a, channel))
+    assert any("opened a Winter Pack" in (msg.content or "") and msg.files for msg in channel.sent)
+    assert view.winter_button.disabled and not view.button.disabled

@@ -208,7 +208,9 @@ def diagnostics_embed(
                    f"Trades: **{stats.get('trades', 0)}** · Trade-ups: **{stats.get('trade_ups', 0)}** "
                    f"(legendary {stats.get('legendary_trade_ups', 0)})\n"
                    f"Extra packs: **{stats.get('extra_packs', 0)}** · Buyers: **{stats.get('extra_buyers', 0)}** · "
-                   f"Coin burned on extras: **{stats.get('coin_extra_packs', 0):,}**"),
+                   f"Coin burned on extras: **{stats.get('coin_extra_packs', 0):,}**"
+                   + (f"\nWinter Packs: **{stats['winter_packs']}** · Coin burned: **{stats.get('coin_winter_packs', 0):,}**"
+                      if stats.get("winter_packs") else "")),
             inline=False,
         )
     if stats and stats.get("find_searches"):
@@ -530,7 +532,7 @@ def add_winter_checklist(embed: discord.Embed, cards: Sequence[Card], collection
     lines = [status]
     for card in cards:
         mark = "✅" if card.card_id in owned else "▫️"
-        lines.append(f"{mark} {RARITY_EMOJI[card.rarity]} {discord.utils.escape_markdown(card.name)}")
+        lines.append(f"{mark} {RARITY_EMOJI[card.rarity]} {discord.utils.escape_markdown(card.name)[:64]}")
     embed.add_field(name=f"{winter.SERIES} checklist", value="\n".join(lines), inline=False)
 
 

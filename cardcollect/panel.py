@@ -4,7 +4,7 @@ the test tools.
 Specs only; every change goes through the cog's `_apply_*` methods. Managing the pool (`addcard`, `importseries`)
 stays commands, because they take an image or run for a while.
 """
-from .settings_panel import Field, PanelError, Pick, Spec
+from .settings_panel import Field, ItemAction, PanelError, Pick, Spec
 
 INTRO = ("Pick a setting. Changes save as soon as you choose. Pool tools (`.card addcard`, `importseries`) stay "
          "commands; open any card with `.card find` to change its rarity, swap its art or retire it. "
@@ -119,6 +119,15 @@ async def _featured_fmt_get(cog, guild):
     return await cog.config.guild(guild).featured()
 
 
+async def _winter_draft_get(cog, guild):
+    draft = await cog.config.guild(guild).winter_draft()
+    return [(cid, entry["name"], entry["rarity"].title()) for cid, entry in draft.items()]
+
+
+async def _winter_draft_remove(cog, guild, member, item_id):
+    return await cog._remove_winter_draft(guild, member, item_id)
+
+
 async def _set_roles_get(cog, guild):
     roles = await cog.config.guild(guild).set_roles()
     out = []
@@ -229,11 +238,16 @@ def build_specs():
              fmt=lambda v, g: f"this week: {v.get('series') or 'none yet'}" if v else "",
              confirm="Replace this week's featured series with a new random one (and announce it)?",
              help="Only if you want a different one this week; otherwise it changes by itself on Monday."),
+        Spec("winterdraft", "Winter 2026 draft", "Featured", "collection", get=_winter_draft_get,
+             can_add=False, item_actions=(ItemAction("Remove draft card", _winter_draft_remove, style="danger",
+                                                   confirm="Remove this card and its art from the winter draft?"),),
+             help="Attach art to `.card addcard <rarity> <name> | Winter 2026`. "
+                  "Re-use the name to replace its draft art or rarity."),
         Spec("winter2026", "Winter 2026", "Featured", "action",
              apply=_apply("_apply_winter_launch"), button="Launch set",
-             confirm="Add all eight Winter 2026 cards to the live pool with a 3× weight within their rarity?",
-             help="Winter cards retire at the start of January 15, 2027 (midnight Pacific). "
-                  "Members can still trade them and complete the set afterward."),
+             confirm="Publish the winter draft, start boosted drops, and open Winter Pack sales?",
+             help="Publish all 8–12 draft cards together. Winter cards retire at the start of January 15, 2027 "
+                  "(midnight Pacific). Members can still trade them and complete the set afterward."),
         Spec("setroles", "Set roles", "Rewards", "collection", get=_set_roles_get, item_get=_set_role_get,
              save=_set_role_save, remove=_set_role_remove,
              fields=(Field("sets", "Sets completed to earn it", value=lambda r: str(r.get("sets", "")),

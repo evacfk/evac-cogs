@@ -103,6 +103,8 @@ def _new_stats() -> dict:
 DEFAULT_GUILD = {
     "channel_id": None,
     "pool": {},
+    "winter_draft": {},
+    "winter_published": False,
     "next_id": 1,
     "drop_chance": DEFAULT_DROP_CHANCE,
     "drop_cooldown_seconds": DEFAULT_DROP_COOLDOWN_SECONDS,
@@ -144,6 +146,7 @@ DEFAULT_MEMBER = {
     "wish_pings_off": False,
     "sets_claimed": [],
     "pack_date": "",
+    "winter_pack_date": "",
     "pack_pity": 0,
     "legendary_pity": 0,
     "extra_pack_date": "",
@@ -155,7 +158,7 @@ DEFAULT_MEMBER = {
 }
 
 
-class CardCollect(TradeUpActions, commands.Cog):
+class CardCollect(winter.WinterActions, TradeUpActions, commands.Cog):
     """Ambient anime-character card collecting, driven by chat activity."""
 
     def __init__(self, bot):
@@ -1401,14 +1404,15 @@ class CardCollect(TradeUpActions, commands.Cog):
         # the private message happens to be.
         private = getattr(ctx, "reply_privately", None)
         extra_pack = pack_price is not None and await self.next_pack_is_extra(ctx.guild, ctx.author)
+        winter_price = await self.winter_pack_offer(ctx.guild, ctx.author)
         pack_view = (views.PackView(self, ctx.author, pack_price, reveal_channel=ctx.channel if private else None,
-                                    extra=extra_pack)
-                     if pack_price is not None else None)
+                                    extra=extra_pack, winter_price=winter_price)
+                     if pack_price is not None or winter_price is not None else None)
         extra = {"view": pack_view} if pack_view is not None else {}
         if isinstance(result, str):
             if extra_pack:
                 result += f"\nExtra packs are available: {pack_price:,} wondercoin each."
-            elif pack_view is not None:
+            elif pack_price is not None:
                 result += f"\nToday's pack is still waiting: {PACK_SIZE} cards, one guaranteed rare or better."
             sent = await (private or ctx.send)(result, **extra)
             if pack_view is not None:
@@ -1695,11 +1699,16 @@ class CardCollect(TradeUpActions, commands.Cog):
             if await self.extra_packs_left(guild, state, today) <= 0:
                 return None
             return int(await conf.extra_pack_price())
-        return self._pack_price_for(int(await conf.pack_price()), state, today)
+        return await self._regular_pack_price(guild, state, today)
 
     async def extra_packs_left(self, guild: discord.Guild, state: MemberState, today: str) -> int:
+        if await self._winter_regular_pack_offer(guild, today):
+            return 0
         used = state.extra_packs_today if state.extra_pack_date == today else 0
         return max(0, int(await self.config.guild(guild).extra_pack_cap()) - used)
+
+    async def _winter_regular_pack_offer(self, guild: discord.Guild, today: str) -> bool:
+        return today < winter.RETIRE_ON and await self.config.guild(guild).winter_published()
 
     async def next_pack_is_extra(self, guild: discord.Guild, member: discord.Member) -> bool:
         state = await self._member_state(member)
@@ -1713,6 +1722,13 @@ class CardCollect(TradeUpActions, commands.Cog):
     def _pack_price_for(self, price: int, state: MemberState, today: str) -> int:
         return price // 2 if self.streak_pack_day(state, today) else price
 
+    async def _regular_pack_price(self, guild: discord.Guild, state: MemberState, today: str) -> int:
+        if await self._winter_regular_pack_offer(guild, today):
+            price = winter.REGULAR_PACK_PRICE
+        else:
+            price = int(await self.config.guild(guild).pack_price())
+        return self._pack_price_for(price, state, today)
+
     async def open_pack(self, guild: discord.Guild, member: discord.Member, *, expected_price: Optional[int] = None):
         """Buy and open today's pack. Returns an error string, or a dict:
         price, entries [(card, outcome, sell price or None)], set_lines, pity_used
@@ -1720,7 +1736,21 @@ class CardCollect(TradeUpActions, commands.Cog):
         without an epic+ after this one)."""
         return await self._buy_pack(guild, member, member, expected_price=expected_price)
 
-    async def gift_pack(self, guild: discord.Guild, buyer: discord.Member, recipient: discord.Member):
+    async def winter_pack_offer(self, guild: discord.Guild, member: discord.Member) -> Optional[int]:
+        if winter.ended() or not await self.config.guild(guild).packs_enabled():
+            return None
+        state = await self._member_state(member)
+        pool = await self._rollable_pool_cards(guild)
+        today = engine.today_str(ACTIVITY_TIMEZONE)
+        if today < winter.RETIRE_ON and state.winter_pack_date != today and sum(map(winter.is_winter, pool)) >= PACK_SIZE:
+            return winter.PACK_PRICE
+        return None
+
+    async def open_winter_pack(self, guild: discord.Guild, member: discord.Member):
+        return await self._buy_pack(guild, member, member, winter_pack=True)
+
+    async def gift_pack(self, guild: discord.Guild, buyer: discord.Member, recipient: discord.Member,
+                        *, expected_price: Optional[int] = None):
         """Spend today's pack on someone else: the buyer pays (and uses up their
         pack for the day), the recipient gets the cards. Pack pity is neither's
         to use or build here. Same results as open_pack, plus "gifted_by"."""
@@ -1728,7 +1758,7 @@ class CardCollect(TradeUpActions, commands.Cog):
             return "That's just opening your own pack."
         if getattr(recipient, "bot", False):
             return "Bots don't collect cards."
-        return await self._buy_pack(guild, buyer, recipient)
+        return await self._buy_pack(guild, buyer, recipient, expected_price=expected_price)
 
     async def open_bonus_pack(self, guild: discord.Guild, member: discord.Member, price: int = 0):
         """A pack that is not today's pack: another cog earned it (a daily-quest streak prize, a full set). It does
@@ -1737,7 +1767,8 @@ class CardCollect(TradeUpActions, commands.Cog):
         return await self._buy_pack(guild, member, member, bonus_price=max(0, int(price)))
 
     async def _buy_pack(self, guild: discord.Guild, buyer: discord.Member, recipient: discord.Member,
-                        *, bonus_price: Optional[int] = None, expected_price: Optional[int] = None):
+                        *, bonus_price: Optional[int] = None, expected_price: Optional[int] = None,
+                        winter_pack: bool = False):
         conf = self.config.guild(guild)
         if not await conf.packs_enabled():
             return "Packs are turned off right now."
@@ -1746,21 +1777,31 @@ class CardCollect(TradeUpActions, commands.Cog):
         async with self._get_claim_lock(guild.id):
             today = engine.today_str(ACTIVITY_TIMEZONE)
             buyer_state = await self._member_state(buyer)
-            extra = not bonus and buyer_state.pack_date == today
+            if winter_pack:
+                if today >= winter.RETIRE_ON:
+                    return "Winter Pack sales ended at midnight Pacific on January 15."
+                if buyer_state.winter_pack_date == today:
+                    return "You've already opened today's Winter Pack. More at midnight Pacific."
+            extra = not (bonus or winter_pack) and buyer_state.pack_date == today
             if extra:
                 if gift:
                     return "You've already used today's pack. Only today's first pack can be gifted."
                 if await self.extra_packs_left(guild, buyer_state, today) <= 0:
                     return "You've already used today's pack and any extras. More at midnight Pacific."
             state = await self._member_state(recipient) if gift else buyer_state
-            if not await self._rollable_pool_cards(guild):
+            available = await self._rollable_pool_cards(guild)
+            if winter_pack and sum(map(winter.is_winter, available)) < PACK_SIZE:
+                return "Winter Packs are unavailable right now."
+            if not available:
                 return "The card pool is empty right now, so there's nothing to open."
-            if bonus:
+            if winter_pack:
+                price = winter.PACK_PRICE
+            elif bonus:
                 price = bonus_price
             elif extra:
                 price = int(await conf.extra_pack_price())
             else:
-                price = self._pack_price_for(int(await conf.pack_price()), buyer_state, today)
+                price = await self._regular_pack_price(guild, buyer_state, today)
             if expected_price is not None and price != expected_price:
                 # an old button or confirm: never charge more than what was shown
                 return f"The price changed to **{price:,}** wondercoin. Run `.card daily` again."
@@ -1768,21 +1809,31 @@ class CardCollect(TradeUpActions, commands.Cog):
                 if price > 0 and not await bank.can_spend(buyer, price):
                     balance = await bank.get_balance(buyer)
                     return f"A pack costs **{price:,}** wondercoin and you have **{balance:,}**."
+                if winter_pack and winter.ended():
+                    return "Winter Pack sales ended at midnight Pacific on January 15."
                 if price > 0:
                     await bank.withdraw_credits(buyer, price)
             except ValueError:
                 return f"A pack costs **{price:,}** wondercoin and you don't have enough."
             try:
-                own = not (gift or bonus)
+                own = not (gift or bonus or winter_pack)
                 floor = engine.pack_floor(state.pack_pity, PACK_PITY_AFTER) if own else "rare"
                 if own and state.legendary_pity >= LEGENDARY_PITY_AFTER:
                     floor = "legendary"
                 weights = await conf.daily_weights()
-                pool, boosts = await self._weighted_pool(guild)
+                if winter_pack:
+                    pool = [card for card in await self._rollable_pool_cards(guild) if winter.is_winter(card)]
+                    today = engine.today_str(ACTIVITY_TIMEZONE)
+                    if today >= winter.RETIRE_ON or len(pool) < PACK_SIZE:
+                        raise winter.SalesClosed
+                    floor, boosts = "common", {}
+                else:
+                    pool, boosts = await self._weighted_pool(guild)
                 if not pool:
                     raise RuntimeError("The card pool became empty while opening a pack")
                 cards = engine.roll_pack(
-                    pool, weights, PACK_SIZE, floor, rng=self._rng, boosts=boosts, owned=set(state.collection),
+                    pool, weights, PACK_SIZE, floor, rng=self._rng, boosts=boosts,
+                    owned=() if winter_pack else set(state.collection),
                 )
                 sell_prices = await conf.sell_prices()
                 entries, set_lines = [], []
@@ -1793,12 +1844,14 @@ class CardCollect(TradeUpActions, commands.Cog):
                     if done is not None:
                         who = f"{recipient.mention} completed" if gift else "Set complete:"
                         set_lines.append(f"\U0001f3c6 {who} **{done[0]}**! +{done[1]:,} wondercoin.")
-                if not gift and not bonus:
+                if own:
                     hit = any(engine.is_epic_or_better(c.rarity) for c in cards)
                     state.pack_pity = 0 if hit else state.pack_pity + 1
                     legend = any(c.rarity == "legendary" for c in cards)
                     state.legendary_pity = 0 if legend else state.legendary_pity + 1
-                if extra:
+                if winter_pack:
+                    buyer_state.winter_pack_date = today
+                elif extra:
                     used = buyer_state.extra_packs_today if buyer_state.extra_pack_date == today else 0
                     buyer_state.extra_pack_date, buyer_state.extra_packs_today = today, used + 1
                     buyer_state.extra_packs_total += 1
@@ -1807,13 +1860,17 @@ class CardCollect(TradeUpActions, commands.Cog):
                 await self._save_member_state(buyer, buyer_state)
                 if gift:
                     await self._save_member_state(recipient, state)
+            except winter.SalesClosed:
+                await bank.deposit_credits(buyer, price)
+                return "Winter Pack sales are closed. Your wondercoin was refunded."
             except Exception:
                 log.exception("cardcollect: a pack failed for %s; refunding", buyer.id)
                 if price > 0:
                     await bank.deposit_credits(buyer, price)
                 return "Something went wrong opening that pack. You were refunded."
         await self._bump_stats(guild, packs=1, coin_packs=price, **({"gift_packs": 1} if gift else {}),
-                               **({"extra_packs": 1, "coin_extra_packs": price} if extra else {}))
+                               **({"extra_packs": 1, "coin_extra_packs": price} if extra else {}),
+                               **({"winter_packs": 1, "coin_winter_packs": price} if winter_pack else {}))
         return {
             "price": price, "entries": entries, "set_lines": set_lines,
             "extra": extra, "extras_left": await self.extra_packs_left(guild, buyer_state, today),
@@ -1821,6 +1878,7 @@ class CardCollect(TradeUpActions, commands.Cog):
             "legendary_pity_used": floor == "legendary", "legendary_pity": 0 if gift else state.legendary_pity,
             "pity_used": floor == "epic", "pity": 0 if gift else state.pack_pity,
             "gifted_by": buyer if gift else None, "bonus": bonus,
+            "winter": winter_pack,
             "featured_ids": {card.card_id for card in cards if card.card_id in boosts},
         }
 
@@ -1831,6 +1889,8 @@ class CardCollect(TradeUpActions, commands.Cog):
             lines = [f"\U0001f381 {giver.mention} gifted {member.mention} a pack!"]
         elif result.get("bonus"):
             lines = [f"\U0001f381 {member.mention} opened a quest pack:"]
+        elif result.get("winter"):
+            lines = [f"❄️ {member.mention} opened a Winter Pack:"]
         elif result.get("extra"):
             lines = [f"\U0001f381 {member.mention} opened an extra pack:"]
         else:
@@ -1841,7 +1901,7 @@ class CardCollect(TradeUpActions, commands.Cog):
                    "sell_token": f" · duplicate token (sells for {sell:,})" if sell else " · duplicate token"}.get(outcome, "")
             lines.append(f"{embeds.RARITY_EMOJI.get(card.rarity, '')} **{card.name}**{series} · {card.rarity}"
                          f" · `#{card.card_id}`{tag}")
-        if result.get("gifted_by") is not None or result.get("bonus"):
+        if giver is not None or result.get("bonus") or result.get("winter"):
             pass  # pity belongs to a member's own daily packs
         elif result["legendary_pity_used"]:
             lines.append(f"\U0001f340 Legendary pity: {LEGENDARY_PITY_AFTER} packs without one, so this one guaranteed it.")
@@ -1851,7 +1911,7 @@ class CardCollect(TradeUpActions, commands.Cog):
             left = PACK_PITY_AFTER - result["pity"]
             lines.append(f"No epic this time. {left} more pack{'s' if left != 1 else ''} without one and the next is guaranteed.")
         lines.extend(result["set_lines"])
-        if giver is None and not result.get("bonus"):
+        if giver is None and not (result.get("bonus") or result.get("winter")):
             left = LEGENDARY_PITY_AFTER + 1 - result["legendary_pity"]
             if result["legendary_pity"]:
                 lines.append(f"Legendary guaranteed within {left} pack{'s' if left != 1 else ''}.")
@@ -2371,34 +2431,6 @@ class CardCollect(TradeUpActions, commands.Cog):
 
     # -- featured series (panel) ----------------------------------
 
-    async def _apply_winter_launch(self, guild, member, _value) -> str:
-        if engine.today_str(ACTIVITY_TIMEZONE) >= winter.RETIRE_ON:
-            raise PanelError("The Winter 2026 season ended on January 15, 2027.")
-        try:
-            roster = await asyncio.to_thread(winter.read_art)
-        except OSError as exc:
-            log.exception("cardcollect: Winter 2026 art could not be loaded")
-            raise PanelError("The bundled Winter 2026 art is missing or unreadable.") from exc
-        async with self.config.guild(guild).all() as data:
-            if engine.today_str(ACTIVITY_TIMEZONE) >= winter.RETIRE_ON:
-                raise PanelError("The Winter 2026 season ended on January 15, 2027.")
-            existing = [entry for entry in data["pool"].values() if entry.get("series") == winter.SERIES]
-            if any(entry.get("limited_until") == winter.RETIRE_ON for entry in existing):
-                return "Winter 2026 is already live."
-            if existing:
-                raise PanelError("This server already has cards using the Winter 2026 series name.")
-            first_id = data["next_id"]
-            added = {}
-            for card_id, (name, rarity, art) in enumerate(roster, start=first_id):
-                path = storage.save_card_image(self.data_path, guild.id, card_id, art)
-                added[str(card_id)] = Card(
-                    card_id, name, winter.SERIES, rarity, str(path),
-                    added_by=member.id, limited_until=winter.RETIRE_ON,
-                ).to_dict()
-            data["pool"].update(added)
-            data["next_id"] = first_id + len(added)
-        return f"Winter 2026 launched with {len(added)} cards. They retire at {winter.CUTOFF_LABEL}."
-
     async def _apply_featured_enabled(self, guild, member, value) -> str:
         await self.config.guild(guild).featured_enabled.set(bool(value))
         if not value:
@@ -2499,7 +2531,12 @@ class CardCollect(TradeUpActions, commands.Cog):
         else:
             name, series = name_and_series.strip(), ""
         if engine.fold_text(series) == engine.fold_text(winter.SERIES):
-            await ctx.send("Winter 2026 is reserved for the bundled set in `.card settings`.")
+            try:
+                size = await self._stage_winter_card(ctx.guild, ctx.author, name, rarity, ctx.message.attachments[0])
+            except PanelError as exc:
+                await ctx.send(str(exc))
+                return
+            await ctx.send(f"Winter card staged ({size} in draft). Review the roster in `.card settings` → Featured.")
             return
 
         image_bytes = await ctx.message.attachments[0].read()

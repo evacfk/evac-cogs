@@ -91,7 +91,7 @@ PAGES = (
     Page("games", "🎮", "Games & Activities", "Things to do when you want to play.", (
         Entry(".fish", "go fishing", requires=("fish",)),
         Entry(".fishinfo [@user]", "your catches and fishing stats", requires=("fishinfo",)),
-        Entry("Daily Cards", "the button in #wondercasino: your free card for today, plus today's pack to open or gift, then up to 3 extra packs at 100,000 (legendary guaranteed by your 20th pack without one)", requires=("card daily",)),
+        Entry("Daily Cards", "the button in #wondercasino for a free daily pull and pack offers. During Winter 2026, buy one regular pack and one Winter Pack per day. The Winter Pack costs 100,000 for three different winter cards until midnight Pacific at the start of January 15", requires=("card daily",)),
         Entry(".card", "your collection, score, series sets and wishlist. On the Sets tab, seasonal checklists stay open for completion by trade after the cards stop dropping. For drop pings, press 🔔 under a drop",
               requires=("card",)),
         Entry(".card find <name>", "search the pool with pictures (List view button for text): open a card to wishlist it, upgrade it to Holo/Prismatic, see who has a spare",
