@@ -43,6 +43,10 @@ async def _timeouts_get(cog, guild):
     return {"personal": await conf.timeout_minutes(), "shared": await conf.shared_timeout_minutes()}
 
 
+async def _style_get(cog, guild):
+    return await cog.config.guild(guild).hub_style()
+
+
 def build_specs():
     return [
         Spec("channel", "Hub channel", "Hub", "channel", get=_channel_get, apply=_apply("_apply_channel"), fmt=_channel_fmt,
@@ -53,6 +57,10 @@ def build_specs():
                   "Normally #bot-commands."),
         Spec("hub_menu", "Post / refresh hub menu", "Hub", "action", apply=_apply("_apply_post_hub"),
              button="Post / refresh hub menu", help="Posts the button menu in the hub channel, or updates the existing one."),
+        Spec("hub_style", "Hub look", "Hub", "choice", get=_style_get, apply=_apply("_apply_hub_style"),
+             fmt=lambda v, g: {"card": "card with a rotating banner", "classic": "classic embed and buttons"}.get(v, "?"),
+             choices=(("Card with a rotating banner", "card"), ("Classic embed and buttons", "classic")),
+             help="Switches the hub message straight away. Banners: attach images to `.gamblehub banners`."),
         Spec("timeouts", "Thread timeouts", "Hub", "modal", get=_timeouts_get, apply=_apply("_apply_timeouts"),
              fmt=lambda v, g: f"personal {v['personal']} min · shared {v['shared']} min of inactivity" if v else "?",
              button="Edit…",

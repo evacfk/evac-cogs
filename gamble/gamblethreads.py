@@ -11,14 +11,15 @@ from typing import Optional
 import discord
 from redbot.core import bank, commands, Config, checks
 from redbot.core.bot import Red
+from redbot.core.utils.chat_formatting import pagify
 
-from . import canvas_store, canvas_ui, panel as panel_specs
+from . import canvas_store, canvas_ui, hub_card, panel as panel_specs
 from .canvas_service import CanvasService
 from .settings_panel import PanelError, open_panel
 
 log = logging.getLogger("red.evac-cogs.gamble")
 
-COG_VERSION = "1.8.1"
+COG_VERSION = "1.9.0"
 
 # The pixel canvas (canvas_*.py) is built into this cog: no commands of its own. Members open it from the
 # hub's "More…" dropdown (a "canvas" mode entry, handled here instead of resolving a command); mods use
@@ -116,7 +117,7 @@ DEFAULT_GAMES = {
 # seeded the same way once their cog is loaded.
 SEEDED_COG_ENTRIES = {
     "plant": {
-        "emoji": "\U0001FA99",  # 🪙
+        "emoji": "\U0001F331",  # 🌱 (Coinflip has 🪙)
         "label": "Drop coins in #cuddle",
         "mode": "cog",
         "cog": "MinigameHub",
@@ -266,6 +267,33 @@ class HubView(discord.ui.View):
             )
             return
         await self.cog.handle_hub_click(interaction, value, from_select=True)
+
+
+class _ClearBannersView(discord.ui.View):
+    """Clear all hub banners, in two presses (the first only asks)."""
+
+    def __init__(self, cog: "GambleThreads", author_id: int, data_path):
+        super().__init__(timeout=120)
+        self.cog, self.author_id, self.data_path, self.armed = cog, author_id, data_path, False
+
+    @discord.ui.button(label="Clear all banners", style=discord.ButtonStyle.danger)
+    async def clear(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if interaction.user.id != self.author_id:
+            await interaction.response.send_message("Only whoever ran the command can do that.", ephemeral=True)
+            return
+        if not self.armed:
+            self.armed = True
+            button.label = "Yes, delete them all"
+            await interaction.response.edit_message(
+                content=f"Delete all {len(hub_card.list_banners(self.data_path))} banners? This can't be undone.",
+                view=self)
+            return
+        for path in hub_card.list_banners(self.data_path):
+            path.unlink(missing_ok=True)
+        await interaction.response.edit_message(
+            content="Banners cleared. The hub uses the built-in placeholder from the next refresh.", view=None)
+        if interaction.guild is not None and await self.cog._hub_uses_card(interaction.guild):
+            await self.cog._refresh_hub_message(interaction.guild, new_banner=True)
 
 
 class CloseTableView(discord.ui.View):
@@ -489,12 +517,19 @@ class GambleThreads(commands.Cog):
             "shared_timeout_minutes": 15,
             # game_key (str) -> {"thread_id": int, "last_activity": iso8601 str}
             "shared_sessions": {},
+            # "card" (Components V2 card with a banner, hub_card.py) or "classic" (embed + buttons)
+            "hub_style": "card",
+            # Pacific date the hub banner was last rotated
+            "banner_day": None,
+            # hub usage: {"since": iso date, "keys": {key: {"n": clicks, "users": [user ids]}}}
+            "hub_taps": {},
         }
         self.config.register_guild(**default_guild)
         self._bg_tasks: set = set()
         self._canvases: dict = {}        # guild id -> CanvasService
         self._canvas_retry: dict = {}    # guild id -> unix time before which the weekly post isn't retried
         self._canvas_live_retry: dict = {}   # guild id -> unix time before which the live message isn't retried
+        self._tap_lock = asyncio.Lock()
         self._cleanup_task = self.bot.loop.create_task(self._cleanup_loop())
 
     async def cog_load(self):
@@ -503,6 +538,10 @@ class GambleThreads(commands.Cog):
         # message back to this same view even after a restart.
         self.bot.add_view(HubView(self))
         self.bot.add_view(QuestsRouteView(self))
+        if hub_card.V2:
+            # Same custom_ids as HubView, so either copy routes a click on either look of the hub.
+            routing = {k: {"label": k, "emoji": None} for k in ("gamble",) + hub_card.FLAGSHIP_ROW}
+            self.bot.add_view(hub_card.CasinoCard(self, routing, True, FLAGSHIP_KEYS, QUESTS_CUSTOM_ID, banner=False))
         self.bot.add_view(CloseTableView(self))
         self.bot.add_view(canvas_ui.LiveView(self))
         self._seed_task = self.bot.loop.create_task(self._seed_flagship_games())
@@ -567,6 +606,11 @@ class GambleThreads(commands.Cog):
                         if key not in games and self.bot.get_cog(entry["cog"]) is not None:
                             games[key] = dict(entry)
                             changed = True
+                    # Drop coins used Coinflip's 🪙 until 1.9.0; give it its own icon.
+                    plant = games.get("plant")
+                    if plant and plant.get("emoji") == "\U0001FA99":
+                        plant["emoji"] = SEEDED_COG_ENTRIES["plant"]["emoji"]
+                        changed = True
                 if changed and await self.config.guild(guild).hub_message_id():
                     await self._refresh_hub_message(guild)
                 await self._canvas_recover(guild)
@@ -588,6 +632,10 @@ class GambleThreads(commands.Cog):
 
     async def _check_all_guilds(self):
         for guild in self.bot.guilds:
+            try:
+                await self._banner_tick(guild)
+            except Exception:
+                log.exception("gamble: hub banner rotation failed for guild %s", guild.id)
             try:
                 await self._canvas_live_tick(guild)
             except Exception:
@@ -886,6 +934,7 @@ class GambleThreads(commands.Cog):
         if guild is None:
             await interaction.response.send_message("This only works in a server.", ephemeral=True)
             return
+        self._count_tap(guild, key, interaction.user.id)
         games = await self.config.guild(guild).games()
         entry = games.get(key)
         if entry is None:
@@ -1279,6 +1328,8 @@ class GambleThreads(commands.Cog):
         Wonderjack blackjack table) and personal (each player's own table,
         opened via Open a Table) alike."""
         guild = interaction.guild
+        if guild is not None:
+            self._count_tap(guild, "active", interaction.user.id)
         sessions = await self.config.guild(guild).shared_sessions()
         personal = await self.config.guild(guild).active_threads()
         games = await self.config.guild(guild).games()
@@ -1328,18 +1379,7 @@ class GambleThreads(commands.Cog):
 
     def _build_hub_view(self, games: dict, quests: bool = False) -> HubView:
         view = HubView(self)
-        options = [
-            discord.SelectOption(
-                label=data["label"],
-                value=key,
-                emoji=data.get("emoji") or None,
-            )
-            for key, data in games.items()
-            if key not in FLAGSHIP_KEYS
-        ]
-        if not options:
-            options = [discord.SelectOption(label="No other games yet", value="__none__")]
-        view.game_select.options = options[:25]
+        view.game_select.options = hub_card.more_options(games, FLAGSHIP_KEYS, described=True)
         # Flagship buttons reflect current labels/emoji even though their
         # custom_id (and therefore routing) is fixed.
         if "profile" in games:
@@ -1385,6 +1425,8 @@ class GambleThreads(commands.Cog):
             return False
 
     async def handle_quests_click(self, interaction: discord.Interaction) -> None:
+        if interaction.guild is not None:
+            self._count_tap(interaction.guild, "quests", interaction.user.id)
         quests = self.bot.get_cog("DailyQuests")
         opener = getattr(quests, "open_quest_panel", None)
         if opener is None or interaction.guild is None or not await self._quests_on(interaction.guild):
@@ -1392,26 +1434,76 @@ class GambleThreads(commands.Cog):
             return
         await opener(interaction)
 
-    async def _refresh_hub_message(self, guild: discord.Guild) -> Optional[str]:
-        """Re-renders the hub embed/view onto the stored hub message.
-        Returns an error string on failure, None on success."""
+    async def _hub_uses_card(self, guild: discord.Guild) -> bool:
+        return hub_card.V2 and await self.config.guild(guild).hub_style() == "card"
+
+    def _data_path(self):
+        from redbot.core.data_manager import cog_data_path
+        return cog_data_path(self)
+
+    async def _refresh_hub_message(self, guild: discord.Guild, new_banner: bool = False) -> Optional[str]:
+        """Re-renders the hub onto the stored hub message, in the look set in `.gambleset` (card or classic).
+        Returns an error string on failure, None on success.
+
+        Edits in place where Discord allows it, so links to the hub keep working. A card message can't be turned
+        back into a classic one (Discord won't drop the Components V2 flag), so switching to classic, or a card
+        edit Discord refuses, posts a fresh hub and deletes the old one.
+
+        `new_banner` re-uploads today's banner. Without it a card edit only swaps the components and keeps the
+        image already on the message (the select reset after every dropdown pick takes that path)."""
         channel = await self._hub_channel(guild)
         if channel is None:
             return "No hub channel is set — pick one in `.gambleset` first."
-        message_id = await self.config.guild(guild).hub_message_id()
-        games = await self.config.guild(guild).games()
-        embed = self._build_hub_embed(games)
-        view = self._build_hub_view(games, quests=await self._quests_on(guild))
+        conf = self.config.guild(guild)
+        message_id = await conf.hub_message_id()
+        games = await conf.games()
+        quests = await self._quests_on(guild)
         message = None
         if message_id:
             try:
                 message = await channel.fetch_message(message_id)
             except (discord.NotFound, discord.Forbidden, discord.HTTPException):
                 message = None
+        is_card = message is not None and bool(getattr(message.flags, "components_v2", False))
+
+        async def repost(**kwargs):
+            sent = await channel.send(**kwargs)
+            await conf.hub_message_id.set(sent.id)
+            if message is not None:
+                try:
+                    await message.delete()
+                except discord.HTTPException:
+                    log.warning("gamble: couldn't delete the old hub message %s", message.id)
+
         try:
-            if message is None:
-                message = await channel.send(embed=embed, view=view)
-                await self.config.guild(guild).hub_message_id.set(message.id)
+            if await self._hub_uses_card(guild):
+                view = hub_card.CasinoCard(self, games, quests, FLAGSHIP_KEYS, QUESTS_CUSTOM_ID)
+                banner = hub_card.pick_banner(self._data_path())
+                if message is None:
+                    await repost(view=view, file=hub_card.banner_file(banner))
+                    await conf.banner_day.set(hub_card.today_pacific())
+                    return None
+                if is_card and not new_banner and message.attachments:
+                    try:
+                        await message.edit(view=view)
+                        return None
+                    except discord.HTTPException:
+                        log.info("gamble: components-only hub edit refused, re-uploading the banner")
+                try:
+                    await message.edit(content=None, embed=None, view=view,
+                                       attachments=[hub_card.banner_file(banner)])
+                except discord.HTTPException:
+                    if is_card:
+                        raise
+                    # Discord refused to turn the classic message into a card: post a fresh one.
+                    view = hub_card.CasinoCard(self, games, quests, FLAGSHIP_KEYS, QUESTS_CUSTOM_ID)
+                    await repost(view=view, file=hub_card.banner_file(banner))
+                await conf.banner_day.set(hub_card.today_pacific())
+                return None
+            embed = self._build_hub_embed(games)
+            view = self._build_hub_view(games, quests=quests)
+            if message is None or is_card:
+                await repost(embed=embed, view=view)
             else:
                 await message.edit(embed=embed, view=view)
         except discord.HTTPException as e:
@@ -1419,6 +1511,56 @@ class GambleThreads(commands.Cog):
             # that Discord rejects at render time rather than at save time.
             return f"Discord rejected the hub menu update: `{e}`. Check emoji/labels on recently added games."
         return None
+
+    async def _banner_tick(self, guild: discord.Guild) -> None:
+        """Once a day (midnight Pacific) put the next banner on the card. Skipped with fewer than two banners."""
+        conf = self.config.guild(guild)
+        today = hub_card.today_pacific()
+        if await conf.banner_day() == today or not await conf.hub_message_id() or not await self._hub_uses_card(guild):
+            return
+        if len(hub_card.list_banners(self._data_path())) < 2:
+            await conf.banner_day.set(today)
+            return
+        error = await self._refresh_hub_message(guild, new_banner=True)
+        if error:
+            log.warning("gamble: daily banner rotation failed: %s", error)
+            await conf.banner_day.set(today)   # try again tomorrow, not every minute
+
+    # ---------- hub usage counts ----------
+
+    def _count_tap(self, guild: discord.Guild, key: str, user_id: int) -> None:
+        """Count a hub click (per entry: clicks and distinct members). In the background, so it never eats into
+        the 3-second window for the click's own reply."""
+
+        if getattr(self, "_tap_lock", None) is None:
+            self._tap_lock = asyncio.Lock()
+        if getattr(self, "_bg_tasks", None) is None:
+            self._bg_tasks = set()
+
+        async def _count() -> None:
+            try:
+                async with self._tap_lock:
+                    async with self.config.guild(guild).hub_taps() as taps:
+                        taps.setdefault("since", hub_card.today_pacific())
+                        row = taps.setdefault("keys", {}).setdefault(key, {"n": 0, "users": []})
+                        row["n"] += 1
+                        if user_id not in row["users"]:
+                            row["users"].append(user_id)
+            except Exception:
+                log.exception("gamble: counting a hub click failed")   # never worth breaking the click over
+
+        try:
+            task = asyncio.create_task(_count())
+        except RuntimeError:
+            return
+        self._bg_tasks.add(task)
+        task.add_done_callback(self._bg_tasks.discard)
+
+    def _tap_text(self, taps: dict, key: str) -> str:
+        row = (taps.get("keys") or {}).get(key)
+        if not row:
+            return "0 clicks"
+        return f"{row['n']} click{'s' if row['n'] != 1 else ''} by {len(row['users'])}"
 
     # ---------- pixel canvas (see canvas_*.py) ----------
 
@@ -1648,6 +1790,20 @@ class GambleThreads(commands.Cog):
             raise PanelError(error)
         return "Hub menu posted/refreshed."
 
+    async def _apply_hub_style(self, guild, member, value) -> str:
+        if value not in ("card", "classic"):
+            raise PanelError("Pick card or classic.")
+        if value == "card" and not hub_card.V2:
+            raise PanelError("This bot's discord.py has no Components V2 (needs 2.6 or newer), so the hub stays classic.")
+        await self.config.guild(guild).hub_style.set(value)
+        if not await self.config.guild(guild).hub_message_id():
+            return f"Hub look set to {value}. Press Post / refresh hub menu to post it."
+        error = await self._refresh_hub_message(guild, new_banner=True)
+        if error:
+            raise PanelError(error)
+        return ("The hub is now the card with the banner." if value == "card" else
+                "The hub is back to the classic embed and buttons (posted fresh, since a card can't be edited back).")
+
     @gambleset.command(name="settings")
     async def gambleset_settings(self, ctx: commands.Context):
         """Show current settings."""
@@ -1688,6 +1844,43 @@ class GambleThreads(commands.Cog):
         service = self._canvas(ctx.guild)
         view = canvas_ui.OpenModPanel(service, self._is_mod, self._canvas_repost)
         view.message = await ctx.send("🎨 Canvas mod panel:", view=view)
+
+    @gamblehub.command(name="banners")
+    @checks.mod_or_permissions(manage_guild=True)
+    async def gamblehub_banners(self, ctx: commands.Context):
+        """Hub card banners: attach images to add them; without attachments, see how many there are or clear them.
+
+        Images are cropped to 2:1 (1200x600). One shows per day, in turn, switching at midnight Pacific."""
+        data_path = self._data_path()
+        images = [a for a in ctx.message.attachments if (a.content_type or "").startswith("image/")]
+        if not images:
+            count = len(hub_card.list_banners(data_path))
+            text = (f"{count} banner{'s' if count != 1 else ''} saved; one shows per day."
+                    if count else "No banners saved, so the hub uses the built-in placeholder.")
+            view = _ClearBannersView(self, ctx.author.id, data_path) if count else None
+            await ctx.send(text + " Attach images to this command to add more.", view=view)
+            return
+        existing = len(hub_card.list_banners(data_path))
+        added, skipped = 0, []
+        for attachment in images:
+            if existing + added >= hub_card.MAX_BANNERS:
+                skipped.append(f"{attachment.filename} (limit is {hub_card.MAX_BANNERS})")
+                continue
+            try:
+                jpeg = await asyncio.to_thread(hub_card.prepare_banner, await attachment.read())
+            except (ValueError, discord.HTTPException):
+                skipped.append(f"{attachment.filename} (couldn't read it as an image)")
+                continue
+            hub_card.save_banner(data_path, jpeg)
+            added += 1
+        lines = [f"Added {added} banner{'s' if added != 1 else ''}; "
+                 f"{existing + added} rotate daily."]
+        if skipped:
+            lines.append("Skipped: " + ", ".join(skipped))
+        if added and await self.config.guild(ctx.guild).hub_message_id() and await self._hub_uses_card(ctx.guild):
+            error = await self._refresh_hub_message(ctx.guild, new_banner=True)
+            lines.append(f"The hub didn't update: {error}" if error else "The hub now shows today's pick.")
+        await ctx.send("\n".join(lines))
 
     @gamblehub.command(name="addgame")
     @commands.is_owner()
@@ -1947,6 +2140,7 @@ class GambleThreads(commands.Cog):
         if not games:
             await ctx.send("No games registered.")
             return
+        taps = await self.config.guild(ctx.guild).hub_taps()
         lines = []
         for key, data in games.items():
             mode_suffix = data["mode"]
@@ -1959,6 +2153,10 @@ class GambleThreads(commands.Cog):
                       f"{data['cog']}.{data['method']}" if data["mode"] == "cog" else f"`.{data['command']}`")
             lines.append(
                 f"`{key}` — {data['emoji']} **{data['label']}** → {target} ({mode_suffix}"
-                f"{', flagship' if key in FLAGSHIP_KEYS else ''})"
+                f"{', flagship' if key in FLAGSHIP_KEYS else ''}) · {self._tap_text(taps, key)}"
             )
-        await ctx.send("\n".join(lines))
+        lines.append(f"Active Tables · {self._tap_text(taps, 'active')}")
+        lines.append(f"Daily Quests · {self._tap_text(taps, 'quests')}")
+        lines.append(f"-# Clicks counted since {taps.get('since') or 'the first click'} (Pacific).")
+        for page in pagify("\n".join(lines)):
+            await ctx.send(page)

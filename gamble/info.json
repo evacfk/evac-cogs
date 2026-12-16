@@ -3,7 +3,7 @@
         "Fareed"
     ],
     "min_bot_version": "3.5.0",
-    "description": "Per-user gambling threads to keep the shared bot channel clean, plus the Wondercasino hub: a read-only channel with a persistent button/dropdown menu (.gamblehub) that routes players into personal or shared threads instead of letting them post directly. .gamble opens a private thread; it auto-closes after inactivity or .endgambling. Also hosts the Wonderland pixel canvas (Pixel Canvas in the hub's More… menu; mods: .gamblehub canvas), a coin sink.",
+    "description": "Per-user gambling threads to keep the shared bot channel clean, plus the Wondercasino hub: a read-only channel with a persistent menu card (rotating banner, buttons and a described “more” dropdown; classic embed look available in .gambleset) that routes players into personal or shared threads instead of letting them post directly. .gamble opens a private thread; it auto-closes after inactivity or .endgambling. Also hosts the Wonderland pixel canvas (Pixel Canvas in the hub's More… menu; mods: .gamblehub canvas), a coin sink.",
     "requirements": [
         "Pillow"
     ],
@@ -15,5 +15,5 @@
         "utility",
         "threads"
     ],
-    "end_user_data_statement": "The pixel canvas stores, per guild in the cog's data folder: every painted pixel (position, colour, the owner's user ID, price, time, and any text up to 100 characters), a permanent log of each paint (user ID, position, coins paid, colour, text, time), the user IDs mods have banned from painting, and the time of the last weekly post. Wiping a member or resetting the canvas blanks pixels but keeps the paint log. The rest of the cog stores channel and message IDs and open thread IDs."
+    "end_user_data_statement": "The pixel canvas stores, per guild in the cog's data folder: every painted pixel (position, colour, the owner's user ID, price, time, and any text up to 100 characters), a permanent log of each paint (user ID, position, coins paid, colour, text, time), the user IDs mods have banned from painting, and the time of the last weekly post. Wiping a member or resetting the canvas blanks pixels but keeps the paint log. The hub keeps a click count per menu entry and the user IDs of members who clicked it. The rest of the cog stores channel and message IDs and open thread IDs."
 }
