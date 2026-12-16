@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+from pathlib import Path
 
 from . import engine, imagegen, storage
 from .constants import ACTIVITY_TIMEZONE, ART_MAX_UPLOAD_BYTES
@@ -17,6 +18,23 @@ MAX_CARDS = 12
 PACK_PRICE = 100_000
 REGULAR_PACK_PRICE = 50_000
 WONDERLAND_GUILD_ID = 93284396739604480
+
+ART_DIR = Path(__file__).parent / "assets" / "winter2026"
+ROSTER = (
+    ("hinata", "Shoyo Hinata (Winter)", "common"),
+    ("anya", "Anya Forger (Winter)", "common"),
+    ("tanjiro", "Tanjiro Kamado (Winter)", "common"),
+    ("nanami", "Kento Nanami (Winter)", "common"),
+    ("reigen", "Reigen Arataka (Winter)", "common"),
+    ("eren", "Eren Yeager (Winter)", "rare"),
+    ("yor", "Yor Forger (Winter)", "rare"),
+    ("frieren", "Frieren (Winter)", "epic"),
+)
+
+
+def read_art():
+    return [(name, rarity, (ART_DIR / f"{slug}.png").read_bytes()) for slug, name, rarity in ROSTER]
+
 
 log = logging.getLogger("red.evac-cogs.cardcollect")
 
@@ -89,6 +107,31 @@ class WinterActions:
         self._delete_winter_draft_art(guild.id, int(item_id))
         return "Winter draft card removed."
 
+    async def _apply_winter_original(self, guild, member, _value):
+        if ended():
+            raise PanelError("The Winter 2026 season has ended.")
+        try:
+            roster = await asyncio.to_thread(read_art)
+        except OSError as exc:
+            raise PanelError("Original artwork missing. Check the Card Collect installation.") from exc
+        async with self.config.guild(guild).all() as data:
+            if ended():
+                raise PanelError("The Winter 2026 season has ended.")
+            if self._winter_is_published(data):
+                raise PanelError("Winter 2026 is already live.")
+            if data["winter_draft"]:
+                raise PanelError("The winter draft already has cards. No changes made.")
+            draft = {}
+            first = data["next_id"]
+            for cid, (name, rarity, art) in enumerate(roster, first):
+                path = await asyncio.to_thread(storage.save_card_image, self.data_path, guild.id, cid, art)
+                draft[str(cid)] = Card(
+                    cid, name, SERIES, rarity, str(path), added_by=member.id, limited_until=RETIRE_ON,
+                ).to_dict()
+            data["winter_draft"] = draft
+            data["next_id"] = first + len(draft)
+        return "8 original cards staged. Review the draft, then choose Winter 2026 → Launch set."
+
     async def _apply_winter_launch(self, guild, _member, _value):
         async with self.config.guild(guild).all() as data:
             if ended():
@@ -97,6 +140,8 @@ class WinterActions:
                 data["winter_published"] = True
                 return "Winter 2026 is already live."
             draft = data["winter_draft"]
+            if not draft:
+                raise PanelError("Empty draft. Choose Load original cards or upload 8–12 cards with `.card addcard`.")
             if not MIN_CARDS <= len(draft) <= MAX_CARDS:
                 raise PanelError("Stage 8–12 winter cards before launching.")
             if sum(entry["rarity"] in ("common", "rare") for entry in draft.values()) <= len(draft) // 2:

@@ -253,3 +253,37 @@ async def test_wonderland_shows_both_packs_before_launch_at_the_correct_price(co
     view = ctx.sent[-1].view
     assert view.button.disabled and "used today" in view.button.label
     assert view.winter_button.label == "Winter Pack · 100,000" and not view.winter_button.disabled
+
+
+@pytest.mark.asyncio
+async def test_original_winter_draft(cog, monkeypatch):
+    from cardcollect import panel
+
+    guild, admin, _b, channel, _ids = await setup(cog, 1950)
+    at(monkeypatch, 7, 59)
+    specs = {s.key: s for s in panel.build_specs()}
+    assert "winteroriginal" in specs
+    stage = specs["winteroriginal"].apply
+    launch = specs["winter2026"].apply
+    with pytest.raises(PanelError, match="original"):
+        await launch(cog, guild, admin, None)
+    await stage(cog, guild, admin, None)
+    conf = cog.config.guild(guild)
+    draft = await conf.winter_draft()
+    assert len(draft) == 8
+    assert sorted(c["rarity"] for c in draft.values()) == ["common"] * 5 + ["epic", "rare", "rare"]
+    assert await cog.winter_pack_offer(guild, admin) is None
+    assert len(await cog._pool_cards(guild)) == 3
+    await cog._stage_winter_card(guild, admin, "Frieren (Winter)", "rare", FakeAttachment(fake_art_bytes()))
+    edited = await conf.winter_draft()
+    with pytest.raises(PanelError, match="draft"):
+        await stage(cog, guild, admin, None)
+    assert await conf.winter_draft() == edited
+    await launch(cog, guild, admin, None)
+    assert await cog.winter_pack_offer(guild, admin) == 100_000
+    assert not await conf.winter_draft()
+    with pytest.raises(PanelError, match="live"):
+        await stage(cog, guild, admin, None)
+    at(monkeypatch, 8, 0)
+    with pytest.raises(PanelError, match="ended"):
+        await stage(cog, guild, admin, None)
