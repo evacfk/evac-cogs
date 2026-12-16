@@ -19,7 +19,7 @@ from .settings_panel import PanelError, open_panel
 
 log = logging.getLogger("red.evac-cogs.gamble")
 
-COG_VERSION = "1.10.0"
+COG_VERSION = "1.11.0"
 
 # The pixel canvas (canvas_*.py) is built into this cog: no commands of its own. Members open it from the
 # hub's "More…" dropdown (a "canvas" mode entry, handled here instead of resolving a command); mods use
@@ -426,15 +426,19 @@ class _EphemeralRelay:
     this class's own .send() is only a fallback for the rare case
     something calls ctx.channel.send() directly instead of ctx.send()."""
 
-    def __init__(self, interaction: discord.Interaction, retry_view: Optional[discord.ui.View] = None):
+    def __init__(self, interaction: discord.Interaction, retry_view: Optional[discord.ui.View] = None,
+                 channel=None):
         self._interaction = interaction
+        # `channel`: what the command should believe it runs in, when that isn't where the button was tapped
+        # (a Play card in another channel runs hub commands as if in the hub: Red's permission rules, which
+        # allow payday only in #wondercasino, go by ctx.channel).
         # discord.py internals (and cogs that build files/messages off the
         # channel, e.g. levelup's profile card) read private attributes like
         # channel._state. __getattr__ below delegates anything this relay
         # doesn't define to the real channel; _state is set explicitly since
         # it's the one known to be needed.
         self._state = interaction._state
-        self._real_channel = interaction.channel
+        self._real_channel = channel if channel is not None else interaction.channel
         # Set only for "modal" mode games (see _invoke_direct) — attached
         # to whatever this relay ends up sending, so a repeat-play command
         # like Coinflip gets a "Go Again" button on its result instead of
@@ -443,8 +447,8 @@ class _EphemeralRelay:
         # itself always wins over this one.
         self._retry_view = retry_view
         self.guild = interaction.guild
-        self.id = interaction.channel_id
-        real_channel = interaction.channel
+        self.id = channel.id if channel is not None else interaction.channel_id
+        real_channel = self._real_channel
         self.name = getattr(real_channel, "name", "wondercasino")
         self.category_id = getattr(real_channel, "category_id", None)
         # Red's permission-rule resolution (requires.verify -> ...
@@ -455,7 +459,7 @@ class _EphemeralRelay:
         # view on_error, so only users who never triggered that check (e.g.
         # while testing as the account with global admin) saw a reply.
         self.category = getattr(real_channel, "category", None)
-        self.mention = f"<#{interaction.channel_id}>"
+        self.mention = f"<#{self.id}>"
         # Red's Context.bot_permissions checks channel.type == private to
         # tell DMs apart from guild channels when there's no ctx.interaction
         # (which is the case here — we build ctx from a fake Message, not
@@ -920,7 +924,7 @@ class GambleThreads(commands.Cog):
     # ---------- hub dispatch ----------
 
     async def handle_hub_click(
-        self, interaction: discord.Interaction, key: str, from_select: bool = False
+        self, interaction: discord.Interaction, key: str, from_select: bool = False, count: bool = True
     ):
         """`from_select` is True only when this click came from the "More
         games…" dropdown (never a flagship button). Discord's own select
@@ -941,7 +945,8 @@ class GambleThreads(commands.Cog):
         if guild is None:
             await interaction.response.send_message("This only works in a server.", ephemeral=True)
             return
-        self._count_tap(guild, key, interaction.user.id)
+        if count:
+            self._count_tap(guild, key, interaction.user.id)
         games = await self.config.guild(guild).games()
         entry = games.get(key)
         if entry is None:
@@ -1051,6 +1056,19 @@ class GambleThreads(commands.Cog):
         if from_select:
             self._schedule_select_reset(guild)
 
+    async def run_from_card(self, interaction: discord.Interaction, key: str) -> None:
+        """Public: run a hub entry from a button on another cog's card (the Play card in wonderland). Same as a
+        hub click, but not counted as one: the other card keeps its own counts."""
+        await self.handle_hub_click(interaction, key, count=False)
+
+    async def _hub_if_elsewhere(self, interaction: discord.Interaction):
+        """The hub channel when this click happened outside the hub and its tables, else None."""
+        hub_id = await self.config.guild(interaction.guild).bot_channel_id()
+        here = interaction.channel
+        if not hub_id or hub_id in (interaction.channel_id, getattr(here, "parent_id", None)):
+            return None
+        return interaction.guild.get_channel(hub_id)
+
     def _schedule_select_reset(self, guild: discord.Guild) -> None:
         """Fire-and-forget `_refresh_hub_message` after a select-originated
         click's own response has already been sent — see the from_select
@@ -1115,6 +1133,12 @@ class GambleThreads(commands.Cog):
         # take longer than that. Once deferred, every reply below goes
         # through followup.send() instead of response.send_message().
         await interaction.response.defer(thinking=False)
+        hub = await self._hub_if_elsewhere(interaction)
+        if hub is not None and not hub.permissions_for(member).view_channel:
+            # Tapped on a card in another channel: that mustn't open up a command they couldn't reach in the hub.
+            await interaction.followup.send("You can't use that yet: you don't have access to the casino channel.",
+                                            ephemeral=True)
+            return
         prefixes = await self.bot.get_prefix(interaction.channel)
         prefix = prefixes[0] if isinstance(prefixes, list) else prefixes
         # The hub message this button lives on doubles as our template
@@ -1130,7 +1154,7 @@ class GambleThreads(commands.Cog):
         retry_view = None
         if entry is not None and entry.get("mode") == "modal":
             retry_view = _RunAgainView(self, member, command, entry)
-        relay = _EphemeralRelay(interaction, retry_view=retry_view)
+        relay = _EphemeralRelay(interaction, retry_view=retry_view, channel=hub)
         fake_message = copy.copy(reference_message)
         fake_message.author = member
         fake_message.channel = relay

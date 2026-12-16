@@ -12,7 +12,7 @@ import discord
 from redbot.core import bank, commands
 
 from . import embeds, engine, sources
-from .constants import COG_VERSION, COOLDOWN_SECONDS
+from .constants import COOLDOWN_SECONDS
 
 log = logging.getLogger("red.evac-cogs.mystats")
 
@@ -38,7 +38,7 @@ class MyStats(commands.Cog):
         sections = engine.build_sections(raw, currency)
         return embeds.stats_embed(member, sections, balance_text)
 
-    @commands.group(name="mystats", invoke_without_command=True)
+    @commands.command(name="mystats")
     @commands.guild_only()
     @commands.cooldown(1, COOLDOWN_SECONDS, commands.BucketType.user)
     async def mystats(self, ctx: commands.Context, member: Optional[discord.Member] = None):
@@ -47,8 +47,3 @@ class MyStats(commands.Cog):
         async with ctx.typing():
             embed = await self.build_embed(ctx, member)
         await ctx.send(embed=embed, allowed_mentions=discord.AllowedMentions.none())
-
-    @mystats.command(name="version")
-    async def mystats_version(self, ctx: commands.Context):
-        """Show the running build (deploy probe)."""
-        await ctx.send(f"MyStats v{COG_VERSION}")

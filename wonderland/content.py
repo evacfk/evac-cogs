@@ -55,6 +55,7 @@ PAGES = (
             "**Your daily loop** (buttons in {#wondercasino}, new every midnight Pacific)\n"
             "💵 **Payday**: free coins\n🎴 **Daily Cards**: a free card\n"
             "[[@quests|📜 **Daily Quests**: three small quests a day; each pays a third of your payday plus XP. Do one a day to build a streak with badges and prizes; spend coins to reroll a quest\n]]"
+            "[[@play|☀️ **Play card** in {#cuddle}: the same buttons, plus **Your day**, which shows what you still have left today\n]]"
             "\n**When you have a minute**"),
     Page("economy", "💰", "Economy & Shop", "Earn, spend and send wondercoin.", (
         Entry(".bank balance", "check your coins", requires=("bank balance",)),
@@ -160,6 +161,7 @@ PAGES = (
               expand=("event settings", "verdict settings", "bumpreward settings", "wonderpet settings", "card settings",
                       "hg admin")),
         Entry(".card grant @user <card>", "admins: give any card, or several by number", requires=("card grant",)),
+        Entry(".wld play", "the Play card: on/off, posting times, channels, tap counts; attach images to add banners"),
         Entry(".wld publish #channel", "post or refresh the guide in a channel"),
         Entry(".wld roomperms [on|off]", "voice room owners' Manage Permissions: status, or switch it"),
         Entry(".dailyquests", "daily quests: on/off switch, rewards, XP weekend, quest pool and usage counts",

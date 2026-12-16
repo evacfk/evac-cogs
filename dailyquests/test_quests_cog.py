@@ -1120,3 +1120,51 @@ async def test_welcome_counts_a_reply_to_a_newcomers_message_and_skips_lurkers(w
     new.joined_at = datetime.now(timezone.utc) - timedelta(hours=49)               # past 48 hours: no longer new
     world.cog._q_new_cache.clear()
     assert new.id not in await world.cog._q_newcomers(world.guild)
+
+
+# ------------------------------------------------------------------ Your day (the Play card's panel)
+
+async def test_day_status_reports_each_thing_and_writes_nothing(world):
+    import time as _time
+    now = _time.time()
+    acro = {"phase": "submit", "submit_ends_ts": now + 60, "entries": {"2": "x"}, "votes": {}}
+
+    class Verdict:
+        _acro_status = None
+        values = {"acro_enabled": True, "acro_current": acro, "acro_plan": {}, "channel_id": 10, "enabled": True,
+                  "current": {"predictions": {"1": "a"}}}
+        config = SimpleNamespace(guild=lambda g: SimpleNamespace(
+            **{k: (lambda k=k: _ret(Verdict.values[k])) for k in Verdict.values}))
+
+    world.cog._cogs["Verdict"] = Verdict()
+    world.eco.config.guild = lambda g: SimpleNamespace(PAYDAY_TIME=lambda: _ret(86400),
+                                                               PAYDAY_CREDITS=lambda: _ret(3000))
+    world.cards._member_state = lambda m: _ret(SimpleNamespace(daily_pull_date=Q.today(), daily_streak=4))
+    await switch_on(world)
+    m = member(world.guild, 1)
+    rows = {r["key"]: r for r in await world.cog.day_status(m)}
+    assert list(rows) == ["payday", "card", "quests", "verdict", "acro"]                  # no pet cog, so no pet row
+    assert rows["payday"] == {"key": "payday", "done": False, "channel": None}
+    assert rows["card"]["done"] and rows["card"]["streak"] == 4
+    assert rows["quests"] == {"key": "quests", "done": False, "channel": None, "count": 0, "total": 0}
+    assert rows["verdict"]["done"] and rows["verdict"]["channel"] == 10
+    assert rows["acro"]["phase"] == "submit" and rows["acro"]["at"] == int(now + 60) and not rows["acro"]["done"]
+    assert "assigned" not in (world.cog.config.members.get((GUILD_ID, 1), {}).get("quests") or {})   # dealt nothing
+
+    world.eco.last[1] = int(now) - 100                                                    # claimed just now
+    acro.update(phase="vote", vote_ends_ts=now + 90, votes={"1": "2"})
+    await world.cog._q_panel_embed(m)                                                     # deals today's set
+    rows = {r["key"]: r for r in await world.cog.day_status(m)}
+    assert rows["payday"]["done"] and rows["payday"]["next"] == int(now) - 100 + 86400
+    assert rows["quests"]["total"] > 0
+    assert rows["acro"]["phase"] == "vote" and rows["acro"]["done"]
+
+
+async def test_day_status_survives_a_broken_cog_and_hides_quests_from_lurkers(world):
+    async def boom(m):
+        raise RuntimeError
+    world.eco.config.guild = lambda g: SimpleNamespace(PAYDAY_TIME=lambda: _ret(0))
+    world.cards._member_state = boom
+    await switch_on(world)
+    rows = await world.cog.day_status(member(world.guild, 1, roles=(LURKER,)))
+    assert [r["key"] for r in rows] == ["payday"]

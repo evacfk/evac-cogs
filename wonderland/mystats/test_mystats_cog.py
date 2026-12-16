@@ -143,8 +143,5 @@ async def test_new_member_gets_a_friendly_empty_state(mod):
     assert [f.name for f in e.fields] == ["Nothing yet"]
 
 
-async def test_version_probe(mod):
-    cog = mod.MyStats(Bot())
-    ctx = Ctx(Member(5, "x", GUILD), GUILD)
-    await cog.mystats.subs["version"].callback(cog, ctx)
-    assert ctx.sent[0][0] == "MyStats v1.0.4"
+def test_mystats_is_one_command_with_no_version_probe(mod):
+    assert mod.MyStats.mystats.subs == {}

@@ -1,0 +1,435 @@
+"""The Play card: one Components V2 card with the daily buttons, posted in #cuddle on a schedule and kept in #server-guide.
+
+Buttons: Your day (what this member has left today), Daily Quests, Daily Cards, Payday. The card owns no game
+logic: quests and the Your day data come from DailyQuests, and Daily Cards and Payday run the casino hub's own
+entries through GambleThreads.run_from_card, so checks, cooldowns and reply rules are the hub's.
+
+Ships off. `.wld play` (Manage Server) opens the settings panel; turning it on posts both cards. From then on the
+#cuddle card is reposted at each posting time (the previous one is deleted) and the #server-guide card is edited in
+place once a day with the next banner, or posted again if someone deleted it.
+
+Buttons have fixed custom_ids and a routing copy is registered at load, so old cards keep working after a restart.
+discord.py ties a sent view to its message and that view beats the routing copy, so unload stops every view this
+load sent; otherwise a reloaded cog's cards would still be answered by the old code.
+"""
+from __future__ import annotations
+
+import asyncio
+import logging
+from typing import List, Optional
+
+import discord
+
+from . import play
+from .settings_panel import Field, PanelError, Spec
+
+log = logging.getLogger("red.evac-cogs.wonderland.play")
+
+V2 = hasattr(discord.ui, "LayoutView")
+CUDDLE_ID = 93284396739604480          # #cuddle; both are editable in `.wld play`
+GUIDE_ID = 1556216673508528188         # #server-guide
+TICK_SECONDS = 20
+MAX_TRIES = 3                          # send attempts per posting time before waiting for the next one
+CUSTOM_ID = "wldplay:"
+
+DEFAULT_PLAY = {
+    "enabled": False,
+    "cuddle_id": CUDDLE_ID,
+    "guide_id": GUIDE_ID,
+    "times": ["00:15", "12:00"],       # Pacific
+    "last_slot": "",                   # the posting time last handled, so a restart never posts twice
+    "guide_day": "",                   # the day the #server-guide card was last refreshed
+    "cuddle_msg": [],                  # [channel id, message id] of the live copies
+    "guide_msg": [],
+}
+
+ACCENT = 0xB388FF
+TITLE = "## ˚₊‧ Play ‧₊˚"
+SUBTITLE = "-# ୨ your dailies, one tap each · new every day ୧"
+PLACES = {"cuddle": "cuddle", "guide": "server-guide"}
+
+if V2:
+
+    class _PlayButton(discord.ui.Button):
+        def __init__(self, cog, key: str, label: str, emoji: str, style=discord.ButtonStyle.secondary):
+            super().__init__(label=label, emoji=emoji, style=style, custom_id=CUSTOM_ID + key)
+            self.cog, self.key = cog, key
+
+        async def callback(self, interaction: discord.Interaction):
+            await self.cog.play_click(interaction, self.key)
+
+    class PlayCard(discord.ui.LayoutView):
+        """`keys`: which buttons to show ("day" gets its own row). Built fresh for every post."""
+
+        def __init__(self, cog, keys, casino_id: Optional[int] = None, banner: bool = True):
+            super().__init__(timeout=None)
+            parts: list = []
+            if banner:
+                parts.append(discord.ui.MediaGallery(discord.MediaGalleryItem(f"attachment://{play.BANNER_NAME}")))
+            parts.append(discord.ui.TextDisplay(f"{TITLE}\n{SUBTITLE}"))
+            if "day" in keys:
+                parts.append(discord.ui.ActionRow(
+                    _PlayButton(cog, "day", "Your day", "☀️", discord.ButtonStyle.primary)))
+            row = [_PlayButton(cog, key, label, emoji) for key, label, emoji in (
+                ("quests", "Daily Quests", "📜"), ("cards", "Daily Cards", "🎴"), ("payday", "Payday", "💵"))
+                if key in keys]
+            if row:
+                parts.append(discord.ui.ActionRow(*row))
+            if casino_id:
+                parts.append(discord.ui.Separator())
+                parts.append(discord.ui.TextDisplay(f"-# more games in <#{casino_id}>"))
+            self.add_item(discord.ui.Container(*parts, accent_colour=discord.Colour(ACCENT)))
+
+
+class PlayMixin:
+    """Needs `self.bot` and `self.config` (guild values `play` and `play_taps`) from the cog it is mixed into."""
+
+    def _play_setup(self) -> None:
+        self._play_live = False           # on anywhere? Gates the guide's Play line (`@play`)
+        self._play_task = None
+        self._play_views: list = []       # every view this load registered or sent, stopped on unload
+        self._play_locks: dict = {}       # guild id -> Lock: one post or settings change at a time
+        self._play_tap_lock = asyncio.Lock()
+        self._play_tries: dict = {}       # (guild id, slot) -> failed sends
+        self._play_bg: set = set()
+
+    # ------------------------------------------------------------ lifecycle
+
+    async def cog_load(self) -> None:
+        await super().cog_load()
+        try:
+            saved = await self.config.all_guilds()
+            self._play_live = any((data.get("play") or {}).get("enabled") for data in saved.values())
+            if V2:
+                routing = PlayCard(self, tuple(play.BUTTONS), banner=False)
+                self.bot.add_view(routing)
+                self._play_views.append(routing)
+                self._play_task = asyncio.create_task(self._play_loop())
+        except Exception:
+            log.exception("play: could not start")
+
+    def cog_unload(self) -> None:
+        if self._play_task is not None:
+            self._play_task.cancel()
+        for view in self._play_views:
+            view.stop()
+        self._play_views.clear()
+        super().cog_unload()
+
+    async def _play_loop(self) -> None:
+        await self.bot.wait_until_ready()
+        while True:
+            for guild in list(self.bot.guilds):
+                try:
+                    await self._play_tick(guild)
+                except Exception:
+                    log.exception("play: the scheduled check failed for %s", guild.id)
+            await asyncio.sleep(TICK_SECONDS)
+
+    def _play_lock(self, guild) -> asyncio.Lock:
+        return self._play_locks.setdefault(guild.id, asyncio.Lock())
+
+    async def _play_conf(self, guild) -> dict:
+        return {**DEFAULT_PLAY, **(await self.config.guild(guild).play() or {})}
+
+    async def _play_save(self, guild, **changes) -> None:
+        async with self.config.guild(guild).play() as saved:
+            saved.update(changes)
+
+    async def _play_tick(self, guild, now=None) -> None:
+        now = now or play.local_now()
+        async with self._play_lock(guild):
+            conf = await self._play_conf(guild)
+            if not conf["enabled"]:
+                return
+            slot = play.due_slot(now, conf["times"], conf["last_slot"])
+            if slot is not None:
+                error = await self._play_post(guild, "cuddle", now)
+                tries = self._play_tries[(guild.id, slot)] = self._play_tries.get((guild.id, slot), 0) + bool(error)
+                if error:
+                    log.warning("play: the %s post failed (try %s): %s", slot, tries, error)
+                if not error or tries >= MAX_TRIES:
+                    self._play_tries.pop((guild.id, slot), None)
+                    await self._play_save(guild, last_slot=slot)
+            today = now.date().isoformat()
+            if conf["guide_id"] and conf["guide_day"] != today:
+                error = await self._play_post(guild, "guide", now)
+                if error:
+                    log.warning("play: refreshing the guide card failed: %s", error)
+                await self._play_save(guild, guide_day=today)      # on an error too: try again tomorrow, not every tick
+
+    # ------------------------------------------------------------ posting
+
+    def _play_data_path(self):
+        from redbot.core.data_manager import cog_data_path
+        return cog_data_path(self)
+
+    async def _play_keys(self, guild) -> List[str]:
+        """The buttons that can work right now."""
+        keys = []
+        quests, gamble = self.bot.get_cog("DailyQuests"), self.bot.get_cog("GambleThreads")
+        if hasattr(quests, "day_status"):
+            keys.append("day")
+        if hasattr(quests, "open_quest_panel") and await quests.quests_open(guild):
+            keys.append("quests")
+        if hasattr(gamble, "run_from_card"):
+            keys += ["cards", "payday"]
+        return keys
+
+    async def _play_casino_id(self, guild) -> Optional[int]:
+        gamble = self.bot.get_cog("GambleThreads")
+        try:
+            return await gamble.config.guild(guild).bot_channel_id() if gamble is not None else None
+        except Exception:
+            return None
+
+    async def _play_post(self, guild, place: str, now=None) -> Optional[str]:
+        """Put the card up: a fresh message in #cuddle (then delete the old one), an in-place edit in #server-guide.
+        Returns what went wrong, or None. Call with the guild's play lock held."""
+        if not V2:
+            return "this bot's discord.py is too old for card messages (it needs 2.6)"
+        conf = await self._play_conf(guild)
+        channel = guild.get_channel(conf[f"{place}_id"] or 0)
+        if channel is None:
+            return f"the #{PLACES[place]} channel isn't set or no longer exists"
+        perms = channel.permissions_for(guild.me)
+        missing = [name for flag, name in (("view_channel", "View Channel"), ("send_messages", "Send Messages"),
+                                           ("attach_files", "Attach Files")) if not getattr(perms, flag)]
+        if missing:
+            return f"I need {', '.join(missing)} in {channel.mention}"
+        keys = await self._play_keys(guild)
+        if not keys:
+            return "none of its buttons can work: the dailyquests and gamble cogs aren't loaded"
+        path = play.pick_banner(self._play_data_path(), now or play.local_now())
+        view = PlayCard(self, keys, await self._play_casino_id(guild))
+
+        def image():      # a File can only be sent once, so each attempt gets its own
+            return discord.File(str(path), filename=play.BANNER_NAME)
+
+        old = list(conf[f"{place}_msg"] or [])
+        try:
+            if place == "guide" and old and old[0] == channel.id:
+                try:
+                    await channel.get_partial_message(old[1]).edit(view=view, attachments=[image()])
+                    self._play_views.append(view)
+                    return None
+                except discord.NotFound:
+                    old = []
+            message = await channel.send(view=view, file=image(), allowed_mentions=discord.AllowedMentions.none())
+        except discord.HTTPException as e:
+            return f"Discord refused it ({e})"
+        self._play_views.append(view)
+        await self._play_save(guild, **{f"{place}_msg": [channel.id, message.id]})
+        await self._play_delete(guild, old)
+        return None
+
+    async def _play_delete(self, guild, saved) -> None:
+        """Delete one of our own earlier cards. Gone already is fine."""
+        channel = guild.get_channel(saved[0]) if saved else None
+        if channel is None:
+            return
+        try:
+            await channel.get_partial_message(saved[1]).delete()
+        except discord.NotFound:
+            pass
+        except discord.HTTPException:
+            log.warning("play: couldn't delete the old card %s", saved[1], exc_info=True)
+
+    # ------------------------------------------------------------ taps
+
+    async def play_click(self, interaction: discord.Interaction, key: str) -> None:
+        guild = interaction.guild
+        if guild is None:
+            return await interaction.response.send_message("This only works in a server.", ephemeral=True)
+        self._play_count(interaction, key)
+        try:
+            if key == "day":
+                return await self._play_your_day(interaction)
+            if key == "quests":
+                cog = self.bot.get_cog("DailyQuests")
+                if hasattr(cog, "open_quest_panel") and await cog.quests_open(guild):
+                    return await cog.open_quest_panel(interaction)
+            else:
+                cog = self.bot.get_cog("GambleThreads")
+                if hasattr(cog, "run_from_card"):
+                    return await cog.run_from_card(interaction, {"cards": "dailycards"}.get(key, key))
+            note = "That isn't available right now."
+        except Exception:
+            log.exception("play: the %s button failed", key)
+            note = "Something went wrong. Try again in a moment."
+        if interaction.response.is_done():
+            await interaction.followup.send(note, ephemeral=True)
+        else:
+            await interaction.response.send_message(note, ephemeral=True)
+
+    async def _play_your_day(self, interaction: discord.Interaction) -> None:
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        rows = await self.bot.get_cog("DailyQuests").day_status(interaction.user)
+        embed = discord.Embed(title="☀️ Your day", description=play.day_text(rows), color=discord.Color(ACCENT))
+        embed.set_footer(text="Only you can see this. Cards and quests reset at midnight Pacific.")
+        await interaction.followup.send(embed=embed, ephemeral=True)
+
+    def _play_count(self, interaction, key: str) -> None:
+        """Count the tap in the background, so it never eats into the 3 seconds Discord allows for the reply."""
+        guild, channel_id, user_id = interaction.guild, interaction.channel_id, interaction.user.id
+
+        async def count():
+            try:
+                guide = (await self._play_conf(guild))["guide_id"]
+                place = PLACES["guide" if channel_id == guide else "cuddle"]
+                async with self._play_tap_lock:
+                    async with self.config.guild(guild).play_taps() as taps:
+                        play.count_tap(taps.setdefault("days", {}), play.local_now().date().isoformat(), key, place,
+                                       user_id)
+            except Exception:
+                log.exception("play: counting a tap failed")
+
+        task = asyncio.create_task(count())
+        self._play_bg.add(task)
+        task.add_done_callback(self._play_bg.discard)
+
+    async def _play_delete_user(self, user_id: int) -> None:
+        for guild_id in await self.config.all_guilds():
+            async with self._play_tap_lock:
+                async with self.config.guild_from_id(guild_id).play_taps() as taps:
+                    play.forget_user(taps.get("days") or {}, user_id)
+
+    # ------------------------------------------------------------ settings (`.wld play`)
+
+    async def _play_apply_enabled(self, guild, member, on) -> str:
+        async with self._play_lock(guild):
+            conf = await self._play_conf(guild)
+            if not on:
+                for place in PLACES:
+                    await self._play_delete(guild, conf[f"{place}_msg"])
+                await self._play_save(guild, enabled=False, cuddle_msg=[], guide_msg=[], guide_day="")
+                self._play_live = False
+                return "The Play card is off and both copies are taken down. Tap counts are kept."
+            now = play.local_now()
+            error = await self._play_post(guild, "cuddle", now)
+            if error:
+                raise PanelError(f"Not switched on: {error}.")
+            slot = play.latest_slot(now, conf["times"])     # this post stands in for the last slot
+            await self._play_save(guild, enabled=True, last_slot=slot[0] if slot else "",
+                                  guide_day=now.date().isoformat())
+            self._play_live = True
+            error = await self._play_post(guild, "guide", now) if conf["guide_id"] else None
+        text = f"The Play card is on and posted in <#{conf['cuddle_id']}>. It reposts at {self._play_times_text(conf)}."
+        if error:
+            return f"{text} The #server-guide copy isn't up: {error}."
+        return text + (f" The permanent copy is in <#{conf['guide_id']}>." if conf["guide_id"] else "")
+
+    @staticmethod
+    def _play_times_text(conf) -> str:
+        return " and ".join(play.show_time(t) for t in conf["times"]) + " Pacific"
+
+    async def _play_apply_post(self, guild, member, _value=None) -> str:
+        async with self._play_lock(guild):
+            conf = await self._play_conf(guild)
+            if not conf["enabled"]:
+                raise PanelError("Switch the Play card on first.")
+            error = await self._play_post(guild, "cuddle")
+        if error:
+            raise PanelError(f"Not posted: {error}.")
+        return f"Posted in <#{conf['cuddle_id']}>; the previous one is gone."
+
+    async def _play_apply_channel(self, guild, place: str, channel) -> str:
+        async with self._play_lock(guild):
+            conf = await self._play_conf(guild)
+            if channel is None and place == "cuddle":
+                raise PanelError("The scheduled card needs a channel.")
+            await self._play_save(guild, **{f"{place}_id": channel.id if channel is not None else 0})
+            if not conf["enabled"]:
+                return "Saved. Nothing posts until the card is switched on."
+            if channel is None:
+                await self._play_delete(guild, conf["guide_msg"])
+                await self._play_save(guild, guide_msg=[])
+                return "The permanent copy is off and taken down."
+            error = await self._play_post(guild, place)
+        return f"Saved, but the card isn't up there: {error}." if error else f"Saved and posted in <#{channel.id}>."
+
+    async def _play_apply_times(self, guild, member, values) -> str:
+        try:
+            times = play.parse_times(str((values or {}).get("times", "")))
+        except ValueError as e:
+            raise PanelError(f"`{e}` isn't a time I can read. Try `12:15am, noon`.")
+        if not 1 <= len(times) <= play.MAX_TIMES:
+            raise PanelError(f"Give one to {play.MAX_TIMES} times.")
+        slot = play.latest_slot(play.local_now(), times)
+        async with self._play_lock(guild):
+            await self._play_save(guild, times=times, last_slot=slot[0] if slot else "")   # don't post for a time just passed
+        return f"Posts at {self._play_times_text({'times': times})}."
+
+    async def _play_apply_usage(self, guild, member, _value=None) -> str:
+        taps = await self.config.guild(guild).play_taps() or {}
+        return play.usage_text(taps.get("days") or {}, play.local_now())
+
+    async def _play_apply_clear_banners(self, guild, member, _value=None) -> str:
+        paths = play.list_banners(self._play_data_path())
+        for path in paths:
+            path.unlink(missing_ok=True)
+        return f"Deleted {len(paths)}. The next post uses the built-in picture."
+
+    async def _play_add_banners(self, attachments) -> str:
+        data_path = self._play_data_path()
+        total, added, skipped = len(play.list_banners(data_path)), 0, []
+        for attachment in attachments:
+            if total >= play.MAX_BANNERS:
+                skipped.append(f"{attachment.filename} (the limit is {play.MAX_BANNERS})")
+                continue
+            try:
+                jpeg = await asyncio.to_thread(play.prepare_banner, await attachment.read())
+            except (ValueError, discord.HTTPException):
+                skipped.append(f"{attachment.filename} (couldn't read it as an image)")
+                continue
+            play.save_banner(data_path, jpeg)
+            total, added = total + 1, added + 1
+        text = f"Added {added} Play banner{'s' if added != 1 else ''}; {total} in rotation, from the next post."
+        return text + ("\nSkipped: " + ", ".join(skipped) if skipped else "")
+
+
+# ------------------------------------------------------------------ the panel
+
+INTRO = ("The Play card: daily buttons posted in chat on a schedule, plus a permanent copy for new members. "
+         "Attach images to `.wld play` to add banners (cropped to 2:1).")
+
+
+def build_specs() -> list:
+    def conf(key):
+        async def get(cog, guild):
+            return (await cog._play_conf(guild))[key]
+        return get
+
+    def action(name):
+        async def apply(cog, guild, member, value=None):
+            return await getattr(cog, name)(guild, member, value)
+        return apply
+
+    def channel(place):
+        async def apply(cog, guild, member, picked):
+            return await cog._play_apply_channel(guild, place, picked)
+        return apply
+
+    def show_channel(value, guild):
+        found = guild.get_channel(value) if value else None
+        return found.mention if found is not None else ("off" if not value else f"MISSING (id {value})")
+
+    return [
+        Spec("enabled", "Play card", "Card", "toggle", get=conf("enabled"), apply=action("_play_apply_enabled"),
+             help="On posts both copies now. Off takes them down."),
+        Spec("post", "Post it in chat now", "Card", "action", apply=action("_play_apply_post"), button="Post now",
+             help="An extra post. The schedule carries on."),
+        Spec("usage", "Show usage numbers", "Card", "action", apply=action("_play_apply_usage"), button="Show",
+             help="Taps and different members per button."),
+        Spec("times", "Posting times", "Where and when", "modal", get=conf("times"), apply=action("_play_apply_times"),
+             fmt=lambda v, g: " and ".join(play.show_time(t) for t in v or []) + " Pacific", button="Edit…",
+             fields=(Field("times", "Times, Pacific, separated by commas",
+                           value=lambda v: ", ".join(play.show_time(t) for t in v or []), max_length=60),),
+             help="Each post replaces the previous one."),
+        Spec("cuddle", "Scheduled copy", "Where and when", "channel", get=conf("cuddle_id"), apply=channel("cuddle"),
+             fmt=show_channel, channel_types=("text",)),
+        Spec("guide", "Permanent copy", "Where and when", "channel", get=conf("guide_id"), apply=channel("guide"),
+             fmt=show_channel, channel_types=("text",), clearable=True, help="Edited in place once a day."),
+        Spec("clear", "Clear all banners", "Banners", "action", apply=action("_play_apply_clear_banners"),
+             button="Clear banners", confirm="Delete every saved Play banner? This can't be undone."),
+    ]

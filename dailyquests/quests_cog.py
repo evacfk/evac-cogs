@@ -895,6 +895,83 @@ class QuestsMixin:
         return {"streak": Q.current_streak(state, Q.today()), "best": best, "sets": int(state.get("sets", 0)),
                 "badge": Q.badge_text(best)}
 
+    async def day_status(self, member) -> list:
+        """Public, read-only: what this member has done and still has open today, for the Play card's Your day panel.
+
+        One dict per thing, in display order: {"key", "done", "channel" (id or None)} plus, where it applies,
+        "next" (payday: unix time it's ready again), "streak" (card), "count" / "total" (quests; total 0 = not dealt
+        yet), "phase" and "at" (acro: planned / submit / vote, and when that starts or ends). Anything switched off,
+        unloaded or out of reach for this member is left out, and one broken check never hides the rest."""
+        rows = []
+        for check in (self._day_payday, self._day_card, self._day_quests, self._day_pet, self._day_question,
+                      self._day_acro):
+            try:
+                row = await check(member)
+            except Exception:
+                log.exception("quests: the Your day check %s failed for %s", check.__name__, member.id)
+                continue
+            if row is not None:
+                rows.append(row)
+        return rows
+
+    async def _day_row(self, key: str, member) -> Optional[dict]:
+        status, channel, _reason = await self._q_status(key, member, await self._q_conf(member.guild))
+        if status == OFF:
+            return None
+        return {"key": key, "done": status == DONE, "channel": getattr(channel, "id", None)}
+
+    async def _day_payday(self, member) -> Optional[dict]:
+        from redbot.core import bank
+        eco = self.bot.get_cog("Economy")
+        if eco is None:
+            return None
+        if await bank.is_global():
+            last, wait = await eco.config.user(member).next_payday(), await eco.config.PAYDAY_TIME()
+        else:
+            last = await eco.config.member(member).next_payday()   # the last successful claim, despite the name
+            wait = await eco.config.guild(member.guild).PAYDAY_TIME()
+        ready = int(last or 0) + int(wait)
+        row = {"key": "payday", "done": time.time() < ready, "channel": None}
+        if row["done"]:
+            row["next"] = ready
+        return row
+
+    async def _day_card(self, member) -> Optional[dict]:
+        row = await self._day_row("card", member)
+        if row is not None and row["done"]:
+            row["streak"] = int((await self.bot.get_cog("CardCollect")._member_state(member)).daily_streak)
+        return row
+
+    async def _day_quests(self, member) -> Optional[dict]:
+        if not await self.quests_open(member.guild) or await self._q_is_lurker(member):
+            return None
+        state = Q.roll_day(await self.config.member(member).quests(), Q.today())   # a copy: nothing is dealt or saved
+        total, count = len(state["assigned"]), len(state["paid"])
+        return {"key": "quests", "done": bool(total) and count >= total, "channel": None, "count": count, "total": total}
+
+    async def _day_pet(self, member) -> Optional[dict]:
+        return await self._day_row("pet", member)
+
+    async def _day_question(self, member) -> Optional[dict]:
+        return await self._day_row("verdict", member)
+
+    async def _day_acro(self, member) -> Optional[dict]:
+        row = await self._day_row("acro", member)
+        if row is None:
+            return None
+        gc = self.bot.get_cog("Verdict").config.guild(member.guild)
+        cur, uid = await gc.acro_current(), str(member.id)
+        if cur:
+            submit = cur.get("phase") == "submit"
+            row.update(phase="submit" if submit else "vote",
+                       at=int(cur.get("submit_ends_ts" if submit else "vote_ends_ts") or 0),
+                       done=uid in (cur.get("entries" if submit else "votes") or {}))
+            return row
+        plan = await gc.acro_plan() or {}
+        left = [s for s in plan.get("slots") or [] if s not in set(plan.get("done") or [])]
+        row.update(phase="planned", at=int(min(left)) if left else 0)
+        return row
+
     # ------------------------------------------------------------------ listeners
 
     @commands.Cog.listener("on_wonderland_quest")

@@ -20,7 +20,9 @@ from .constants import (
 from .content import HOME_KEY, MAP_KEY, PAGES
 from .economy_cog import EconomyMixin
 from .ledger_cog import LedgerMixin
+from .play_cog import DEFAULT_PLAY, INTRO as PLAY_INTRO, PlayMixin, build_specs as play_specs
 from .roomperms_cog import RoomPermsMixin
+from .settings_panel import open_panel
 
 log = logging.getLogger("red.evac-cogs.wonderland")
 
@@ -116,24 +118,28 @@ class OpenView(discord.ui.View):
                 pass
 
 
-class Wonderland(EconomyMixin, LedgerMixin, RoomPermsMixin, commands.Cog):
+class Wonderland(PlayMixin, EconomyMixin, LedgerMixin, RoomPermsMixin, commands.Cog):
     """A compact guidebook to everything Wonderland's bots can do."""
 
     def __init__(self, bot):
         self.bot = bot
         self.config = Config.get_conf(self, identifier=CONFIG_ID, force_registration=True)
         self.config.register_guild(publish={"channel_id": None, "messages": {}}, roomperms={"enabled": True},
-                                   economy={"snapshots": []})
+                                   economy={"snapshots": []}, play=dict(DEFAULT_PLAY), play_taps={})
         self._rp_setup()
         self._ledger_setup()
+        self._play_setup()
 
     async def red_delete_data_for_user(self, *, requester=None, user_id: int = 0):
         await self._ledger_delete_user(int(user_id))   # coin ledger history
+        await self._play_delete_user(int(user_id))     # Play card tap counts
 
     # ------------------------------------------------------------------ helpers
 
     def _exists(self, name: str) -> bool:
-        if name.startswith("@"):   # a feature switch, not a command: "@quests" = daily quests are on
+        if name == "@play":        # a feature switch, not a command: the Play card is on
+            return self._play_live
+        if name.startswith("@"):   # likewise "@quests" = daily quests are on
             return name == "@quests" and bool(getattr(self.bot.get_cog("DailyQuests"), "_q_live", False))
         try:
             cmd = self.bot.get_command(name)
@@ -300,6 +306,15 @@ class Wonderland(EconomyMixin, LedgerMixin, RoomPermsMixin, commands.Cog):
     async def wonderland_version(self, ctx: commands.Context):
         """Show the running build (deploy probe)."""
         await ctx.send(f"Wonderland guide v{COG_VERSION}")
+
+    @wonderland.command(name="play")
+    @commands.mod_or_permissions(manage_guild=True)
+    async def wonderland_play(self, ctx: commands.Context):
+        """Mods: the Play card's settings. Attach images to add banners."""
+        images = [a for a in ctx.message.attachments if (a.content_type or "").startswith("image/")]
+        if images:
+            return await ctx.send(await self._play_add_banners(images))
+        await open_panel(ctx, self, play_specs(), title="Play card", intro=PLAY_INTRO)
 
     @wonderland.command(name="roomperms")
     @commands.mod_or_permissions(manage_guild=True)

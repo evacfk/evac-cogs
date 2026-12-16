@@ -61,6 +61,9 @@ class FakeConfig:
     async def all_members(self):
         return {}
 
+    async def all_guilds(self):
+        return {}
+
     def guild(self, guild):
         outer = self
 
