@@ -7,6 +7,12 @@ class FakeUser:
         self.mention = mention
 
 
+def test_card_info_omits_the_anilist_favourites_field():
+    card = Card(10, "Frieren", "Sousou no Frieren", "legendary", "10.png", favourites=1234)
+    embed = embeds.card_info_embed(card, 1, ("<@123>",))
+    assert "AniList favourites" not in {field.name for field in embed.fields}
+
+
 def test_draw_results_embed_shows_winner_picker_count_and_outcome():
     cards = {10: Card(10, "Frieren", "Sousou no Frieren", "legendary", "10.png"), 11: Card(11, "Fern", "Sousou no Frieren", "rare", "11.png")}
     results = [

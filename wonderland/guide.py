@@ -6,6 +6,7 @@ version the reply and the invoking message clean themselves up so nothing floods
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 from typing import Literal, Optional
 
@@ -27,6 +28,8 @@ from .settings_panel import open_panel
 log = logging.getLogger("red.evac-cogs.wonderland")
 
 Topic = Literal["start", "economy", "casino", "games", "profile", "community", "music"]
+PUBLISHED_KEYS = tuple(page.key for page in PAGES if not page.mod_only) + (MAP_KEY,)
+COG_REFRESH_COMMANDS = {"cog update", "cog updateallfromrepos", "cog updatetoversion", "reload"}
 
 
 class TopicButton(discord.ui.Button):
@@ -129,6 +132,57 @@ class Wonderland(PlayMixin, EconomyMixin, LedgerMixin, RoomPermsMixin, commands.
         self._rp_setup()
         self._ledger_setup()
         self._play_setup()
+        self._published_refresh_requested = asyncio.Event()
+        self._published_refresh_task: Optional[asyncio.Task] = None
+        self._publish_locks: dict[int, asyncio.Lock] = {}
+
+    async def cog_load(self) -> None:
+        await super().cog_load()
+        self._published_refresh_requested.set()
+        self._published_refresh_task = asyncio.create_task(self._published_refresh_loop())
+
+    def cog_unload(self) -> None:
+        if self._published_refresh_task is not None:
+            self._published_refresh_task.cancel()
+        super().cog_unload()
+
+    @commands.Cog.listener("on_command_completion")
+    async def _refresh_after_cog_command(self, ctx) -> None:
+        if getattr(ctx.command, "qualified_name", None) in COG_REFRESH_COMMANDS:
+            self._published_refresh_requested.set()
+
+    async def _published_refresh_loop(self) -> None:
+        await self.bot.wait_until_red_ready()
+        while True:
+            await self._published_refresh_requested.wait()
+            self._published_refresh_requested.clear()
+            for guild in self.bot.guilds:
+                try:
+                    await self._refresh_published_guide(guild)
+                except Exception:
+                    log.exception("wonderland: published guide refresh failed in guild %s", guild.id)
+
+    def _published_embed(self, key, guild) -> discord.Embed:
+        return self.render(key, guild, False, footer=PUBLISH_FOOTER, public=True)
+
+    async def _refresh_published_guide(self, guild) -> None:
+        async with self._publish_locks.setdefault(guild.id, asyncio.Lock()):
+            stored = await self.config.guild(guild).publish()
+            channel_id = stored.get("channel_id")
+            channel = guild.get_channel(channel_id) if channel_id else None
+            if channel is None:
+                return
+            messages = stored.get("messages", {})
+            for key in PUBLISHED_KEYS:
+                message_id = messages.get(key)
+                if message_id is None:
+                    continue
+                try:
+                    await channel.get_partial_message(message_id).edit(embed=self._published_embed(key, guild))
+                except discord.NotFound:
+                    continue  # A manual publish can replace a deleted page.
+                except discord.HTTPException:
+                    log.exception("wonderland: could not refresh guide message %s in guild %s", message_id, guild.id)
 
     async def red_delete_data_for_user(self, *, requester=None, user_id: int = 0):
         await self._ledger_delete_user(int(user_id))   # coin ledger history
@@ -352,14 +406,14 @@ class Wonderland(PlayMixin, EconomyMixin, LedgerMixin, RoomPermsMixin, commands.
     @commands.mod_or_permissions(manage_guild=True)
     async def wonderland_publish(self, ctx: commands.Context, channel: discord.TextChannel,
                                  what: Literal["all", "map"] = "all"):
-        """Post the guide (`all`) or just the server map (`map`) in a channel. Run again to refresh."""
-        async with ctx.typing():
+        """Post or repair the guide (`all`) or server map (`map`). Existing posts refresh after cog updates."""
+        async with ctx.typing(), self._publish_locks.setdefault(ctx.guild.id, asyncio.Lock()):
             stored = await self.config.guild(ctx.guild).publish()
             old = stored.get("messages", {}) if stored.get("channel_id") == channel.id else {}
             new: dict = dict(old)  # keep earlier posts so a map-only run never orphans the other pages
-            keys = [MAP_KEY] if what == "map" else [p.key for p in PAGES if not p.mod_only] + [MAP_KEY]
+            keys = (MAP_KEY,) if what == "map" else PUBLISHED_KEYS
             for key in keys:
-                embed = self.render(key, ctx.guild, False, footer=PUBLISH_FOOTER, public=True)
+                embed = self._published_embed(key, ctx.guild)
                 message = None
                 if str(key) in old:
                     try:

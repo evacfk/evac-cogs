@@ -165,7 +165,7 @@ PAGES = (
                       "hg admin")),
         Entry(".card grant @user <card>", "admins: give any card, or several by number", requires=("card grant",)),
         Entry(".wld play", "the Play card: on/off, posting times, channels, tap counts; attach images to add banners"),
-        Entry(".wld publish #channel", "post or refresh the guide in a channel"),
+        Entry(".wld publish #channel", "post the guide or replace missing pages. Existing pages refresh after cog updates"),
         Entry(".wld roomperms [on|off]", "voice room owners' Manage Permissions: status, or switch it"),
         Entry(".dailyquests", "daily quests: on/off switch, rewards, XP weekend, quest pool and usage counts",
               requires=("dailyquests",)),

@@ -290,7 +290,6 @@ def card_info_embed(card: Card, owner_count: int, owner_mentions: Sequence[str])
     embed.add_field(name="Series", value=series, inline=True)
     embed.add_field(name="Rarity", value=_rarity_line(card.rarity), inline=True)
     embed.add_field(name="Card ID", value=str(card.card_id), inline=True)
-    embed.add_field(name="AniList favourites", value=str(card.favourites), inline=True)
     embed.add_field(
         name="Currently owned by",
         value=f"{owner_count} member{'s' if owner_count != 1 else ''}",

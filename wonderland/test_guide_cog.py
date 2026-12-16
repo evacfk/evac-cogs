@@ -1,4 +1,5 @@
 """The guide cog end to end against fakes (redbot faked, discord real)."""
+import asyncio
 import importlib
 import sys
 import time
@@ -152,6 +153,13 @@ class FakeChannel:
             raise discord.NotFound(types.SimpleNamespace(status=404, reason="x"), "gone")
         return self.store[mid]
 
+    def get_partial_message(self, mid):
+        async def edit(**kwargs):
+            message = await self.fetch_message(mid)
+            await message.edit(**kwargs)
+
+        return types.SimpleNamespace(edit=edit)
+
 
 class FakeGuild:
     id = 1
@@ -160,10 +168,18 @@ class FakeGuild:
     def __init__(self, channels):
         self.channels = channels
 
+    def get_channel(self, channel_id):
+        return next((channel for channel in self.channels if channel.id == channel_id), None)
+
 
 class FakeBot:
     def __init__(self, commands=(), mods=(), cogs=None):
         self.commands, self.mods, self.cogs = set(commands), set(mods), cogs or {}
+        self.guilds = []
+        self.red_ready = asyncio.Event()
+
+    async def wait_until_red_ready(self):
+        await self.red_ready.wait()
 
     def get_command(self, name):
         return types.SimpleNamespace(enabled=True) if name in self.commands else None
@@ -901,6 +917,55 @@ async def test_publish_map_only_into_a_fresh_channel_posts_just_the_map(mod):
     await cog.wonderland.subs["publish"].callback(cog, ctx, channel, "map")
     assert len(channel.sent) == 1
     assert "Wonderland Channel Guide" in channel.sent[0].kw["embed"].title
+
+
+async def test_published_guide_refreshes_after_startup_and_cog_update(mod, monkeypatch):
+    channel = FakeChannel(77, "server-guide")
+    guild = FakeGuild([channel])
+    cog = make(mod)
+    cog.bot.guilds = [guild]
+    await cog.wonderland.subs["publish"].callback(cog, FakeCtx(guild=guild), channel)
+    games = next(message for message in channel.sent if "Games & Activities" in message.kw["embed"].title)
+    changed = asyncio.Event()
+    original_edit = games.edit
+
+    async def record_edit(**kwargs):
+        await original_edit(**kwargs)
+        changed.set()
+
+    monkeypatch.setattr(games, "edit", record_edit)
+    await cog.cog_load()
+    try:
+        await asyncio.sleep(0)
+        assert not changed.is_set()
+        cog.bot.commands.add("card find")
+        cog.bot.red_ready.set()
+        await asyncio.wait_for(changed.wait(), timeout=1)
+        assert "who has a spare or wishlisted it" in str(games.edits[-1]["embed"].to_dict())
+
+        changed.clear()
+        cog.bot.commands.remove("card find")
+        ctx = types.SimpleNamespace(command=types.SimpleNamespace(qualified_name="cog update"))
+        await cog._refresh_after_cog_command(ctx)
+        await asyncio.wait_for(changed.wait(), timeout=1)
+        assert "who has a spare or wishlisted it" not in str(games.edits[-1]["embed"].to_dict())
+        assert len(channel.sent) == len(mod.PAGES)  # each public page plus the map
+    finally:
+        cog.cog_unload()
+
+
+async def test_auto_refresh_only_edits_existing_public_guide_messages(mod):
+    channel = FakeChannel(77, "server-guide")
+    guild = FakeGuild([channel])
+    cog = make(mod)
+    await cog.wonderland.subs["publish"].callback(cog, FakeCtx(guild=guild), channel, "map")
+    message = channel.sent[0]
+    await cog._refresh_published_guide(guild)
+    assert len(channel.sent) == 1 and len(message.edits) == 1
+
+    channel.store.pop(message.id)
+    await cog._refresh_published_guide(guild)
+    assert len(channel.sent) == 1
 
 
 async def test_version_probe(mod):

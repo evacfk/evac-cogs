@@ -1,6 +1,6 @@
 """Fixed values for the Wonderland guide. No discord/redbot imports here."""
 
-COG_VERSION = "1.13.3"
+COG_VERSION = "1.13.4"
 CONFIG_ID = 0x574C44  # "WLD"
 
 VIEW_TIMEOUT = 120          # seconds the topic buttons stay alive
