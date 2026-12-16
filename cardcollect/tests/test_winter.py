@@ -158,7 +158,7 @@ async def test_winter_pack_is_three_distinct_cards_once_per_day(cog, monkeypatch
 
 
 @pytest.mark.asyncio
-async def test_regular_pack_promo_uses_one_slot_then_restores_guild_settings(cog, monkeypatch):
+async def test_regular_pack_promo_uses_separate_slots_then_restores_guild_settings(cog, monkeypatch):
     guild, a, b, channel, _ids = await setup(cog, 1906)
     at(monkeypatch, 7, 59)
     conf = cog.config.guild(guild)
@@ -167,13 +167,18 @@ async def test_regular_pack_promo_uses_one_slot_then_restores_guild_settings(cog
     assert await cog.pack_offer(guild, a) == 70_000
     await stage_roster(cog, guild, channel)
     await cog._apply_winter_launch(guild, a, None)
-    assert await cog.pack_offer(guild, a) == 50_000
+    assert await cog.pack_offer(guild, a) == 10_000
     assert "price changed" in await cog.gift_pack(guild, a, b, expected_price=70_000)
     assert bank.balances[guild.id, a.id] == 10_000
     await set_state(cog, a, daily_pull_date="2027-01-14", daily_streak=7)
-    assert await cog.pack_offer(guild, a) == 50_000
+    assert await cog.pack_offer(guild, a) == 10_000
     bank.balances[guild.id, a.id] = 75_000
-    assert (await cog.open_pack(guild, a))["price"] == 50_000
+    daily = await cog.open_pack(guild, a)
+    assert daily["price"] == 10_000 and daily["extras_left"] == 1 and daily["extra_price"] == 50_000
+    assert await cog.pack_offer(guild, a) == 50_000
+    assert "already used" in await cog.gift_pack(guild, a, b)
+    attempts = await asyncio.gather(*(cog.open_pack(guild, a, expected_price=50_000) for _ in range(2)))
+    assert [r["price"] for r in attempts if isinstance(r, dict)] == [50_000]
     assert await cog.pack_offer(guild, a) is None
     assert "already used" in await cog.open_pack(guild, a)
     assert await cog.winter_pack_offer(guild, a) == 100_000
@@ -215,7 +220,7 @@ async def test_hub_winter_pack_confirmation_reveals_in_the_public_channel(cog, m
     await cog.card_daily.callback(cog, ctx)
     _, kwargs, private_message = private.replies[0]
     view = kwargs["view"]
-    assert "50,000" in view.button.label and "100,000" in view.winter_button.label
+    assert "10,000" in view.button.label and "100,000" in view.winter_button.label
     press = Inter(a, channel, message=private_message)
     await view.winter_button.callback(press)
     assert press.response.messages[-1][1] is True
@@ -234,25 +239,36 @@ async def test_wonderland_shows_both_packs_before_launch_at_the_correct_price(co
     ctx = FakeCtx(a, guild, channel)
     await cog.card_daily.callback(cog, ctx)
     view = ctx.sent[-1].view
-    assert view.button.label == "Regular Pack · 50,000" and not view.button.disabled
+    assert view.button.label == "Regular Pack · 10,000" and not view.button.disabled
     assert view.winter_button.disabled and "opens at launch" in view.winter_button.label
 
-    assert (await cog.open_pack(guild, a))["price"] == 50_000
+    press = Inter(a, channel)
+    await view.button.callback(press)
+    await press.sent_views[-1].confirm.callback(Inter(a, channel))
+    assert view.button.label == "Extra Regular Pack · 50,000" and not view.button.disabled
     ctx = FakeCtx(a, guild, channel)
     await cog.card_daily.callback(cog, ctx)
     view = ctx.sent[-1].view
-    assert view.button.disabled and "used today" in view.button.label
+    assert view.button.label == "Extra Regular Pack · 50,000" and not view.button.disabled
     assert view.winter_button.disabled
-    assert "already used" in await cog.open_pack(guild, a, expected_price=100_000)
-    assert bank.balances[guild.id, a.id] == 200_000 + engine.set_bonus(3)
+    assert "price changed" in await cog.open_pack(guild, a, expected_price=100_000)
+    assert bank.balances[guild.id, a.id] == 240_000 + engine.set_bonus(3)
 
     await stage_roster(cog, guild, channel)
     await cog._apply_winter_launch(guild, a, None)
     ctx = FakeCtx(a, guild, channel)
     await cog.card_daily.callback(cog, ctx)
     view = ctx.sent[-1].view
-    assert view.button.disabled and "used today" in view.button.label
+    assert view.button.label == "Extra Regular Pack · 50,000" and not view.button.disabled
     assert view.winter_button.label == "Winter Pack · 100,000" and not view.winter_button.disabled
+    assert (await cog.open_pack(guild, a, expected_price=50_000))["extra"]
+    assert (await cog.open_winter_pack(guild, a))["price"] == 100_000
+    assert await cog.pack_offer(guild, a) is None
+    assert await cog.winter_pack_offer(guild, a) is None
+    await cog.card_daily.callback(cog, ctx)
+    view = ctx.sent[-1].view
+    assert view.button.disabled and "Extra Regular Pack" in view.button.label
+    assert view.winter_button.disabled
 
 
 @pytest.mark.asyncio
@@ -287,3 +303,29 @@ async def test_original_winter_draft(cog, monkeypatch):
     at(monkeypatch, 8, 0)
     with pytest.raises(PanelError, match="ended"):
         await stage(cog, guild, admin, None)
+
+
+@pytest.mark.asyncio
+async def test_old_daily_confirmations_leave_extra_available_after_gifting(cog, monkeypatch):
+    guild, a, b, channel, _ids = await setup(cog, 93284396739604480)
+    at(monkeypatch, 7, 59)
+    bank.balances[guild.id, a.id] = 200_000
+    ctx = FakeCtx(a, guild, channel)
+    await cog.card_daily.callback(cog, ctx)
+    view = ctx.sent[-1].view
+    press = Inter(a, channel)
+    await view.button.callback(press)
+    purchase = press.sent_views[-1]
+    gifts = []
+    for _ in range(2):
+        await view.gift_button.callback(press)
+        gift = press.sent_views[-1]
+        gift.recipient = b
+        gifts.append(gift)
+    for gift in gifts:
+        await gift.send.callback(Inter(a, channel))
+    await purchase.confirm.callback(Inter(a, channel))
+    assert bank.balances[guild.id, a.id] == 190_000
+    assert view.button.label == "Extra Regular Pack · 50,000" and not view.button.disabled
+    assert view.gift_button not in view.children
+    assert await cog.pack_offer(guild, b) == 10_000

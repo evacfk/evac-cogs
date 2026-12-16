@@ -1536,7 +1536,7 @@ class PackView(_InvokerView):
         # reveal still goes to the public channel instead of the hub.
         self.reveal_channel = reveal_channel
         self.regular_name = "Extra Regular Pack" if extra else "Regular Pack"
-        regular_price = price if price is not None else winter.REGULAR_PACK_PRICE
+        regular_price = price if price is not None else (winter.EXTRA_PACK_PRICE if extra else winter.REGULAR_PACK_PRICE)
         cost = f"{regular_price:,}" if regular_price else "free"
         self.button = discord.ui.Button(
             label=f"{self.regular_name} · {cost}" + (f" ({regular_status})" if regular_status else ""),
@@ -1592,11 +1592,17 @@ class PackView(_InvokerView):
             view=PackConfirmView(self, winter=True), ephemeral=True,
         )
 
-    async def mark_opened(self, label: str | None = None, *, winter: bool = False):
+    async def mark_opened(self, label: str | None = None, *, winter: bool = False, next_price=None):
         if winter:
             self.winter_opened = True
             self.winter_button.disabled = True
             self.winter_button.label = label or "Winter Pack · used today"
+        elif next_price is not None:
+            self.extra = True
+            self.price = next_price
+            self.regular_name = "Extra Regular Pack"
+            self.button.label = f"{self.regular_name} · {next_price:,}"
+            self.remove_item(self.gift_button)
         else:
             self.opened = True
             self.button.disabled = True
@@ -1618,6 +1624,7 @@ class GiftPackView(discord.ui.View):
         super().__init__(timeout=180)
         pack_view.cog._pack_views.add(self)
         self.pack_view = pack_view
+        self.price = pack_view.price
         self.recipient = None
         self._busy = False
         self.picker = discord.ui.UserSelect(placeholder="Pick a member…", min_values=1, max_values=1)
@@ -1636,7 +1643,7 @@ class GiftPackView(discord.ui.View):
             return
         self.recipient = who
         self.send.disabled = False
-        price = self.pack_view.price
+        price = self.price
         cost = f"**{price:,}** wondercoin" if price else "nothing"
         await interaction.response.edit_message(
             content=f"Gift today's pack to {who.mention} for {cost}? They get the 3 cards.", view=self
@@ -1651,16 +1658,16 @@ class GiftPackView(discord.ui.View):
         target = self.pack_view.reveal_channel or interaction.channel
         await interaction.response.defer()
         recipient = buyer.guild.get_member(self.recipient.id) or self.recipient
-        result = await cog.gift_pack(buyer.guild, buyer, recipient, expected_price=self.pack_view.price)
+        result = await cog.gift_pack(buyer.guild, buyer, recipient, expected_price=self.price)
         self.stop()
         if isinstance(result, str):
             await interaction.edit_original_response(content=result, view=None)
-            if "already used" in result:
+            if "already used" in result and not self.pack_view.extra:
                 await self.pack_view.mark_opened()
             return
         where = "the channel" if target.id == getattr(interaction.channel, "id", None) else target.mention
         await interaction.edit_original_response(content=f"Sent! {recipient.mention}'s cards are in {where}.", view=None)
-        await self.pack_view.mark_opened("Pack gifted")
+        await self.pack_view.mark_opened("Pack gifted", next_price=result.get("next_price"))
         text, file = await cog.pack_result_message(buyer.guild, recipient, result)
         kwargs = {"content": text, "allowed_mentions": discord.AllowedMentions(users=[recipient], roles=False, everyone=False)}
         if file is not None:
@@ -1679,7 +1686,9 @@ class PackConfirmView(discord.ui.View):
         super().__init__(timeout=120)
         pack_view.cog._pack_views.add(self)
         self.pack_view = pack_view
+        self.price = pack_view.price
         self.winter = winter
+        self.name = "Winter Pack" if winter else pack_view.regular_name
         self._busy = False
 
     @discord.ui.button(label="Open it", style=discord.ButtonStyle.success)
@@ -1694,7 +1703,7 @@ class PackConfirmView(discord.ui.View):
         if self.winter:
             result = await cog.open_winter_pack(member.guild, member)
         else:
-            result = await cog.open_pack(member.guild, member, expected_price=self.pack_view.price)
+            result = await cog.open_pack(member.guild, member, expected_price=self.price)
         self.stop()
         if isinstance(result, str):
             await interaction.edit_original_response(content=result, view=None)
@@ -1702,9 +1711,9 @@ class PackConfirmView(discord.ui.View):
                 await self.pack_view.mark_opened(winter=self.winter)
             return
         where = "the channel" if target.id == getattr(interaction.channel, "id", None) else target.mention
-        name = "Winter Pack" if self.winter else self.pack_view.regular_name
+        name = self.name
         await interaction.edit_original_response(content=f"{name} opened! The cards are in {where}.", view=None)
-        await self.pack_view.mark_opened(f"{name} opened", winter=self.winter)
+        await self.pack_view.mark_opened(f"{name} opened", winter=self.winter, next_price=result.get("next_price"))
         text, file = await cog.pack_result_message(member.guild, member, result)
         kwargs = {"content": text, "allowed_mentions": discord.AllowedMentions.none()}
         if file is not None:

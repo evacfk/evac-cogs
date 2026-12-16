@@ -1414,7 +1414,7 @@ class CardCollect(winter.WinterActions, TradeUpActions, commands.Cog):
         # the pack offer that follows it are private, and the pack reveal later goes to ctx.channel, not wherever
         # the private message happens to be.
         private = getattr(ctx, "reply_privately", None)
-        extra_pack = pack_price is not None and await self.next_pack_is_extra(ctx.guild, ctx.author)
+        extra_pack = await self.next_pack_is_extra(ctx.guild, ctx.author)
         winter_price = await self.winter_pack_offer(ctx.guild, ctx.author)
         today = engine.today_str(ACTIVITY_TIMEZONE)
         seasonal = await self._winter_regular_pack_offer(ctx.guild, today)
@@ -1437,8 +1437,8 @@ class CardCollect(winter.WinterActions, TradeUpActions, commands.Cog):
                      if pack_price is not None or winter_price is not None or regular_status or winter_status else None)
         extra = {"view": pack_view} if pack_view is not None else {}
         if isinstance(result, str):
-            if extra_pack:
-                result += f"\nExtra regular packs are available: {pack_price:,} wondercoin each."
+            if extra_pack and pack_price is not None:
+                result += f"\nToday’s regular pack was used. Extra Regular Pack available for {pack_price:,} wondercoin."
             elif pack_price is not None:
                 result += f"\nToday's regular pack is still waiting: {PACK_SIZE} cards, one guaranteed rare or better."
             sent = await (private or ctx.send)(result, **extra)
@@ -1742,14 +1742,18 @@ class CardCollect(winter.WinterActions, TradeUpActions, commands.Cog):
         if state.pack_date == today:
             if await self.extra_packs_left(guild, state, today) <= 0:
                 return None
-            return int(await conf.extra_pack_price())
+            return await self._extra_pack_price(guild, today)
         return await self._regular_pack_price(guild, state, today)
 
     async def extra_packs_left(self, guild: discord.Guild, state: MemberState, today: str) -> int:
-        if await self._winter_regular_pack_offer(guild, today):
-            return 0
         used = state.extra_packs_today if state.extra_pack_date == today else 0
-        return max(0, int(await self.config.guild(guild).extra_pack_cap()) - used)
+        cap = 1 if await self._winter_regular_pack_offer(guild, today) else int(await self.config.guild(guild).extra_pack_cap())
+        return max(0, cap - used)
+
+    async def _extra_pack_price(self, guild, today: str) -> int:
+        if await self._winter_regular_pack_offer(guild, today):
+            return winter.EXTRA_PACK_PRICE
+        return int(await self.config.guild(guild).extra_pack_price())
 
     async def _winter_regular_pack_offer(self, guild: discord.Guild, today: str) -> bool:
         return today < winter.RETIRE_ON and (
@@ -1833,7 +1837,7 @@ class CardCollect(winter.WinterActions, TradeUpActions, commands.Cog):
                     return "You've already used today's pack. Only today's first pack can be gifted."
                 if await self.extra_packs_left(guild, buyer_state, today) <= 0:
                     if await self._winter_regular_pack_offer(guild, today):
-                        return "You've already used today's Regular Pack. More at midnight Pacific."
+                        return "You've already used today's Extra Regular Pack. More at midnight Pacific."
                     return "You've already used today's pack and any extras. More at midnight Pacific."
             state = await self._member_state(recipient) if gift else buyer_state
             available = await self._rollable_pool_cards(guild)
@@ -1846,7 +1850,7 @@ class CardCollect(winter.WinterActions, TradeUpActions, commands.Cog):
             elif bonus:
                 price = bonus_price
             elif extra:
-                price = int(await conf.extra_pack_price())
+                price = await self._extra_pack_price(guild, today)
             else:
                 price = await self._regular_pack_price(guild, buyer_state, today)
             if expected_price is not None and price != expected_price:
@@ -1918,10 +1922,13 @@ class CardCollect(winter.WinterActions, TradeUpActions, commands.Cog):
         await self._bump_stats(guild, packs=1, coin_packs=price, **({"gift_packs": 1} if gift else {}),
                                **({"extra_packs": 1, "coin_extra_packs": price} if extra else {}),
                                **({"winter_packs": 1, "coin_winter_packs": price} if winter_pack else {}))
+        extras_left = await self.extra_packs_left(guild, buyer_state, today)
+        extra_price = await self._extra_pack_price(guild, today)
+        offer_extra = extras_left and not (extra or winter_pack or bonus) and await self._winter_regular_pack_offer(guild, today)
         return {
             "price": price, "entries": entries, "set_lines": set_lines,
-            "extra": extra, "extras_left": await self.extra_packs_left(guild, buyer_state, today),
-            "extra_price": int(await conf.extra_pack_price()),
+            "extra": extra, "extras_left": extras_left,
+            "extra_price": extra_price, "next_price": extra_price if offer_extra else None,
             "legendary_pity_used": floor == "legendary", "legendary_pity": 0 if gift else state.legendary_pity,
             "pity_used": floor == "epic", "pity": 0 if gift else state.pack_pity,
             "gifted_by": buyer if gift else None, "bonus": bonus,
@@ -1964,7 +1971,7 @@ class CardCollect(winter.WinterActions, TradeUpActions, commands.Cog):
                 lines.append(f"Legendary guaranteed within {left} pack{'s' if left != 1 else ''}.")
             if result["extras_left"]:
                 lines.append(f"Extra packs left today: {result['extras_left']} at {result['extra_price']:,} "
-                             "wondercoin (`.card daily`).")
+                             "wondercoin (Daily Cards in #wondercasino).")
         if any(outcome in ("duplicate", "sell_token") for _c, outcome, _s in result["entries"]):
             state = await self._member_state(member)
             if any(outcome == "sell_token" for _c, outcome, _s in result["entries"]):
