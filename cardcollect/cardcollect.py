@@ -83,6 +83,7 @@ from .constants import (
     TIERS,
     WISH_PING_MAX,
     WISHLIST_MAX,
+    WISHLIST_NAMES_MAX,
 )
 from .models import ActiveDrop, Card, MemberState, SeriesPreview
 
@@ -1339,8 +1340,7 @@ class CardCollect(winter.WinterActions, TradeUpActions, commands.Cog):
         return exact if len(exact) == 1 else matches
 
     async def card_detail(self, guild: discord.Guild, member: discord.Member, card: Card):
-        """Everything `.card find` shows for one card: (embed, art file, quantity
-        the member owns, owner count, owner mentions)."""
+        """Build the card detail and return it with art, counts and the viewer's state."""
         everyone = await self.config.all_members(guild)
         owner_ids = [mid for mid, data in everyone.items() if card.card_id in data.get("collection", [])]
         spare_ids = [mid for mid in owner_ids
@@ -1371,12 +1371,19 @@ class CardCollect(winter.WinterActions, TradeUpActions, commands.Cog):
             more = f" +{len(spare_ids) - 8} more" if len(spare_ids) > 8 else ""
             embed.add_field(name="Spares to trade for", value=f"{shown}{more}\nAsk them with `.card trade @member`.",
                             inline=False)
+        wisher_ids = sorted(mid for mid, data in everyone.items()
+                            if card.card_id in data.get("wishlist", []) and guild.get_member(mid) is not None)
+        if wisher_ids:
+            shown = ", ".join(f"<@{mid}>" for mid in wisher_ids[:WISHLIST_NAMES_MAX])
+            remaining = len(wisher_ids) - WISHLIST_NAMES_MAX
+            more = f" +{remaining} more" if remaining > 0 else ""
+            embed.add_field(name="Wishlisted by", value=f"{shown}{more}", inline=False)
         return embed, file, quantity, len(owner_ids), state
 
     @card.command(name="find", aliases=["search", "info", "show", "pool", "poolsearch"])
     @commands.guild_only()
     async def card_find(self, ctx: commands.Context, *, query: str):
-        """Search the card pool by character name, series or ID. Open any result to see its art, rarity and owners, wishlist it, showcase it or (not in the pool?) request it. Switch between the whole pool and just your cards with the button."""
+        """Search the pool by name, series or ID. Open a card to see its art, rarity, owners and who wishlisted it. You can wishlist or showcase it, or request a card missing from the pool. Use the button to switch between the whole pool and your cards."""
         await self._bump_stats(ctx.guild, find_searches=1)
         view = views.FindView(self, ctx.author, query.strip())
         await view.start(ctx)

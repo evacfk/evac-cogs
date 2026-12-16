@@ -56,6 +56,41 @@ async def test_a_card_page_lists_members_with_a_spare_to_trade(cog):
     assert not any(f.name == "Spares to trade for" for f in embed.fields)
 
 
+@pytest.mark.asyncio
+async def test_card_find_shows_current_members_who_wishlisted_the_card(cog):
+    guild, _ad, a, b, c, channel, ids = await setup(cog, 1011)
+    former_member = FakeMember(10119, guild)
+    await set_state(cog, a, wishlist=[ids[0]])
+    await set_state(cog, b, wishlist=[ids[0]], wish_pings_off=True)
+    await set_state(cog, c, wishlist=[ids[1]], collection=[ids[0]])
+    await set_state(cog, former_member, wishlist=[ids[0]])
+    ctx = FakeCtx(a, guild, channel)
+    find = cog.card.commands["find"].callback
+
+    await find(cog, ctx, query=str(ids[0]))
+    field = next(f for f in ctx.sent[-1].embeds[0].fields if f.name == "Wishlisted by")
+    assert field.value == f"{a.mention}, {b.mention}"
+
+    await cog.toggle_wish(guild, a, ids[0])
+    await cog.toggle_wish(guild, b, ids[0])
+    await find(cog, ctx, query=str(ids[0]))
+    assert all(f.name != "Wishlisted by" for f in ctx.sent[-1].embeds[0].fields)
+
+
+@pytest.mark.asyncio
+async def test_card_find_limits_the_wishlist_field(cog):
+    guild, _ad, a, _b, _c, _ch, ids = await setup(cog, 1012)
+    wishers = [FakeMember(11000 + i, guild) for i in range(12)]
+    for member in reversed(wishers):
+        guild.members[member.id] = member
+        await set_state(cog, member, wishlist=[ids[0]])
+
+    card = await cog._card_by_id(guild, ids[0])
+    embed, *_ = await cog.card_detail(guild, a, card)
+    field = next(f for f in embed.fields if f.name == "Wishlisted by")
+    assert field.value == ", ".join(member.mention for member in wishers[:10]) + " +2 more"
+
+
 def test_featured_cards_get_a_tag_on_the_drop_image():
     card = Card(1, "A", "Hero", "rare", "")
     art = fake_art_bytes((20, 20, 60))

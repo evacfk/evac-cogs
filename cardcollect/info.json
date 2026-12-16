@@ -18,5 +18,5 @@
     ],
     "type": "COG",
     "name": "cardcollect",
-    "end_user_data_statement": "This cog stores, per member, their card collection, showcase cards, wishlist, completed series sets, pending sell tokens and daily-pull streak. Drops and in-progress draws are kept in memory only. This data is stored locally in the bot's data folder and is not shared externally."
+    "end_user_data_statement": "This cog stores, per member, their card collection, showcase cards, wishlist, completed series sets, pending sell tokens and daily-pull streak. Card search can show members of the server who wishlisted a specific card. Drops and in-progress draws are kept in memory only. Stored data stays in the bot's local data folder."
 }

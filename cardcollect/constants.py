@@ -110,6 +110,7 @@ DRAW_NAMES_MAX = 10  # most losing pickers named per card in the results, the re
 # ping line names per card (the rest become "+N more"), and the ping line's reply.
 WISHLIST_MAX = 20
 WISH_PING_MAX = 10
+WISHLIST_NAMES_MAX = 10
 
 # Series sets: a series needs at least this many (active) cards to count as a
 # set; completing one pays SET_BONUS_BASE + SET_BONUS_PER_CARD per card, once.
@@ -167,7 +168,7 @@ FIND_GRID_PAGE_SIZE = GALLERY_PAGE_SIZE  # `.card find` picture view: one 4x3 gr
 GALLERY_VIEW_TIMEOUT_SECONDS = 180  # a stale pager after this just stops responding
 
 # bumped on every deploy so `.card version` can confirm the new build is live
-COG_VERSION = "2.28.0"
+COG_VERSION = "2.28.1"
 
 UPLOAD_CANCELLED = "cancelled"  # what wait_for_upload returns when the admin backs out
 UPLOAD_CANCEL_WORDS = ("cancel", "stop", "nevermind", "never mind", "exit", "quit")
