@@ -79,6 +79,10 @@ class HungerGames(commands.Cog):
         for guild in self.bot.guilds:
             await self.config.member_from_ids(guild.id, user_id).clear()
             async with self._lock(guild.id):
+                async with self.config.guild(guild).last_participation() as previous:
+                    for field in ("members", "sponsors"):
+                        if str(user_id) in previous.get(field, []):
+                            previous[field].remove(str(user_id))
                 hall = await self.config.guild(guild).hall()
                 for h in hall:
                     if h.get("uid") == str(user_id):
@@ -155,10 +159,10 @@ class HungerGames(commands.Cog):
         return t["name"] if t.get("fake") else f"<@{uid}>"
 
     @staticmethod
-    def _touch(ed: dict, uid) -> None:
+    def _decision(ed: dict, uid) -> None:
         uid = str(uid)
-        if uid not in ed.setdefault("pressers", []):
-            ed["pressers"].append(uid)
+        if uid not in ed.setdefault("decisions", []):
+            ed["decisions"].append(uid)
 
     @staticmethod
     async def _ack(interaction):
@@ -841,14 +845,19 @@ class HungerGames(commands.Cog):
 
     async def _finish(self, guild, s, ed):
         gconf = self.config.guild(guild)
-        reports = await gconf.reports()
-        report = engine.edition_report(ed)
-        if ed.get("prize_review") or ed.get("settlement", {}).get("payment") == "review":
-            report["prize_review"] = True
         if not ed.get("test"):
-            reports = [r for r in reports if r["edition"] != ed["edition"] or r.get("test")]
-        reports.append(report)
-        await gconf.reports.set(reports[-REPORTS_KEPT:])
+            reports = [r for r in await gconf.reports() if not r.get("test")]
+            previous = await gconf.last_participation()
+            # Save the comparison before rotating its baseline. A cleanup retry must
+            # preserve the original return counts even after rotation.
+            if not any(r["edition"] == ed["edition"] for r in reports):
+                report = engine.edition_report(ed, previous)
+                if ed.get("prize_review") or ed.get("settlement", {}).get("payment") == "review":
+                    report["prize_review"] = True
+                reports.append(report)
+                await gconf.reports.set(reports[-REPORTS_KEPT:])
+            if previous.get("edition") != ed["edition"]:
+                await gconf.last_participation.set(engine.participation(ed))
         await self._cleanup_threads(guild, ed)
         await self._delete_message(self._channel(guild, s, ed), ed["messages"].get("board"))
         if not ed.get("test"):
@@ -883,7 +892,6 @@ class HungerGames(commands.Cog):
             if uid in ed["roster"]:
                 await ui.say(interaction, "You're already a tribute in these Games.")
                 return
-            self._touch(ed, uid)
             if len(ed["roster"]) < MAX_TRIBUTES:
                 ed["roster"][uid] = engine.new_tribute(member.display_name, "volunteer")
                 ed["counts"]["volunteers"] += 1
@@ -894,7 +902,6 @@ class HungerGames(commands.Cog):
                 await self._send(self._channel(guild, s, ed), f"🙋 {member.mention} volunteers as tribute!")
                 await self._render_reaping(guild, s, ed)
                 return
-            await self.config.guild(guild).current.set(ed)
             if uid in ed["swap_used"]:
                 await ui.say(interaction, "Every seat is taken, and you've already used your one swap request this Games.")
                 return
@@ -988,7 +995,6 @@ class HungerGames(commands.Cog):
             ed["withdrawn"].append(target)
             ed["roster"][vol] = engine.new_tribute(member.display_name, "volunteer")
             ed["counts"]["swaps"] += 1
-            self._touch(ed, target)
             await self.config.guild(guild).current.set(ed)
             channel = self._channel(guild, s, ed)
             await self._edit(channel, req.get("message_id"), content=f"🤝 <@{target}> handed their seat to <@{vol}>.",
@@ -1035,7 +1041,6 @@ class HungerGames(commands.Cog):
             del ed["roster"][uid]
             ed["withdrawn"].append(uid)
             ed["counts"]["withdrawals"] += 1
-            self._touch(ed, uid)
             channel = self._channel(guild, s, ed)
             note = f"🏳️ {member.mention} withdraws from {engine.edition_title(ed)}."
             mentions = NONE
@@ -1073,7 +1078,6 @@ class HungerGames(commands.Cog):
                 return
             t["tag"] = False
             req = ed["swap_requests"].pop(uid, {})
-            self._touch(ed, uid)
             await self.config.guild(guild).current.set(ed)
             channel = self._channel(guild, s, ed)
             await self._edit(channel, req.get("message_id"), content=f"✊ <@{uid}> is keeping their spot.", view=None,
@@ -1122,13 +1126,11 @@ class HungerGames(commands.Cog):
                 await ui.say(interaction, "Use the buttons in your own training thread.")
                 return
             t = ed["roster"][uid]
-            self._touch(ed, uid)
             if kind == "interview":
                 if t.get("interview"):
                     await ui.say(interaction, "You've already given your interview.")
                     return
                 question = self.rng.choice(content.INTERVIEW_QUESTIONS)
-                await self.config.guild(guild).current.set(ed)
                 await ui.say(interaction, f"🎤 {question}\n(Up to 300 characters. It's posted publicly for cheers.)",
                              view=ui.InterviewView(self, interaction.user.id, question))
                 return
@@ -1211,7 +1213,6 @@ class HungerGames(commands.Cog):
                 return
             cheers.append(voter)
             ed["counts"]["cheers"] += 1
-            self._touch(ed, voter)
             await self.config.guild(guild).current.set(ed)
             count = len(cheers)
         try:
@@ -1345,7 +1346,6 @@ class HungerGames(commands.Cog):
                     return await ui.say(interaction, "Payment could not be verified. Please contact staff.")
                 ed["purchase"]["state"] = "delivered"
             engine.apply_purchase(ed, sponsor, tribute, item, price, engine.day_key(now), now)
-            self._touch(ed, sponsor)
             await conf.current.set(ed)
             await self._recover_purchase(guild, ed)
             name, emoji = ITEMS[item][0], ITEMS[item][1]
@@ -1388,7 +1388,7 @@ class HungerGames(commands.Cog):
                 await ui.say(interaction, "That plan can't be set now.")
                 return
             ed["roster"][uid]["strategy"] = value
-            self._touch(ed, uid)
+            self._decision(ed, uid)
             await self.config.guild(guild).current.set(ed)
             t = ed["roster"][uid]
         await interaction.response.edit_message(content=embeds.plan_text(t) + " Saved.", view=None)
@@ -1430,7 +1430,7 @@ class HungerGames(commands.Cog):
                                    allowed_mentions=discord.AllowedMentions(users=[discord.Object(id=int(other))]))
             if msg is not None:
                 ed["ally_requests"][str(msg.id)] = [uid, other]
-            self._touch(ed, uid)
+                self._decision(ed, uid)
             await self.config.guild(guild).current.set(ed)
         await interaction.response.edit_message(content="🤝 Alliance request sent.", view=None)
 
@@ -1448,6 +1448,8 @@ class HungerGames(commands.Cog):
                 return
             del ed["ally_requests"][str(interaction.message.id)]
             err = engine.form_alliance(ed, a, b) if accept else None
+            if not err:
+                self._decision(ed, b)
             await self.config.guild(guild).current.set(ed)
             names = (ed["roster"][a]["name"], ed["roster"][b]["name"])
         if not accept:
@@ -1669,7 +1671,8 @@ class HungerGames(commands.Cog):
                 "and the Finale, about 16 minutes in all. No coins move and nobody is pinged.")
 
     async def _act_report(self, guild, member, _value) -> str:
-        s = await self.config.guild(guild).all()
+        async with self._lock(guild.id):
+            s = await self.config.guild(guild).all()
         try:
             currency = await bank.get_currency_name(guild)
         except Exception:
@@ -1678,12 +1681,20 @@ class HungerGames(commands.Cog):
         if s["bank_reviews"]:
             rows = s["bank_reviews"]
             parts.append(f"**Bank review ({len(rows)} records, latest 3)** — verify before adjusting coins.\n" +
-                         "\n".join(f"Edition {r['edition']} · {r['kind']} · {r['uid']} · {r['amount']:,} {currency}"
+                         "\n".join(f"Edition {r['edition']} · {r['kind']} · {r['amount']:,} {currency}"
                                    for r in rows[-3:]))
-        if (s["current"] or None):
-            parts.append("**Running now**\n" + embeds.report_text(engine.edition_report((s["current"] or None)), currency))
-        for r in reversed(s["reports"][-3:]):
+        reports = [r for r in s["reports"] if not r.get("test")]
+        current = s["current"]
+        if current and (current.get("test") or not any(r["edition"] == current["edition"] for r in reports)):
+            live = engine.edition_report(current, s["last_participation"])
+            parts.append("**Running now**\n" + embeds.report_text(live, currency, live=True))
+        for r in reversed(reports[-3:]):
             parts.append(embeds.report_text(r, currency))
+        if current or reports:
+            parts.append("Participants count once across voluntary entries, swap requests, kept seats, "
+                         "training results, interviews, plans, alliances, cheers and sponsorships. "
+                         "Returning compares consecutive real editions. Full training requires four finished "
+                         "challenges and an interview.")
         pulse = "ServerPulse counts available" if self.bot.get_cog("ServerPulse") else "ServerPulse NOT loaded: drafts use equal odds"
         return ("\n\n".join(parts) or "No editions yet.") + f"\n\n*{pulse}.*"
 

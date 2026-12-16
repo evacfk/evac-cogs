@@ -1,7 +1,7 @@
 """Config defaults and lookup tables for hungergames. No discord/redbot imports here."""
 from zoneinfo import ZoneInfo
 
-COG_VERSION = "1.5.0"
+COG_VERSION = "1.6.0"
 CONFIG_IDENTIFIER = 0x48474D31
 HOME_TZ = ZoneInfo("America/Los_Angeles")
 
@@ -169,6 +169,7 @@ DEFAULT_GUILD = {
     "signup_message_id": None,        # the pinned sign-up post (pings / never draft me)
     "edition_number": 0,              # the last real edition that ran
     "current": {},                    # the live edition, {} when none (Red can't merge a dict over a None default)
+    "last_participation": {},         # one real edition for return counts; reports stay anonymous
     "last_tributes": [],              # previous edition's tributes: never drafted twice in a row
     "last_puzzles": [],
     "last_crown": {},                 # the pinned Victor card of the last real edition ({channel, message}); unpinned at the next Reaping

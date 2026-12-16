@@ -377,16 +377,39 @@ def leaderboard_embed(rows: list) -> "discord.Embed":
     return e
 
 
-def report_text(r: dict, currency: str) -> str:
-    ch = r["challenges_done"]
-    payment = ("prize and burn pending bank review" if r.get("prize_review") else
-               f"{r['burned']:,} burned, prize {r['prize']:,} ({r['minted']:,} newly minted)")
-    return (
-        f"**{'Test run' if r['test'] else 'Edition ' + str(r['edition'])}**: {r['tributes']} tributes, "
-        f"{r['volunteers']} volunteers, {r['swap_requests']} swap requests ({r['swaps']} accepted), "
-        f"{r['withdrawals']} withdrawals\n"
-        f"Training done: " + ", ".join(f"{k} {v}" for k, v in ch.items()) + f"; {r['cheer_voters']} cheer voters\n"
-        f"Sponsors: {r['sponsors']} people, {r['items']} parachutes, {r['spent']:,} {currency} spent, "
-        f"{payment}\n"
-        f"Members who pressed any button: {r['unique_members']}"
-    )
+def report_text(r: dict, currency: str, *, live: bool = False) -> str:
+    title = "Test run" if r["test"] else f"Edition {r['edition']}"
+    lines = [f"**{title}** · {r['tributes']} tributes · {r['volunteers']} direct volunteers · "
+             f"{r['swaps']}/{r['swap_requests']} swaps accepted · {r['withdrawals']} withdrawals"]
+    ch = ", ".join(f"{k} {v}" for k, v in r["challenges_done"].items())
+    if "training" not in r:
+        lines.extend([f"Legacy interactions: {r['unique_members']} members · {r['cheer_voters']} cheer voters",
+                      f"Training attempts: {ch}", f"Sponsors: {r['sponsors']} · {r['items']} parachutes"])
+    else:
+        def returns(key):
+            return "unavailable" if r[key] is None else str(r[key])
+
+        def route(key):
+            group = r["training"][key]
+            return f"{group['started']}/{group['complete']}/{group['seats']}"
+
+        top = f"{r['top_spend'] / r['spent']:.1%}".replace(".0%", "%") if r["spent"] else "—"
+        lines.extend([
+            f"Participants: {r['unique_members']} · returning: {returns('returning')} · {r['cheer_voters']} cheer voters",
+            f"Training (started/full/seats) · volunteers {route('volunteer')} · drafted {route('drafted')}",
+            f"Finished: {ch}",
+            f"Sponsors: {r['sponsors']} · returning: {returns('returning_sponsors')} · "
+            f"{r['multi_sponsors']} sent 2+ · largest share {top}",
+            f"{r['items']} parachutes · Delivery reviews: {r['delivery_reviews']}",
+        ])
+        if r.get("partial_history"):
+            lines.append("Updated mid-edition. Some earlier plans and alliances may be missing.")
+    money = f"{r['spent']:,} {currency} spent"
+    if r["test"]:
+        money += " (simulated)"
+    elif r.get("prize_review"):
+        money += " · prize and burn pending bank review"
+    elif not live:
+        money += f" · {r['burned']:,} burned · prize {r['prize']:,} ({r['minted']:,} newly minted)"
+    lines.append(money)
+    return "\n".join(lines)

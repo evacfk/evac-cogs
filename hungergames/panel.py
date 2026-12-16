@@ -98,5 +98,5 @@ def build_specs():
         Spec("test", "Start a test run", "Run", "action", apply=_apply("_act_test"), button="Start test…",
              confirm="Start a fast test run in the test channel with fake tributes and you? No coins move, nobody is pinged."),
         Spec("report", "Edition report", "Run", "action", apply=_apply("_act_report"), button="Show",
-             help="Usage counts: volunteers, training, sponsors, coins spent and burned."),
+             help="Participation and returns, training by entry route, sponsor spend and bank reviews."),
     ]

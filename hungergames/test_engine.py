@@ -585,3 +585,50 @@ def test_every_death_gets_a_unique_seq_and_awards_never_crash():
         assert sorted(t["death"]["seq"] for t in dead) == list(range(1, len(dead) + 1))
         a = engine.awards(ed)
         assert not ed["roster"][a["runner_up"][0]]["alive"]
+
+
+def participation_edition():
+    ed = engine.new_edition(4, engine.test_schedule(0), test=False, channel_id=1, rng=random.Random(3))
+    ed["roster"] = {str(i): engine.new_tribute(str(i), "volunteer" if i < 3 else "drafted")
+                    for i in range(1, 6)}
+    ed["roster"]["fake"] = engine.new_tribute("fake", "drafted", fake=True)
+    ed["roster"]["1"]["challenges"] = {k: {"finished": True, "acc": 30} for k in engine.CHALLENGES}
+    ed["roster"]["1"]["interview"] = {"a": "hello"}
+    ed["roster"]["2"]["challenges"] = {"strength": {"started": 1}}
+    ed["roster"]["3"]["challenges"] = {"agility": {"finished": False, "acc": 12}}
+    ed["roster"]["4"]["tag"] = False
+    ed["cheers"] = {"1": ["3", "6"], "2": ["6"]}
+    ed["swap_used"] = ["2", "7"]
+    ed["pressers"] = ["5", "8"]  # legacy prompt opens or withdrawals
+    for who, target, price in [("6", "1", 500), ("6", "2", 250), ("1", "2", 250)]:
+        engine.apply_purchase(ed, who, target, "water", price, "2026-12-16", 1)
+    return ed
+
+
+def test_participation_distinct_actions_ignore_passive_drafts_and_legacy_clicks():
+    ed = participation_edition()
+    report = engine.edition_report(ed)
+    assert report["unique_members"] == 6  # 1, 2, 3, 4, 6, 7
+    assert report["cheer_voters"] == 2
+    assert report["sponsors"] == 2 and report["top_spend"] == 750
+    assert report["multi_sponsors"] == 1
+    assert report["returning"] is None and report["returning_sponsors"] is None
+
+
+def test_participation_training_separates_attempts_timeouts_and_full_completion():
+    ed = participation_edition()
+    r = engine.edition_report(ed)
+    assert r["challenges_done"]["agility"] == r["challenges_done"]["strength"] == 1
+    assert r["training"]["volunteer"] == {"seats": 2, "started": 2, "complete": 1}
+    assert r["training"]["drafted"] == {"seats": 3, "started": 1, "complete": 0}
+    ed["roster"]["1"]["interview"] = None
+    assert engine.edition_report(ed)["training"]["volunteer"]["complete"] == 0
+
+
+def test_participation_empty_baseline_is_different_from_missing_history():
+    ed = participation_edition()
+    ed["ledger"] = []
+    r = engine.edition_report(ed, {"edition": 3, "members": [], "sponsors": []})
+    assert r["returning"] == r["returning_sponsors"] == 0 and r["top_spend"] is None
+    for n in (2, 4):
+        assert engine.edition_report(ed, {"edition": n, "members": ["1"], "sponsors": []})["returning"] is None

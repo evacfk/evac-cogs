@@ -120,7 +120,7 @@ def new_edition(number: int, schedule: list, *, test: bool, channel_id: int, rng
         "alliances": [], "ally_requests": {},
         "ledger": [], "used": [], "broadcast": None, "broadcasts_done": 0,
         "feast_broadcast": feast, "arena_broadcast": arena, "arena_kind": rng.choice(ARENA_KINDS),
-        "messages": {}, "victor": None, "prize": 0, "minted": 0, "pressers": [],
+        "messages": {}, "victor": None, "prize": 0, "minted": 0, "decisions": [],
         "counts": {"volunteers": 0, "swap_requests": 0, "swaps": 0, "withdrawals": 0, "cheers": 0},
     }
 
@@ -1114,18 +1114,67 @@ def recap(ed: dict) -> dict:
     }
 
 
-def edition_report(ed: dict) -> dict:
-    roster = ed["roster"]
+def _voters(ed: dict) -> set[str]:
+    return {str(uid) for votes in ed["cheers"].values() for uid in votes if str(uid).isdigit()}
+
+
+def participation(ed: dict) -> dict:
+    """Only the latest real edition needs IDs. Passive draws, menus and withdrawals don't qualify."""
+    sponsors = {str(row["sponsor"]) for row in ed["ledger"]}
+    members = sponsors | _voters(ed) | set(ed["swap_used"]) | set(ed.get("decisions", []))
+    for uid, t in ed["roster"].items():
+        if (t["origin"] == "volunteer" or not t.get("tag", True) or t.get("interview")
+                or any("acc" in result or result.get("finished") for result in t["challenges"].values())
+                or t.get("strategy", "hide") != "hide"):
+            members.add(uid)
+    fake = {uid for uid, t in ed["roster"].items() if t.get("fake")}
+
+    def real(ids):
+        return sorted({str(i) for i in ids if str(i).isdigit()} - fake)
+
+    return {"edition": ed["edition"], "members": real(members), "sponsors": real(sponsors)}
+
+
+def _training(roster: dict, origin: str) -> dict:
+    seats = [t for t in roster.values() if t["origin"] == origin and not t.get("fake")]
+    return {
+        "seats": len(seats),
+        "started": sum(bool(t["challenges"] or t.get("interview")) for t in seats),
+        "complete": sum(1 for t in seats if t.get("interview") and
+                        all(t["challenges"].get(k, {}).get("finished") for k in CHALLENGES)),
+    }
+
+
+def edition_report(ed: dict, previous: dict | None = None) -> dict:
+    """Aggregate counts only. A missing or non-adjacent baseline is not zero returners."""
+    cohort = participation(ed)
+
+    def returning(key):
+        if ed.get("test") or not previous or previous.get("edition") != ed["edition"] - 1 or key not in previous:
+            return None
+        return len(set(cohort[key]).intersection(previous[key]))
+
+    roster = {uid: t for uid, t in ed["roster"].items() if not t.get("fake")}
+    done = {k: sum(bool(t["challenges"].get(k, {}).get("finished")) for t in roster.values()) for k in CHALLENGES}
+    done["interview"] = sum(bool(t.get("interview")) for t in roster.values())
     spend = total_spend(ed)
-    done = {k: sum(1 for t in roster.values() if k in t["challenges"]) for k in CHALLENGES}
-    done["interview"] = sum(1 for t in roster.values() if t.get("interview"))
+    amounts, orders = {}, {}
+    for row in ed["ledger"]:
+        uid = str(row["sponsor"])
+        amounts[uid] = amounts.get(uid, 0) + row["price"]
+        orders[uid] = orders.get(uid, 0) + 1
+    reviews = len(ed.get("held_pairs", [])) + int(ed.get("purchase", {}).get("state") == "charging")
     return {
         "edition": ed["edition"], "test": ed.get("test", False), "tributes": len(roster),
         "volunteers": ed["counts"].get("volunteers", 0), "swap_requests": ed["counts"].get("swap_requests", 0),
         "swaps": ed["counts"].get("swaps", 0), "withdrawals": ed["counts"].get("withdrawals", 0),
-        "challenges_done": done, "cheer_voters": len({v for vs in ed["cheers"].values() for v in vs}),
-        "sponsors": len({row["sponsor"] for row in ed["ledger"]}), "items": len(ed["ledger"]),
+        "challenges_done": done, "cheer_voters": len(_voters(ed)),
+        "training": {k: _training(roster, k) for k in ("volunteer", "drafted")},
+        "partial_history": "pressers" in ed,
+        "unique_members": len(cohort["members"]), "returning": returning("members"),
+        "sponsors": len(cohort["sponsors"]), "returning_sponsors": returning("sponsors"),
+        "multi_sponsors": sum(n > 1 for n in orders.values()), "top_spend": max(amounts.values(), default=None),
+        "items": len(ed["ledger"]), "delivery_reviews": reviews,
         "spent": spend, "prize": ed.get("prize", 0), "minted": ed.get("minted", 0),
         "burned": max(0, spend - (ed.get("prize", 0) - ed.get("minted", 0))),
-        "unique_members": len(set(ed.get("pressers", []))),
     }

@@ -963,3 +963,92 @@ async def test_shop_quote_expires_on_unload(mod):
     assert view.is_finished()
     await view._buy(tk.FakeInteraction(guild, sponsor))
     assert not mod._bank.withdrawals
+
+
+async def test_participation_comparison_survives_restart_test_run_and_finish_retry(mod, monkeypatch):
+    cog, guild, winner = await finale_world(mod, monkeypatch)
+    conf = cog.config.guild(guild)
+    async with conf.current() as ed:
+        ed["edition"] = 2
+        ed["cheers"] = {str(winner): ["600000001", "600000002"]}
+        mod.engine.apply_purchase(ed, "600000002", str(winner), "water", 1500, "2026-12-16", 1)
+    await conf.last_participation.set({"edition": 1, "members": ["600000002"], "sponsors": ["600000002"]})
+    interrupt_write(monkeypatch, "last_tributes")
+    with pytest.raises(RuntimeError, match="power loss"):
+        await cog._tick(guild)
+    cog = restart(mod, cog)
+    await cog._tick(guild)
+    reports = await conf.reports()
+    assert len(reports) == 1 and reports[0]["returning"] == reports[0]["returning_sponsors"] == 1
+    assert "600000002" not in str(reports)
+    previous = await conf.last_participation()
+    assert previous == {"edition": 2, "members": ["600000001", "600000002"], "sponsors": ["600000002"]}
+    test = mod.engine.new_edition(0, mod.engine.test_schedule(0), test=True, channel_id=TESTCH, rng=random.Random())
+    await cog._finish(guild, await conf.all(), test)
+    assert await conf.last_participation() == previous
+    assert "Edition 2" in await cog._act_report(guild, None, None)
+    await cog.red_delete_data_for_user(requester="discord_deleted_user", user_id=600000002)
+    assert "600000002" not in str(await conf.last_participation())
+
+
+async def test_participation_live_panel_keeps_legacy_counts_and_bank_review_private(mod):
+    cog, guild, sponsor, uid = await shop_world(mod)
+    conf = cog.config.guild(guild)
+    old = dict(edition=0, test=False, tributes=9, volunteers=5, swap_requests=1, swaps=0, withdrawals=0,
+               challenges_done={"strength": 2}, cheer_voters=8, sponsors=14, items=30, spent=416300,
+               burned=353855, prize=62445, minted=0, unique_members=24)
+    await conf.reports.set([old])
+    await conf.bank_reviews.set([dict(edition=1, uid="987654321", amount=1500, kind="debit")])
+    async with conf.current() as ed:
+        ed["held_pairs"] = [["987654321", uid]]
+    await cog.buy(tk.FakeInteraction(guild, sponsor), uid, "water")
+    text = await cog._act_report(guild, sponsor, None)
+    assert "Participants: 1" in text and "returning: unavailable" in text
+    assert "100%" in text and "Delivery reviews: 1" in text
+    assert "987654321" not in text and "Legacy interactions: 24" in text
+    assert "353,855" in text and "pressed any button" not in text
+    assert "burned" not in text.split("**Edition 0")[0]
+
+
+async def test_participation_interview_prompt_is_not_a_submission(mod):
+    cog, guild, people, _ = world(mod)
+    await enable(cog, guild)
+    ed = await full_week_to_scores(cog, guild, people)
+    thread, uid = next(iter(ed["threads"].items()))
+    member = guild.get_member(int(uid))
+    click = tk.FakeInteraction(guild, member, channel=guild.get_channel(int(thread)))
+    await cog.on_train(click, "interview")
+    assert "Participants: 0" in await cog._act_report(guild, member, None)
+    await cog.submit_interview(tk.FakeInteraction(guild, member), "Question", "Answer")
+    assert "Participants: 1" in await cog._act_report(guild, member, None)
+
+
+async def test_participation_explicit_default_plan_counts_once(mod):
+    cog, guild, people, _ = world(mod)
+    await enable(cog, guild)
+    ed = await full_week_to_scores(cog, guild, people)
+    uid = next(iter(ed["roster"]))
+    member = guild.get_member(int(uid))
+    for value in ("invalid", "hide", "hide"):
+        await cog._set_strategy(tk.FakeInteraction(guild, member), value)
+        expected = 0 if value == "invalid" else 1
+        assert f"Participants: {expected} " in await cog._act_report(guild, member, None)
+
+
+async def test_participation_panel_fits_live_three_real_editions_and_reviews(mod):
+    from hungergames import panel, settings_panel
+    cog, guild, sponsor, uid = await shop_world(mod)
+    conf = cog.config.guild(guild)
+    await cog.buy(tk.FakeInteraction(guild, sponsor), uid, "water")
+    ed = await conf.current()
+    ed["edition"] = 4
+    await conf.current.set(ed)
+    report = mod.engine.edition_report(ed)
+    await conf.reports.set([dict(report, edition=n) for n in (1, 2, 3)] + [dict(report, test=True, edition=0)])
+    await conf.bank_reviews.set([dict(edition=n, uid="123456789", amount=10000, kind="legacy finale")
+                                 for n in (1, 2, 3)])
+    view = settings_panel.SettingsPanel(cog, guild, sponsor, panel.build_specs(), title="HG", intro=panel.INTRO)
+    view.tab = "Run"
+    view.note = await cog._act_report(guild, sponsor, None)
+    assert view.note.count("Participants: 1") == 4 and "Test run" not in view.note
+    assert view.build_embed().description.endswith(view.note)
