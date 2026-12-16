@@ -9,6 +9,8 @@ all the actual game rules live in table.py/engine.py.
 
 from __future__ import annotations
 
+import asyncio
+
 import discord
 
 from .constants import MAX_SEATS
@@ -95,6 +97,8 @@ class BetModal(discord.ui.Modal, title="Place Your Bet"):
         self.add_item(self.amount)
 
     async def on_submit(self, interaction: discord.Interaction) -> None:
+        if self.view.is_finished():
+            return await interaction.response.send_message("That betting window closed.", ephemeral=True)
         raw = self.amount.value.strip()
         if not raw.isdigit():
             await interaction.response.send_message(
@@ -166,11 +170,8 @@ class BettingView(discord.ui.View):
                 "Only the host who opened this table can close it.", ephemeral=True
             )
             return
-        # Clearing seats reuses the existing "no bets placed" closed path in
-        # _run_table_session (checked via table.drop_unbet_seats() +
-        # table.seats right after betting_view.wait() returns). Note: same
-        # caveat as a crashed session -- any bets already withdrawn from
-        # seated players this round are not auto-refunded.
+        if self.table.state != "betting" or self.is_finished():
+            return await interaction.response.send_message("Betting has closed.", ephemeral=True)
         self.table.seats = []
         await interaction.response.defer()
         self.stop()
@@ -224,6 +225,8 @@ class ActionView(discord.ui.View):
     def __init__(self, table: Table, timeout: float) -> None:
         super().__init__(timeout=timeout)
         self.table = table
+        self.lock = asyncio.Lock()
+        self.error = None
         self.seat = table.current_seat()
         if self.seat is None or not can_double(self.seat.hand):
             self.double.disabled = True
@@ -234,24 +237,33 @@ class ActionView(discord.ui.View):
             return False
         return True
 
+    async def _act(self, interaction, action):
+        async with self.lock:
+            if self.is_finished() or self.table.current_seat() is not self.seat:
+                return await interaction.response.send_message("That turn is over.", ephemeral=True)
+            try:
+                await interaction.response.defer()
+                await action(self.seat.member_id)
+            except TableError as exc:
+                if self.table.state == "player_turns":
+                    return await interaction.followup.send(str(exc), ephemeral=True)
+                self.error = exc
+                self.stop()
+                return
+            except BaseException as exc:
+                self.error = exc
+                self.stop()
+                raise
+            self.stop()
+
     @discord.ui.button(label="Hit", style=discord.ButtonStyle.success)
     async def hit(self, interaction: discord.Interaction, _button: discord.ui.Button) -> None:
-        await self.table.hit(self.seat.member_id)
-        await interaction.response.edit_message(embed=render_hand_embed(self.table), view=None)
-        self.stop()
+        await self._act(interaction, self.table.hit)
 
     @discord.ui.button(label="Stand", style=discord.ButtonStyle.secondary)
     async def stand(self, interaction: discord.Interaction, _button: discord.ui.Button) -> None:
-        await self.table.stand(self.seat.member_id)
-        await interaction.response.edit_message(embed=render_hand_embed(self.table), view=None)
-        self.stop()
+        await self._act(interaction, self.table.stand)
 
     @discord.ui.button(label="Double", style=discord.ButtonStyle.danger)
     async def double(self, interaction: discord.Interaction, _button: discord.ui.Button) -> None:
-        try:
-            await self.table.double(self.seat.member_id)
-        except TableError as exc:
-            await interaction.response.send_message(str(exc), ephemeral=True)
-            return
-        await interaction.response.edit_message(embed=render_hand_embed(self.table), view=None)
-        self.stop()
+        await self._act(interaction, self.table.double)

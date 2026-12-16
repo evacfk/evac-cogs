@@ -4,6 +4,7 @@
     ],
     "min_bot_version": "3.5.0",
     "description": "Challenge another member (or anyone) to a best-of-3 wagered duel using the server's bank currency. Pick a move each round, a small house cut, rematch, side bets, a monthly ladder with prizes, and matchmaking (Find a duel on the Play card) that pairs people by wager limit and rating.",
+    "end_user_data_statement": "Stores duel statistics, ratings, cooldowns and participation IDs. Unfinished wagers and side bets retain member and channel IDs and amounts until settled. Uncertain transfers retain transaction details for staff reconciliation.",
     "hidden": false,
     "install_msg": "Duel cog installed. Run `.duelset` to open the settings panel (wager limits, house cut, side bets, season), then use `.duel @user <amount>` or `.duel <amount>` for an open challenge. `.duelset version` confirms the build.",
     "requirements": [],

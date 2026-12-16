@@ -10,6 +10,7 @@ from redbot.core import Config, bank, commands, checks
 from redbot.core.utils.chat_formatting import humanize_number
 
 from . import engine
+from .wagers import Wagers
 from . import panel as panel_specs
 from .match import MATCH_CHANNEL_ID, MatchMixin
 from .settings_panel import PanelError, open_panel
@@ -58,6 +59,7 @@ DEFAULT_GUILD = {
     "match_channel": MATCH_CHANNEL_ID,   # where matchmaking posts and fights; 0 = matchmaking off
     "season": {"id": "", "pot": 0},
     "last_season": {},
+    "bank_reviews": {},
     "escrow": {},           # fights in progress: coins taken from members and not yet paid out or refunded
     "stats": {"duels": 0, "burned": 0, "bets": 0, "bet_volume": 0, "rematches": 0, "open": 0, "daily": {}},
 }
@@ -89,7 +91,7 @@ def _parse_amount(text: Optional[str]) -> Optional[int]:
 class Duel(MatchMixin, commands.Cog):
     """Wagered best-of-3 duels: pick a move each round, side bets, a monthly ladder, matchmaking."""
 
-    __version__ = "2.1.0"
+    __version__ = "2.2.0"
 
     def __init__(self, bot):
         self.bot = bot
@@ -100,6 +102,7 @@ class Duel(MatchMixin, commands.Cog):
         self._active: set = set()
         self._season_lock = asyncio.Lock()
         self._task: Optional[asyncio.Task] = None
+        self._wagers = Wagers(self.config, bot)
         self._mm_setup()
 
     async def cog_load(self):
@@ -107,6 +110,7 @@ class Duel(MatchMixin, commands.Cog):
 
     async def cog_unload(self):
         self._mm_stop()
+        await self._wagers.shutdown(self.bot.guilds)
         if self._task is not None:
             self._task.cancel()
 
@@ -178,70 +182,25 @@ class Duel(MatchMixin, commands.Cog):
             return f"{opponent.display_name} doesn't have enough {currency} to cover that wager."
         return None
 
-    # ---------- escrow journal ----------
-    # Coins taken for a fight (and for side bets) are written down first, so a crash or reload can't eat them.
-
-    async def _escrow_open(self, guild, a_id: int, b_id: int, amount: int) -> str:
-        key = f"{int(time.time() * 1000)}-{a_id}-{b_id}"
-        async with self.config.guild(guild).escrow() as escrow:
-            escrow[key] = {"amount": amount, "taken": [], "bets": [], "settling": False}
-        return key
-
-    async def _escrow_take(self, guild, key: str, uid: int):
-        async with self.config.guild(guild).escrow() as escrow:
-            if key in escrow:
-                escrow[key]["taken"].append(uid)
-
-    async def _escrow_bet(self, guild, key: str, uid: int, side: int, amount: int):
-        async with self.config.guild(guild).escrow() as escrow:
-            if key in escrow:
-                escrow[key]["bets"].append([uid, side, amount])
-
-    async def _escrow_settling(self, guild, key: str):
-        async with self.config.guild(guild).escrow() as escrow:
-            if key in escrow:
-                escrow[key]["settling"] = True
-
-    async def _escrow_close(self, guild, key: str):
-        async with self.config.guild(guild).escrow() as escrow:
-            escrow.pop(key, None)
-
-    async def _refund_entry(self, guild, key: str):
-        """Give every wager and bet in this entry back, once. A fight already paying out is left alone."""
-        async with self.config.guild(guild).escrow() as escrow:
-            entry = escrow.pop(key, None)
-        if not entry:
-            return
-        if entry.get("settling"):
-            log.warning("duel escrow %s was mid-payout when it was interrupted; not refunding", key)
-            return
-        owed = [(uid, entry["amount"]) for uid in entry.get("taken", [])]
-        owed += [(uid, amt) for uid, _side, amt in entry.get("bets", [])]
-        for uid, coins in owed:
-            member = guild.get_member(uid)
-            if member is None:
-                continue
-            try:
-                await bank.deposit_credits(member, coins)
-            except Exception:
-                log.exception("duel refund of %s to %s failed", coins, uid)
-
     async def _refund_orphans(self):
-        for gid, data in (await self.config.all_guilds()).items():
+        for gid in await self.config.all_guilds():
             guild = self.bot.get_guild(gid)
-            if guild is None:
-                continue
-            for key in list((data.get("escrow") or {}).keys()):
-                log.warning("refunding duel escrow %s left over from before a restart", key)
-                await self._refund_entry(guild, key)
+            if guild is not None:
+                try:
+                    await self._wagers.recover(guild)
+                except Exception:
+                    log.exception("Duel recovery failed for guild %s", gid)
 
     async def _background(self):
         try:
             await self.bot.wait_until_red_ready()
-            await self._refund_orphans()
             for guild in self.bot.guilds:
                 self._mm_changed(guild)     # the queue starts empty: clear any old number off the Play card
             while True:
+                try:
+                    await self._refund_orphans()
+                except Exception:
+                    log.exception("Duel recovery scan failed")
                 for guild in self.bot.guilds:
                     try:
                         if (await self.config.guild(guild).season()).get("id"):
@@ -344,17 +303,13 @@ class Duel(MatchMixin, commands.Cog):
             self._unlock(challenger.id, opponent.id)
             return await channel.send("One of you no longer has enough to cover the wager. Duel cancelled.")
 
-        key = await self._escrow_open(guild, challenger.id, opponent.id, amount)
-        settled = False
+        key = None
         try:
+            key = await self._wagers.open(guild, getattr(channel, "id", None))
             try:
-                await bank.withdraw_credits(challenger, amount)
-                await self._escrow_take(guild, key, challenger.id)
-                await bank.withdraw_credits(opponent, amount)
-                await self._escrow_take(guild, key, opponent.id)
+                await self._wagers.take(guild, key, challenger, amount)
+                await self._wagers.take(guild, key, opponent, amount)
             except ValueError:
-                await self._refund_entry(guild, key)    # hands back the first wager if only the second failed
-                settled = True
                 return await channel.send("Wager withdrawal failed. Duel cancelled.")
 
             players = (challenger, opponent)
@@ -472,17 +427,10 @@ class Duel(MatchMixin, commands.Cog):
             payout = pot - rake
             bets = bet_view.bets if bet_view is not None else []
             bet_result = engine.settle_bets(bets, side, rake_pct, pot_share)
-            await self._escrow_settling(guild, key)
-            settled = True
-
-            await bank.deposit_credits(winner, payout)
-            for uid, coins in bet_result["payouts"].items():
-                member = guild.get_member(uid)
-                if member is not None and coins > 0:
-                    try:
-                        await bank.deposit_credits(member, coins)
-                    except Exception:
-                        log.exception("side bet payout to %s failed", uid)
+            payouts = [(winner.id, payout), *bet_result["payouts"].items()]
+            paid = await self._wagers.finish(guild, key, payouts)
+            if self._wagers.closed:
+                return
             pot_add = to_pot + bet_result["to_pot"]
             burned_total = burned + bet_result["burned"]
             if pot_add:
@@ -497,7 +445,6 @@ class Duel(MatchMixin, commands.Cog):
             await self._set_cooldown(opponent)
             await self._bump_stats(guild, (challenger.id, opponent.id), burned=burned_total, via=via,
                                    bets=len(bets), bet_volume=sum(b[2] for b in bets))
-            await self._escrow_close(guild, key)
 
             embed = base_embed(
                 "🏆 Duel over!", discord.Color.gold(),
@@ -506,6 +453,8 @@ class Duel(MatchMixin, commands.Cog):
             embed.add_field(
                 name="Payout",
                 value=f"🏆 {winner.mention} wins **{humanize_number(payout)} {currency}**{cut}!", inline=False)
+            if not paid:
+                embed.add_field(name="Bank", value="Some transfers are pending recovery or staff review.", inline=False)
             embed.add_field(name="Ladder", value=self._ladder_line(winner, loser, info), inline=False)
             streak = engine.streak_label(info["streak"])
             if streak:
@@ -521,12 +470,11 @@ class Duel(MatchMixin, commands.Cog):
                 await self._safe_edit(bet_view.message, embed=self._bet_summary(
                     bet_view, bet_result, winner, currency), view=None)
         finally:
-            if not settled:
-                try:
-                    await self._refund_entry(guild, key)
-                except Exception:
-                    log.exception("duel refund failed for %s", key)
-            self._unlock(challenger.id, opponent.id)
+            try:
+                if key in self._wagers.live:
+                    await self._wagers.finish(guild, key)
+            finally:
+                self._unlock(challenger.id, opponent.id)
 
     def _ladder_line(self, winner, loser, info) -> str:
         def part(member, old, new, games):
@@ -816,7 +764,7 @@ class Duel(MatchMixin, commands.Cog):
                 f"{stats.get('rematches', 0)} rematches, {stats.get('bets', 0)} side bets "
                 f"({humanize_number(stats.get('bet_volume', 0))} {currency}), "
                 f"{humanize_number(stats.get('burned', 0))} {currency} burned. "
-                f"Season pot {humanize_number(int(season.get('pot', 0)))}.")
+                f"Season pot {humanize_number(int(season.get('pot', 0)))}." + await self._wagers.status(guild))
 
     @commands.guild_only()
     @checks.admin_or_permissions(manage_guild=True)

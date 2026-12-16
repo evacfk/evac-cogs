@@ -36,7 +36,7 @@ class BankAdapter(Protocol):
 
     async def can_spend(self, member_id: int, amount: int) -> bool: ...
     async def withdraw(self, member_id: int, amount: int) -> None: ...
-    async def deposit(self, member_id: int, amount: int) -> None: ...
+    async def settle_round(self, payouts: list[tuple[int, int]]) -> None: ...
 
 
 class TableError(Exception):
@@ -156,6 +156,8 @@ class Table:
             raise TableError(f"Bet must be between {self.min_bet} and {self.max_bet}.")
         if not await self.bank.can_spend(member_id, amount):
             raise TableError("You don't have enough credits for that bet.")
+        if self.state != "betting" or self._seat_for(member_id) is not seat:
+            raise TableError("Betting has closed.")
         seat.hand.bet = amount
 
     def all_bets_placed(self) -> bool:
@@ -198,6 +200,7 @@ class Table:
         if not self.seats:
             raise TableError("No players with bets placed.")
 
+        self.state = "dealing"
         # Withdraw every bet up front, same as buying chips before cards
         # touch the table -- means a mid-round disconnect can't leave a
         # player owing without having actually staked anything.
@@ -276,9 +279,15 @@ class Table:
         seat = self._require_current_turn(member_id)
         if not can_double(seat.hand):
             raise TableError("Can only double down on your first two cards.")
-        if not await self.bank.can_spend(member_id, seat.hand.bet):
-            raise TableError("Not enough credits to double down.")
-        await self.bank.withdraw(member_id, seat.hand.bet)
+        self.state = "dealing"  # claim the turn before either bank await
+        try:
+            if not await self.bank.can_spend(member_id, seat.hand.bet):
+                raise TableError("Not enough credits to double down.")
+            await self.bank.withdraw(member_id, seat.hand.bet)
+        except TableError:
+            self.state = "player_turns"
+            raise
+        self.state = "player_turns"
         seat.hand.bet *= 2
         card = self.shoe.draw()
         seat.hand.add(card)
@@ -337,14 +346,15 @@ class Table:
             else:
                 settlement = settle_hand(hand.cards, self.dealer_hand.cards, hand.bet)
                 outcome, payout = settlement.outcome, settlement.payout
-            if payout > 0:
-                await self.bank.deposit(seat.member_id, payout)
-            getattr(self.bank, "hand_played", lambda _id: None)(seat.member_id)   # daily quests (wonderland)
             results.append(
                 RoundResult(seat.member_id, seat.display_name, outcome, payout, hand.bet)
             )
 
-            net = payout - hand.bet
+        # A crash after paying seat one must never refund losing hands.
+        await self.bank.settle_round([(r.member_id, r.payout) for r in results if r.payout > 0])
+        for seat, result in zip(self.seats, results):
+            getattr(self.bank, "hand_played", lambda _id: None)(seat.member_id)
+            net = result.payout - result.bet
             self.session_net[seat.member_id] = self.session_net.get(seat.member_id, 0) + net
             self.session_rounds[seat.member_id] = self.session_rounds.get(seat.member_id, 0) + 1
             self.session_names[seat.member_id] = seat.display_name

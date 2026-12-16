@@ -9,12 +9,12 @@ Use it to answer "does a cog already cover this?" and "what depends on this cog?
 ## At a glance
 
 - **afterdark** 1.9.1: Gated Rabbit Hole access: permanent rabbit button + invitations, interest opt-ins, inactivity cleanup, exclude list.
-- **blackjacktable** 1.1.2: Multiplayer blackjack table (.wonderjack)
+- **blackjacktable** 1.2.0: Multiplayer blackjack table (.wonderjack)
 - **bumpreward** 1.1.0: Currency rewards, streaks, auto reminders and a daily board for Disboard bumps.
 - **cardcollect** 2.26.1: Ambient anime-character card collecting: pick the card you want from each drop and the draw decides.
 - **celebrations** 1.2.1: Birthdays (hoisted role, wondercoin gift, posts), join-anniversary shout-outs and year club roles.
 - **dailyquests** 1.4.1: Daily quests with streak badges, XP and weekly prizes
-- **duel** 2.1.0: 1v1 best-of-3 wagered duels with moves, side bets and a ladder
+- **duel** 2.2.0: 1v1 best-of-3 wagered duels with moves, side bets and a ladder
 - **gamble** 1.12.1: Per-user gambling threads plus the Wondercasino hub menu.
 - **hungergames** 1.5.0: A weekly Hunger Games: Reaping, training challenges, live arena broadcasts and Wondercoin sponsorship.
 - **lurker** 2.7.0: Auto-hide inactive members behind a Lurker role.
@@ -41,13 +41,13 @@ Needs: no extra pip packages · Config scopes: guild
 Data: This cog stores Discord user IDs and timestamps: who holds Rabbit Hole access and how they got it, per-interest join and last-activity times, the exclude list (with the…
 
 ### blackjacktable
-v1.1.2 · BlackjackTable · 1745 lines · 84 tests
+v1.2.0 · BlackjackTable · 1991 lines · 95 tests
 Commands:
 - `.wonderjack`: count, table
 - `.wonderjackset`: version
 Links: none
 Needs: no extra pip packages · Config scopes: guild
-Data: This cog stores no end-user data beyond what Red's core economy/bank system already stores (bet amounts pass through the bank API and are not separately retained by this…
+Data: Stores member and channel IDs, stakes and amounts owed for unfinished rounds.
 
 ### bumpreward
 v1.1.0 · BumpReward · 821 lines · 70 tests
@@ -84,12 +84,13 @@ Needs: no extra pip packages · Config scopes: guild, member
 Data: Daily quests store, per member, today's quests and progress, coins and XP earned today, their streak, best streak, full-set count, this week's active days and the last d…
 
 ### duel
-v2.1.0 · Duel · 1848 lines · 75 tests
+v2.2.0 · Duel · 1964 lines · 83 tests
 Commands:
 - `.duelset`: version
 - Standalone: `.duel`, `.duelstats`
 Links: calls cardcollect; called by gamble, wonderland
 Needs: no extra pip packages · Config scopes: guild, member
+Data: Stores duel statistics, ratings, cooldowns and participation IDs.
 
 ### gamble
 v1.12.1 · GambleThreads · 3981 lines · 166 tests

@@ -42,6 +42,10 @@ class FakeBank:
             # Table always checks can_spend first
         self._balances[member_id] -= amount
 
+    async def settle_round(self, payouts):
+        for uid, coins in payouts:
+            await self.deposit(uid, coins)
+
     async def deposit(self, member_id: int, amount: int) -> None:
         self._balances[member_id] = self._balance(member_id) + amount
 

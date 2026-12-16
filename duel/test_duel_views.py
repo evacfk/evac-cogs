@@ -280,3 +280,10 @@ async def test_a_duel_that_dies_gives_the_side_bets_back_too(world):
         await w.cog.run_duel(w.channel, w.players[1], w.players[2], 100)
     assert (w.bank.balances[1], w.bank.balances[2], w.bank.balances[3]) == (1000, 1000, 1000)
     assert w.group.store["escrow"] == {}
+
+
+async def test_recovery_stale_bet_cannot_charge_after_fight_is_gone(world):
+    w = world
+    view = bet_view(w)
+    await view.place(Click(w.players[3], w.channel.guild), 0, "60")
+    assert w.bank.balances[3] == 1000 and not view.bets

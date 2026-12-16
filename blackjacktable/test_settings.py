@@ -84,10 +84,14 @@ async def test_group_opens_the_panel_and_version_reports(monkeypatch):
     opened, sent = {}, []
 
     async def fake_open(ctx, cog, specs, *, title, intro=""):
+        assert "1 manual review" in intro and "42" not in intro.split("Bank recovery:")[-1]
         opened.update(title=title, n=len(specs))
 
     monkeypatch.setattr(module, "open_panel", fake_open)
-    await getattr(BlackjackTable.wonderjackset, "callback")(object.__new__(BlackjackTable), "CTX")
+    from blackjacktable.wagers import Wagers
+    cog, group = make(escrow={}, bank_reviews={"test": {"uid": 42}})
+    cog._wagers = Wagers(cog.config, SimpleNamespace())
+    await BlackjackTable.wonderjackset.callback(cog, SimpleNamespace(guild=SimpleNamespace(id=1)))
     assert opened == {"title": "Blackjack table", "n": 4}
 
     class Ctx:

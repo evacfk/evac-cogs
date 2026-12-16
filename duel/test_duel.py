@@ -77,8 +77,10 @@ def make(**guild_values):
     cog._active = set()
     cog._season_lock = asyncio.Lock()
     cog._mm_setup()
+    from duel.wagers import Wagers
     cog.config = FakeConfig(guild_values)
     cog.bot = SimpleNamespace(dispatch=lambda *a: None, get_cog=lambda n: None, guilds=[])
+    cog._wagers = Wagers(cog.config, cog.bot)
     return cog, cog.config.guild(None)
 
 
@@ -612,3 +614,119 @@ async def test_every_pick_screen_carries_the_chart(world):
     for embed in edits:
         assert [f.value for f in embed.fields if f.name == "What beats what"] == [engine.RULE_CHART]
     assert "What beats what" in [f.name for f in w.channel.sent[0].kwargs["embed"].fields]
+
+
+def interrupted_duel(w):
+    w.group.store["escrow"]["old"] = dict(amount=100, taken=[1, 2], bets=[[3, 0, 40]], settling=False)
+    w.cog.bot.get_guild = lambda gid: w.channel.guild
+
+
+@pytest.mark.parametrize("reason", ["absent", "limit"])
+async def test_recovery_retries_only_unpaid_recipient(world, reason):
+    from redbot.core.errors import BalanceTooHigh
+    w = world
+    interrupted_duel(w)
+    if reason == "absent":
+        player = w.players.pop(2)
+    else:
+        async def capped(member, amount):
+            if member.id == 2:
+                raise BalanceTooHigh(member, 1000, "wc")
+            return await w.bank.deposit(member, amount)
+        w.mp.setattr(w.module.bank, "deposit_credits", capped)
+    await w.cog._refund_orphans()
+    assert w.bank.balances == {1: 1100, 2: 1000, 3: 1040, 4: 1000}
+    if reason == "absent":
+        w.players[2] = player
+    else:
+        w.mp.setattr(w.module.bank, "deposit_credits", w.bank.deposit)
+    await asyncio.gather(w.cog._refund_orphans(), w.cog._refund_orphans())
+    assert w.bank.balances == {1: 1100, 2: 1100, 3: 1040, 4: 1000}
+    assert not w.group.store["escrow"]
+
+
+async def test_recovery_interrupted_credit_does_not_repeat_or_lose_later_refunds(world):
+    w = world
+    interrupted_duel(w)
+    async def interrupted(member, amount):
+        await w.bank.deposit(member, amount)
+        if member.id == 2:
+            raise asyncio.CancelledError
+    w.mp.setattr(w.module.bank, "deposit_credits", interrupted)
+    with pytest.raises(asyncio.CancelledError):
+        await w.cog._refund_orphans()
+    w.mp.setattr(w.module.bank, "deposit_credits", w.bank.deposit)
+    await w.cog._refund_orphans()
+    await w.cog._refund_orphans()
+    assert w.bank.balances == {1: 1100, 2: 1100, 3: 1040, 4: 1000}
+    assert len(w.group.store["bank_reviews"]) == 1
+
+
+async def test_recovery_ignores_live_fight(world):
+    w = world
+    w.cog.bot.get_guild = lambda gid: w.channel.guild
+    async def scan(_):
+        await w.cog._refund_orphans()
+    w.mp.setattr(w.module.asyncio, "sleep", scan)
+    w.round.script = win_for_challenger()
+    await fight(w)
+    assert w.bank.balances[1] == 1090 and w.bank.balances[2] == 900
+
+
+async def test_recovery_uncertain_second_debit_is_recorded(world):
+    w = world
+    async def interrupted(member, amount):
+        await w.bank.withdraw(member, amount)
+        if member.id == 2:
+            raise asyncio.CancelledError
+    w.mp.setattr(w.module.bank, "withdraw_credits", interrupted)
+    with pytest.raises(asyncio.CancelledError):
+        await fight(w)
+    assert w.bank.balances[1] == 1000 and w.bank.balances[2] == 900
+    assert w.group.store.get("bank_reviews")
+
+
+async def test_recovery_keeps_legacy_partial_payment_for_review(world):
+    w = world
+    interrupted_duel(w)
+    w.group.store["escrow"]["old"]["settling"] = True
+    await w.cog._refund_orphans()
+    assert set(w.bank.balances.values()) == {1000}
+    assert w.group.store.get("bank_reviews")
+
+
+async def test_recovery_missing_side_winner_gets_payout_not_refund(world):
+    w = world
+    w.cog.bot.get_guild = lambda gid: w.channel.guild
+    class Bets(w.views.BetView):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            self.bets = [(3, 0, 50), (4, 1, 30)]
+    w.mp.setattr(w.module, "BetView", Bets)
+    await w.group.side_bets.set(True)
+    player = w.players.pop(3)
+    w.round.script = win_for_challenger()
+    await fight(w)
+    w.players[3] = player
+    await w.cog._refund_orphans()
+    assert w.bank.balances == {1: 1090, 2: 900, 3: 1079, 4: 1000}
+
+
+async def test_recovery_lost_config_ack_after_refund(world):
+    w = world
+    interrupted_duel(w)
+    original = w.group.escrow.set
+    lost = False
+
+    async def persist(value):
+        nonlocal lost
+        if w.bank.balances[1] == 1100 and not lost:
+            lost = True
+            raise OSError("interrupted Config write")
+        await original(copy.deepcopy(value))
+
+    w.mp.setattr(w.group.escrow, "set", persist)
+    await w.cog._refund_orphans()
+    await w.cog._refund_orphans()
+    assert lost and w.bank.balances == {1: 1100, 2: 1100, 3: 1040, 4: 1000}
+    assert len(w.group.store["bank_reviews"]) == 1

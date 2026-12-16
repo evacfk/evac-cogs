@@ -11,6 +11,9 @@ the in-Discord command prefix moved.
 
 from __future__ import annotations
 
+import asyncio
+import logging
+
 import discord
 from redbot.core import Config, bank, checks, commands
 from redbot.core.bot import Red
@@ -42,7 +45,10 @@ from .embeds import (
 )
 from .settings_panel import PanelError, open_panel
 from .table import Table, TableError
+from .wagers import Wagers
 from .views import ActionView, BettingView, LobbyView, NextRoundView
+
+log = logging.getLogger(__name__)
 
 CONFIG_SCHEMA_VERSION = 1
 
@@ -65,7 +71,11 @@ class RedBankAdapter:
     testable without a bot) -- this is where an ID gets turned back into
     the discord.Member object bank.* actually wants."""
 
-    def __init__(self, guild: discord.Guild, bot=None) -> None:
+    def __init__(self, guild, bot, wagers, channel_id):
+        self.wagers = wagers
+        self.channel_id = channel_id
+        self.key = None
+        self.closed = False
         self.guild = guild
         self.bot = bot
 
@@ -78,9 +88,7 @@ class RedBankAdapter:
     def _member(self, member_id: int) -> discord.Member:
         member = self.guild.get_member(member_id)
         if member is None:
-            # Only realistically happens if someone leaves the guild
-            # mid-round. Not specifically handled beyond surfacing the
-            # error -- caught by the cog's round-level try/except.
+            # A later recovery scan can retry credits once the player returns.
             raise RuntimeError(f"Member {member_id} is no longer in this server.")
         return member
 
@@ -88,10 +96,23 @@ class RedBankAdapter:
         return await bank.can_spend(self._member(member_id), amount)
 
     async def withdraw(self, member_id: int, amount: int) -> None:
-        await bank.withdraw_credits(self._member(member_id), amount)
+        if self.closed:
+            raise TableError("This table has closed.")
+        if self.key is None:
+            self.key = await self.wagers.open(self.guild, self.channel_id)
+        await self.wagers.take(self.guild, self.key, self._member(member_id), amount)
 
-    async def deposit(self, member_id: int, amount: int) -> None:
-        await bank.deposit_credits(self._member(member_id), amount)
+    async def settle_round(self, payouts):
+        if self.closed or self.key is None:
+            raise TableError("This round is no longer active.")
+        if not await self.wagers.finish(self.guild, self.key, payouts):
+            raise TableError("Some payments are pending recovery or staff review.")
+        self.key = None
+
+    async def close(self):
+        self.closed = True
+        if self.key:
+            await self.wagers.finish(self.guild, self.key)
 
     async def get_balance(self, member_id: int) -> int:
         return await bank.get_balance(self._member(member_id))
@@ -108,6 +129,7 @@ class BlackjackTable(commands.Cog):
             self, identifier=0xB1AC4AC7, force_registration=True
         )
         self.config.register_guild(
+            escrow={}, bank_reviews={},
             enabled=True,
             min_bet=10,
             max_bet=1000,
@@ -127,14 +149,43 @@ class BlackjackTable(commands.Cog):
         # what makes "one table per channel/thread" hold.
         self.active_tables: dict[int, Table] = {}
 
-    def cog_unload(self) -> None:
-        # In-memory state, no persistence (accepted risk per the design doc --
-        # this bot restarts rarely enough that it wasn't worth the extra
-        # complexity). A reload/unload mid-round strands any bets already
-        # withdrawn for that round; clearing the dict here at least stops
-        # the channel from being permanently stuck reporting "a table is
-        # already open" after a reload.
+        self._wagers = Wagers(self.config, bot)
+        self._recovery = None
+        self._views = set()
+
+    async def cog_load(self):
+        self._recovery = asyncio.create_task(self._recover_rounds())
+
+    async def _recover_rounds(self):
+        await self.bot.wait_until_red_ready()
+        while True:
+            for guild in self.bot.guilds:
+                try:
+                    await self._wagers.recover(guild)
+                except Exception:
+                    log.exception("Blackjack recovery failed for %s", guild.id)
+            await asyncio.sleep(1800)
+
+    async def cog_unload(self):
+        if self._recovery:
+            self._recovery.cancel()
+        for view in list(self._views):
+            view.stop()
+        await self._wagers.shutdown(self.bot.guilds)
         self.active_tables.clear()
+
+    async def _wait(self, view):
+        self._views.add(view)
+        try:
+            if self._wagers.closed:
+                raise asyncio.CancelledError
+            timeout = await view.wait()
+            if self._wagers.closed:
+                raise asyncio.CancelledError
+            return timeout
+        finally:
+            view.stop()
+            self._views.discard(view)
 
     # ------------------------------------------------------------------
     # Player-facing commands
@@ -170,12 +221,12 @@ class BlackjackTable(commands.Cog):
             await ctx.send("Blackjack is currently disabled on this server.")
             return
 
+        settings = await self.config.guild(ctx.guild).all()
         if ctx.channel.id in self.active_tables:
             await ctx.send("A table is already open in this channel.")
             return
 
-        settings = await self.config.guild(ctx.guild).all()
-        bank_adapter = RedBankAdapter(ctx.guild, ctx.bot)
+        bank_adapter = RedBankAdapter(ctx.guild, ctx.bot, self._wagers, ctx.channel.id)
         table = Table(
             guild_id=ctx.guild.id,
             channel_id=ctx.channel.id,
@@ -189,19 +240,18 @@ class BlackjackTable(commands.Cog):
         table.add_seat(ctx.author.id, ctx.author.display_name)  # host sits down automatically
 
         self.active_tables[ctx.channel.id] = table
-        message = await ctx.send(embed=render_lobby_embed(table))
-
         try:
+            message = await ctx.send(embed=render_lobby_embed(table))
             await self._run_table_session(ctx, message, table, bank_adapter, settings)
         except Exception:
-            await ctx.send(
-                "Something went wrong running that table -- it's closed now. "
-                "Any bets already withdrawn for the round in progress were NOT "
-                "automatically refunded (see the design doc's restart-durability note)."
-            )
+            await ctx.send("Table closed unexpectedly. Unfinished hands go to wager recovery. "
+                           "Payments already in progress are checked separately.")
             raise
         finally:
-            self.active_tables.pop(ctx.channel.id, None)
+            try:
+                await bank_adapter.close()
+            finally:
+                self.active_tables.pop(ctx.channel.id, None)
 
     async def _run_table_session(
         self,
@@ -228,7 +278,7 @@ class BlackjackTable(commands.Cog):
         """
         lobby_view = LobbyView(table, timeout=settings["lobby_timeout"])
         await message.edit(embed=render_lobby_embed(table), view=lobby_view)
-        await lobby_view.wait()
+        await self._wait(lobby_view)
 
         if not table.can_start():
             await message.edit(
@@ -243,7 +293,7 @@ class BlackjackTable(commands.Cog):
             await message.edit(
                 embed=await render_betting_embed(table, bank_adapter), view=betting_view
             )
-            await betting_view.wait()
+            await self._wait(betting_view)
 
             table.drop_unbet_seats()
             if not table.seats:
@@ -264,7 +314,11 @@ class BlackjackTable(commands.Cog):
                 seat = table.current_seat()
                 action_view = ActionView(table, timeout=settings["turn_timeout"])
                 await message.edit(embed=render_hand_embed(table), view=action_view)
-                timed_out = await action_view.wait()
+                timed_out = await self._wait(action_view)
+                # A Discord timeout can fire while a double or settlement is awaiting the bank.
+                async with action_view.lock:
+                    if action_view.error:
+                        raise action_view.error
                 if timed_out and table.state == "player_turns" and table.current_seat() is seat:
                     # AFK player: forced stand rather than freezing the whole
                     # table (locked decision #7).
@@ -274,7 +328,7 @@ class BlackjackTable(commands.Cog):
             results_embed = await render_results_embed(table, bank_adapter)
             next_view = NextRoundView(table, timeout=settings["lobby_timeout"])
             await message.edit(embed=results_embed, view=next_view)
-            timed_out = await next_view.wait()
+            timed_out = await self._wait(next_view)
 
             if timed_out:
                 await message.edit(
@@ -367,7 +421,8 @@ class BlackjackTable(commands.Cog):
     @checks.admin_or_permissions(manage_guild=True)
     async def wonderjackset(self, ctx: commands.Context) -> None:
         """Open the blackjack table settings panel."""
-        await open_panel(ctx, self, panel_specs.build_specs(), title="Blackjack table", intro=panel_specs.INTRO)
+        intro = panel_specs.INTRO + await self._wagers.status(ctx.guild)
+        await open_panel(ctx, self, panel_specs.build_specs(), title="Blackjack table", intro=intro)
 
     @wonderjackset.command(name="version")
     async def wonderjackset_version(self, ctx: commands.Context) -> None:

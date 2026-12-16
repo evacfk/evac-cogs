@@ -250,11 +250,10 @@ class BetView(discord.ui.View):
             if not await bank.can_spend(who, amount):
                 return await interaction.response.send_message("You can't cover that.", ephemeral=True)
             try:
-                await bank.withdraw_credits(who, amount)
+                await self.cog._wagers.take(self.guild, self.key, who, amount, side=side)
             except ValueError:
                 return await interaction.response.send_message("Couldn't take the bet.", ephemeral=True)
             self.bets.append((who.id, side, amount))
-            await self.cog._escrow_bet(self.guild, self.key, who.id, side, amount)
         currency = await bank.get_currency_name(self.guild)
         await interaction.response.send_message(
             f"Bet placed: {humanize_number(amount)} {currency} on {self.fighters[side].display_name}.", ephemeral=True)
