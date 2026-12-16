@@ -19,7 +19,7 @@ from .settings_panel import PanelError, open_panel
 
 log = logging.getLogger("red.evac-cogs.gamble")
 
-COG_VERSION = "1.9.0"
+COG_VERSION = "1.10.0"
 
 # The pixel canvas (canvas_*.py) is built into this cog: no commands of its own. Members open it from the
 # hub's "More…" dropdown (a "canvas" mode entry, handled here instead of resolving a command); mods use
@@ -523,6 +523,9 @@ class GambleThreads(commands.Cog):
             "banner_day": None,
             # hub usage: {"since": iso date, "keys": {key: {"n": clicks, "users": [user ids]}}}
             "hub_taps": {},
+            # Button-only commands: typed outside the hub they get a nudge to the hub button instead of running.
+            # The hub's own buttons still run them. Qualified command names.
+            "hub_only": ["payday", "card daily"],
         }
         self.config.register_guild(**default_guild)
         self._bg_tasks: set = set()
@@ -530,6 +533,8 @@ class GambleThreads(commands.Cog):
         self._canvas_retry: dict = {}    # guild id -> unix time before which the weekly post isn't retried
         self._canvas_live_retry: dict = {}   # guild id -> unix time before which the live message isn't retried
         self._tap_lock = asyncio.Lock()
+        self._hub_msg_ids: set = set()   # ids of the synthetic messages the hub is invoking right now
+        self._nudged: dict = {}          # (user id, command) -> unix time of the last nudge
         self._cleanup_task = self.bot.loop.create_task(self._cleanup_loop())
 
     async def cog_load(self):
@@ -543,10 +548,12 @@ class GambleThreads(commands.Cog):
             routing = {k: {"label": k, "emoji": None} for k in ("gamble",) + hub_card.FLAGSHIP_ROW}
             self.bot.add_view(hub_card.CasinoCard(self, routing, True, FLAGSHIP_KEYS, QUESTS_CUSTOM_ID, banner=False))
         self.bot.add_view(CloseTableView(self))
+        self.bot.add_check(self._hub_only_check)
         self.bot.add_view(canvas_ui.LiveView(self))
         self._seed_task = self.bot.loop.create_task(self._seed_flagship_games())
 
     def cog_unload(self):
+        self.bot.remove_check(self._hub_only_check)
         self._cleanup_task.cancel()
         seed_task = getattr(self, "_seed_task", None)
         if seed_task is not None:
@@ -1176,7 +1183,7 @@ class GambleThreads(commands.Cog):
                 except Exception:
                     notify_target = None
 
-        await self.bot.invoke(ctx)
+        await self._invoke_from_hub(ctx)
 
         if notify_target is not None:
             try:
@@ -1273,7 +1280,7 @@ class GambleThreads(commands.Cog):
             return await interaction.followup.send(content, **kwargs)
 
         ctx.reply_privately = reply_privately
-        await self.bot.invoke(ctx)
+        await self._invoke_from_hub(ctx)
         if not private["used"]:
             await interaction.followup.send(f"Done — head to {channel.mention}.", ephemeral=True)
 
@@ -1321,7 +1328,7 @@ class GambleThreads(commands.Cog):
                 "directly in this thread."
             )
             return
-        await self.bot.invoke(ctx)
+        await self._invoke_from_hub(ctx)
 
     async def show_active_sessions(self, interaction: discord.Interaction):
         """Lists every currently-open gambling table — shared (e.g. the
@@ -1525,6 +1532,94 @@ class GambleThreads(commands.Cog):
         if error:
             log.warning("gamble: daily banner rotation failed: %s", error)
             await conf.banner_day.set(today)   # try again tomorrow, not every minute
+
+    # ---------- button-only commands ----------
+
+    async def _invoke_from_hub(self, ctx: commands.Context) -> None:
+        """bot.invoke() for a hub click, marked so the button-only check lets it through."""
+        ids = getattr(self, "_hub_msg_ids", None)
+        if ids is None:
+            ids = self._hub_msg_ids = set()
+        ids.add(ctx.message.id)
+        try:
+            await self.bot.invoke(ctx)
+        finally:
+            ids.discard(ctx.message.id)
+
+    async def _hub_only_check(self, ctx: commands.Context) -> bool:
+        """Global check. A button-only command (`hub_only`) typed anywhere but the hub channel or its tables is
+        refused, and the member gets a short reply pointing at the hub button. Runs before Red's permission
+        rules, so the nudge shows even where those rules deny the command. Never raises: a broken check must not
+        block every command on the bot."""
+        try:
+            command = ctx.command
+            if ctx.guild is None or command is None or ctx.message.id in getattr(self, "_hub_msg_ids", ()):
+                return True
+            names = await self.config.guild(ctx.guild).hub_only()
+            if command.qualified_name not in names:
+                return True
+            hub_id = await self.config.guild(ctx.guild).bot_channel_id()
+            channel = ctx.channel
+            if hub_id and (getattr(channel, "id", None) == hub_id or getattr(channel, "parent_id", None) == hub_id):
+                return True
+            # can_run also runs for help listings: only nudge when this command is the one actually typed.
+            if ctx.invoked_with in (command.name, *command.aliases):
+                await self._nudge_to_hub(ctx, command.qualified_name)
+            return False
+        except Exception:
+            log.exception("gamble: button-only check failed; letting the command run")
+            return True
+
+    async def _nudge_to_hub(self, ctx: commands.Context, name: str) -> None:
+        self._count_tap(ctx.guild, f"typed:{name}", ctx.author.id)
+        nudged = getattr(self, "_nudged", None)
+        if nudged is None:
+            nudged = self._nudged = {}
+        key, now = (ctx.author.id, name), time.time()
+        if now - nudged.get(key, 0) < 60:   # one nudge a minute per member and command
+            return
+        nudged[key] = now
+        conf = self.config.guild(ctx.guild)
+        games = await conf.games()
+        entry = next((g for g in games.values() if str(g.get("command", "")).lower() == name), None)
+        label = f"{entry.get('emoji', '')} **{entry['label']}**".strip() if entry else f"`{name}`"
+        hub_id, message_id = await conf.bot_channel_id(), await conf.hub_message_id()
+        view = None
+        if hub_id and message_id:
+            view = discord.ui.View()
+            view.add_item(discord.ui.Button(
+                label="Go to the casino", emoji="\U0001F3B0", style=discord.ButtonStyle.link,
+                url=f"https://discord.com/channels/{ctx.guild.id}/{hub_id}/{message_id}"))
+        where = f"<#{hub_id}>" if hub_id else "the casino"
+        try:
+            await ctx.reply(f"{label} is a button now: tap it in {where}.", view=view,
+                            mention_author=False, delete_after=30)
+        except discord.HTTPException:
+            pass
+
+    async def _apply_hub_only(self, guild, member, values) -> str:
+        raw = str((values or {}).get("names", ""))
+        games = await self.config.guild(guild).games()
+        on_hub = {str(g.get("command", "")).lower() for g in games.values() if g.get("command")}
+        names, problems = [], []
+        for line in raw.replace(",", "\n").splitlines():
+            text = line.strip().lstrip(".").lower()
+            if not text:
+                continue
+            command = self.bot.get_command(text)
+            if command is None:
+                problems.append(f"`{text}` isn't a command")
+            elif command.qualified_name.lower() not in on_hub:
+                problems.append(f"`{text}` has no hub button, so members couldn't use it at all")
+            elif command.qualified_name not in names:
+                names.append(command.qualified_name)
+        if problems:
+            raise PanelError("Nothing saved: " + "; ".join(problems) + ".")
+        await self.config.guild(guild).hub_only.set(names)
+        if not names:
+            return "No button-only commands: every hub command can be typed anywhere again."
+        return ("Button-only: " + ", ".join(f"`.{n}`" for n in names) +
+                ". Typed outside the casino, they point members to the button instead of running.")
 
     # ---------- hub usage counts ----------
 
@@ -2157,6 +2252,8 @@ class GambleThreads(commands.Cog):
             )
         lines.append(f"Active Tables · {self._tap_text(taps, 'active')}")
         lines.append(f"Daily Quests · {self._tap_text(taps, 'quests')}")
+        for name in await self.config.guild(ctx.guild).hub_only():
+            lines.append(f"Typed `.{name}` instead (pointed to the button) · {self._tap_text(taps, 'typed:' + name)}")
         lines.append(f"-# Clicks counted since {taps.get('since') or 'the first click'} (Pacific).")
         for page in pagify("\n".join(lines)):
             await ctx.send(page)

@@ -11,11 +11,11 @@ Use it to answer "does a cog already cover this?" and "what depends on this cog?
 - **afterdark** 1.9.1: Gated Rabbit Hole access: permanent rabbit button + invitations, interest opt-ins, inactivity cleanup, exclude list.
 - **blackjacktable** 1.1.2: Multiplayer blackjack table (.wonderjack)
 - **bumpreward** 1.1.0: Currency rewards, streaks, auto reminders and a daily board for Disboard bumps.
-- **cardcollect** 2.26.0: Ambient anime-character card collecting: pick the card you want from each drop and the draw decides.
+- **cardcollect** 2.26.1: Ambient anime-character card collecting: pick the card you want from each drop and the draw decides.
 - **celebrations** 1.2.1: Birthdays (hoisted role, wondercoin gift, posts), join-anniversary shout-outs and year club roles.
-- **dailyquests** 1.3.0: Daily quests with streak badges, XP and weekly prizes
+- **dailyquests** 1.3.1: Daily quests with streak badges, XP and weekly prizes
 - **duel** 2.0.1: 1v1 best-of-3 wagered duels with moves, side bets and a ladder
-- **gamble** 1.9.0: Per-user gambling threads plus the Wondercasino hub menu.
+- **gamble** 1.10.0: Per-user gambling threads plus the Wondercasino hub menu.
 - **hungergames** 1.4.1: A weekly Hunger Games: Reaping, training challenges, live arena broadcasts and Wondercoin sponsorship.
 - **lurker** 2.7.0: Auto-hide inactive members behind a Lurker role.
 - **minigamehub** 1.7.0: Unified, config-driven minigame spawner (pet/mathdrop/hunt/lootdrop).
@@ -27,7 +27,7 @@ Use it to answer "does a cog already cover this?" and "what depends on this cog?
 - **tgfeed** tg-v4: Telegram forum group photos/videos -> Discord channels, media only, read-only and throttled.
 - **verdict** 1.7.2: A daily crowd question (pick, then guess the crowd) and Acrophobia, a quick acronym game once a day.
 - **wonderevents** 1.4.2: Movie and game nights: RSVP buttons, Discord scheduled events, votes, reminders and attendance.
-- **wonderland** 1.11.8: The Wonderland guidebook: .wld command guide, server map and mod cheat sheet, plus the intro form and member stats.
+- **wonderland** 1.11.9: The Wonderland guidebook: .wld command guide, server map and mod cheat sheet, plus the intro form and member stats.
 - **wonderpet** 1.3.3: One server pet raised together in #cuddle: daily free care, coin treats, weekly top carers, evolution.
 
 ## Cogs
@@ -58,7 +58,7 @@ Needs: no extra pip packages · Config scopes: guild, member
 Data: Stores per-member bump counts, streak and last bump date.
 
 ### cardcollect
-v2.26.0 · CardCollect · 8608 lines · 392 tests
+v2.26.1 · CardCollect · 8608 lines · 392 tests
 Commands:
 - `.card|cards`: addcard, daily, diagnostics, find, give, grant, importseries, leaderboard, sell, settings, showcase{add, remove}, trade
 Links: called by dailyquests, duel, minigamehub, wonderland
@@ -76,7 +76,7 @@ Needs: no extra pip packages · Config scopes: guild, member
 Data: This cog stores each member's birthday (month, day and, only if they provide it, year) and the date they were last celebrated.
 
 ### dailyquests
-v1.3.0 · DailyQuests · 2028 lines · 84 tests
+v1.3.1 · DailyQuests · 2028 lines · 84 tests
 Commands:
 - `.dailyquests`: version
 Links: calls cardcollect, gamble, lurker; optional/external Economy, ExtendedEconomy, Heist, LevelUp; called by gamble, wonderland
@@ -92,7 +92,7 @@ Links: calls cardcollect; called by wonderland
 Needs: no extra pip packages · Config scopes: guild, member
 
 ### gamble
-v1.9.0 · GambleThreads · 3798 lines · 150 tests
+v1.10.0 · GambleThreads · 3906 lines · 156 tests
 Commands:
 - `.gamblehub`: addgame, addmodalgame, banners, canvas, listgames, lockdown, notifyrecipient, removegame, setup
 - `.gambleset`: settings, version
@@ -191,7 +191,7 @@ Needs: no extra pip packages · Config scopes: guild, member
 Data: This cog stores, per event, the user IDs of members who RSVP'd and how many minutes each member spent in voice while the event ran, plus a staff member's chosen timezone…
 
 ### wonderland
-v1.11.8 · IntroCleanup, IntroForm, MyStats, Wonderland · 3849 lines · 275 tests
+v1.11.9 · IntroCleanup, IntroForm, MyStats, Wonderland · 3849 lines · 275 tests
 Commands:
 - `.introcleanup|ic`: settings, sweep
 - `.introform`: panel, prune, settings

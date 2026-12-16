@@ -924,7 +924,7 @@ async def test_start_page_links_the_first_three_channels(mod):
     text = cog.render("start", guild, False, member=types.SimpleNamespace(id=5)).description
     assert "<#1>" in text and "<#2>" in text and "<#3>" in text
     assert text.index("<#1>") < text.index("<#2>") < text.index("<#3>")
-    assert "`.card daily`" in text and ".birthday" not in text and "{#" not in text
+    assert "`Daily Cards`" in text and "`.card daily`" not in text and ".birthday" not in text and "{#" not in text
     assert "`.payday`" not in text and "**Payday**" in text
 
 

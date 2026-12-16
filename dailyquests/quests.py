@@ -70,7 +70,7 @@ class Quest:
 QUESTS = (
     Quest("verdict", "Answer today's Verdict", "Tap your answer, then your guess, on today's Verdict question.", HOOK),
     Quest("pet", "Take care of the pet", "Tap Feed, Play or Clean on the pet's card. Any one counts, and it's free once a day.", HOOK),
-    Quest("card", "Pull your daily card", "Tap **Daily Cards** in {#wondercasino}, or type `.card daily`.", HOOK),
+    Quest("card", "Pull your daily card", "Tap **Daily Cards** in {#wondercasino}.", HOOK),
     Quest("pick", "Pick a card from a drop", "Tap a card on a drop when one appears. Picking is free.", HOOK),
     Quest("puzzle", "Claim a puzzle piece", "React 🧩 on a new piece when one drops.", HOOK),
     Quest("minigame", "Win a minigame in {#cuddle}", "Be first to a drop, a math question or a hunt when one pops up.",

@@ -315,3 +315,105 @@ async def test_clicks_are_counted_per_entry_with_distinct_members(tmp_path):
     assert keys["payday"] == {"n": 3, "users": [1, 2]} and keys["active"]["n"] == 1
     assert cog._tap_text(group.hub_taps.data, "payday") == "3 clicks by 2"
     assert cog._tap_text(group.hub_taps.data, "canvas") == "0 clicks"
+
+
+# --------------------------------------------------------------------- button-only commands
+
+from gamble.settings_panel import PanelError
+
+HUB, BOTCMDS = 1530348323330986005, 1546909458582474772
+
+
+def only_cog(tmp_path, names=("payday", "card daily")):
+    cog, group, _ = make(tmp_path, message_id=555)
+    group.hub_only, group.bot_channel_id = Val(list(names)), Val(HUB)
+    cog._tap_lock, cog._bg_tasks, cog._hub_msg_ids, cog._nudged = asyncio.Lock(), set(), set(), {}
+    return cog, group
+
+
+def ctx_for(qualified, channel=BOTCMDS, parent=None, invoked_with=None, mid=1, user=7):
+    replies = []
+
+    async def reply(content, **kw):
+        replies.append((content, kw))
+
+    name = qualified.split()[-1]
+    return SimpleNamespace(
+        guild=SimpleNamespace(id=93284396739604480),
+        command=SimpleNamespace(qualified_name=qualified, name=name, aliases=[]),
+        message=SimpleNamespace(id=mid), channel=SimpleNamespace(id=channel, parent_id=parent),
+        invoked_with=invoked_with or name, author=SimpleNamespace(id=user), reply=reply), replies
+
+
+@pytest.mark.asyncio
+async def test_typed_button_only_command_is_refused_with_a_link_to_the_hub(tmp_path):
+    cog, group = only_cog(tmp_path)
+    ctx, replies = ctx_for("card daily")
+    assert await cog._hub_only_check(ctx) is False
+    content, kw = replies[0]
+    assert "Daily Cards" in content and f"<#{HUB}>" in content and kw["delete_after"] == 30
+    url = kw["view"].children[0].url
+    assert url == f"https://discord.com/channels/93284396739604480/{HUB}/555"
+    await asyncio.gather(*list(cog._bg_tasks))
+    assert group.hub_taps.data["keys"]["typed:card daily"] == {"n": 1, "users": [7]}
+
+
+@pytest.mark.asyncio
+async def test_hub_clicks_the_hub_channel_and_its_tables_still_run_it(tmp_path):
+    cog, _ = only_cog(tmp_path)
+    cog._hub_msg_ids.add(42)
+    assert await cog._hub_only_check(ctx_for("card daily", mid=42)[0]) is True        # the hub's own click
+    assert await cog._hub_only_check(ctx_for("payday", channel=HUB)[0]) is True
+    assert await cog._hub_only_check(ctx_for("payday", channel=900, parent=HUB)[0]) is True   # a table thread
+    assert await cog._hub_only_check(ctx_for("card")[0]) is True                       # not on the list
+
+
+@pytest.mark.asyncio
+async def test_help_listings_hide_it_without_nudging_and_nudges_are_rate_limited(tmp_path):
+    cog, group = only_cog(tmp_path)
+    ctx, replies = ctx_for("payday", invoked_with="help")
+    assert await cog._hub_only_check(ctx) is False and not replies
+    ctx, replies = ctx_for("payday")
+    await cog._hub_only_check(ctx)
+    await cog._hub_only_check(ctx)
+    assert len(replies) == 1
+    await asyncio.gather(*list(cog._bg_tasks))
+    assert group.hub_taps.data["keys"]["typed:payday"]["n"] == 2
+
+
+@pytest.mark.asyncio
+async def test_a_broken_check_lets_commands_run(tmp_path):
+    cog, group = only_cog(tmp_path)
+    group.hub_only = None                                                           # config blows up
+    assert await cog._hub_only_check(ctx_for("payday")[0]) is True
+
+
+@pytest.mark.asyncio
+async def test_hub_invocations_are_marked_only_while_they_run(tmp_path):
+    cog, _ = only_cog(tmp_path)
+    seen = []
+
+    async def invoke(ctx):
+        seen.append(ctx.message.id in cog._hub_msg_ids)
+        raise RuntimeError("command blew up")
+
+    cog.bot = SimpleNamespace(invoke=invoke)
+    with pytest.raises(RuntimeError):
+        await cog._invoke_from_hub(SimpleNamespace(message=SimpleNamespace(id=9)))
+    assert seen == [True] and 9 not in cog._hub_msg_ids
+
+
+@pytest.mark.asyncio
+async def test_only_commands_with_a_hub_button_can_be_made_button_only(tmp_path):
+    cog, group = only_cog(tmp_path)
+    known = {"payday": "payday", "card daily": "card daily", "fish": "fish"}
+    cog.bot = SimpleNamespace(get_command=lambda t: SimpleNamespace(qualified_name=known[t]) if t in known else None)
+    with pytest.raises(PanelError, match="no hub button"):
+        await cog._apply_hub_only(None, None, {"names": ".payday\nfish"})
+    with pytest.raises(PanelError, match="isn't a command"):
+        await cog._apply_hub_only(None, None, {"names": "nope"})
+    assert group.hub_only.data == ["payday", "card daily"]                          # nothing saved
+    await cog._apply_hub_only(None, None, {"names": ".Card Daily, payday"})
+    assert group.hub_only.data == ["card daily", "payday"]
+    assert "every hub command" in await cog._apply_hub_only(None, None, {"names": ""})
+    assert group.hub_only.data == []

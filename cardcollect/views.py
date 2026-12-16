@@ -476,7 +476,7 @@ class CollectionView(_InvokerView):
                 payload["embed"] = discord.Embed(
                     title=f"{whose} collection",
                     description=(
-                        "No cards yet. Watch for drops, or try `.card daily`."
+                        "No cards yet. Watch for drops, or tap **Daily Cards** in <#1530348323330986005>."
                         if self.own
                         else f"{self.target.display_name} hasn't collected any cards yet."
                     ),
@@ -1511,7 +1511,7 @@ class PackView(_InvokerView):
     """The "Open today's pack" button under a `.card daily` reply. Pressing it
     asks for a private confirmation first, since it spends wondercoin."""
 
-    reject_text = "That's someone else's pack. Run `.card daily` for your own."
+    reject_text = "That's someone else's pack. Tap **Daily Cards** in <#1530348323330986005> for your own."
 
     def __init__(self, cog, member, price: int, reveal_channel=None, extra: bool = False):
         super().__init__(member.id, 600)

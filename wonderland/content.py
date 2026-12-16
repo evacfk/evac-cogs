@@ -49,7 +49,7 @@ class Section:
 PAGES = (
     Page("start", "🌱", "Start here", "New here? Do these first. Nothing is required.", (
         Entry(".birthday set <date>", "add your birthday", requires=("birthday set",)),
-        Entry(".card daily", "a free card, once a day (or tap Daily Cards in #wondercasino)", requires=("card daily",)),
+        Entry("Daily Cards", "a free card, once a day: tap the Daily Cards button in #wondercasino", requires=("card daily",)),
         Entry(".wld search <word>", "find any command by what it does"),
     ), body="**1.** Introduce yourself in {#intro}\n**2.** Pick your roles in {#role-select}\n**3.** Say hi in {#cuddle}\n\n"
             "**Your daily loop** (buttons in {#wondercasino}, new every midnight Pacific)\n"
@@ -87,7 +87,7 @@ PAGES = (
     Page("games", "🎮", "Games & Activities", "Things to do when you want to play.", (
         Entry(".fish", "go fishing", requires=("fish",)),
         Entry(".fishinfo [@user]", "your catches and fishing stats", requires=("fishinfo",)),
-        Entry(".card daily", "your free card for today, plus today's pack to open or gift, then up to 3 extra packs at 100,000 (legendary guaranteed by your 20th pack without one) (also the Daily Cards button in #wondercasino)", requires=("card daily",)),
+        Entry("Daily Cards", "the button in #wondercasino: your free card for today, plus today's pack to open or gift, then up to 3 extra packs at 100,000 (legendary guaranteed by your 20th pack without one)", requires=("card daily",)),
         Entry(".card", "your collection, score, series sets and wishlist. Want a ping when a card drops? Press the 🔔 button under any drop",
               requires=("card",)),
         Entry(".card find <name>", "search the pool with pictures (List view button for text): open a card to wishlist it, upgrade it to Holo/Prismatic, see who has a spare",

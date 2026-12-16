@@ -43,6 +43,10 @@ async def _timeouts_get(cog, guild):
     return {"personal": await conf.timeout_minutes(), "shared": await conf.shared_timeout_minutes()}
 
 
+async def _hub_only_get(cog, guild):
+    return await cog.config.guild(guild).hub_only()
+
+
 async def _style_get(cog, guild):
     return await cog.config.guild(guild).hub_style()
 
@@ -61,6 +65,13 @@ def build_specs():
              fmt=lambda v, g: {"card": "card with a rotating banner", "classic": "classic embed and buttons"}.get(v, "?"),
              choices=(("Card with a rotating banner", "card"), ("Classic embed and buttons", "classic")),
              help="Switches the hub message straight away. Banners: attach images to `.gamblehub banners`."),
+        Spec("hub_only", "Button-only commands", "Hub", "modal", get=_hub_only_get, apply=_apply("_apply_hub_only"),
+             fmt=lambda v, g: ", ".join(f"`.{n}`" for n in v) if v else "none",
+             button="Edit…",
+             help="Typed outside the casino, these point the member to the hub button instead of running. "
+                  "The buttons still work. Only commands that have a hub button.",
+             fields=(Field("names", "Commands, one per line (blank = none)", value=lambda v: "\n".join(v or []),
+                           style="long", required=False, max_length=500),)),
         Spec("timeouts", "Thread timeouts", "Hub", "modal", get=_timeouts_get, apply=_apply("_apply_timeouts"),
              fmt=lambda v, g: f"personal {v['personal']} min · shared {v['shared']} min of inactivity" if v else "?",
              button="Edit…",
