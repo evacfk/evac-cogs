@@ -282,7 +282,7 @@ class FakeGuild:
     async def fetch_channel(self, cid):
         import discord
         if cid not in self.channels:
-            raise discord.NotFound("gone")
+            raise discord.NotFound(types.SimpleNamespace(status=404, reason="Not Found"), "gone")
         return self.channels[cid]
 
 

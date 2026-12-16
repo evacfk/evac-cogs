@@ -1,7 +1,7 @@
 """Config defaults and lookup tables for hungergames. No discord/redbot imports here."""
 from zoneinfo import ZoneInfo
 
-COG_VERSION = "1.4.1"
+COG_VERSION = "1.5.0"
 CONFIG_IDENTIFIER = 0x48474D31
 HOME_TZ = ZoneInfo("America/Los_Angeles")
 
@@ -174,6 +174,7 @@ DEFAULT_GUILD = {
     "last_crown": {},                 # the pinned Victor card of the last real edition ({channel, message}); unpinned at the next Reaping
     "last_templates": [],
     "hall": [],                       # past victors
+    "bank_reviews": [],               # uncertain transfers, never replayed automatically
     "reports": [],                    # usage counts per finished edition (newest last, capped)
 }
 DEFAULT_MEMBER = {

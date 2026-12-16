@@ -212,8 +212,9 @@ class ConfirmView(discord.ui.View):
 class ShopView(discord.ui.View):
     """Pick a tribute, then an item, then Buy."""
 
-    def __init__(self, cog, owner_id: int, tributes: list, items: list, tribute: str | None, item: str | None):
+    def __init__(self, cog, owner_id: int, tributes: list, items: list, tribute: str | None, item: str | None, quote):
         super().__init__(timeout=180)
+        self.quote = quote
         self.cog, self.owner_id, self.tribute, self.item = cog, owner_id, tribute, item
         t_opts = [discord.SelectOption(label=name[:100], value=uid, description=desc[:100], default=uid == tribute)
                   for uid, name, desc in tributes[:25]]
@@ -248,7 +249,7 @@ class ShopView(discord.ui.View):
 
     async def _buy(self, interaction):
         if await self._guard(interaction):
-            await self.cog.buy(interaction, self.tribute, self.item)
+            await self.cog.buy(interaction, self.tribute, self.item, quote=self.quote)
 
 
 class PlayerView(discord.ui.View):

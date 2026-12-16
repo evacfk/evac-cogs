@@ -778,3 +778,188 @@ async def test_training_reminder_pings_only_unfinished_tributes_once(mod):
     assert len(reminders(part_tid)) == 1 and "Interview" in reminders(part_tid)[0]
     from hungergames.constants import CHALLENGE_LABEL
     assert CHALLENGE_LABEL["agility"][0] not in reminders(part_tid)[0]
+
+
+async def shop_world(mod):
+    cog, guild, people, _ = world(mod, members=20)
+    await enable(cog, guild)
+    await full_week_to_scores(cog, guild, people)
+    await cog._tick(guild, now=SUNDAY + 38 * H)
+    await cog._tick(guild, now=SUNDAY + 50 * H)
+    cog._now = lambda: SUNDAY + 51 * H
+    ed = await cog.config.guild(guild).current()
+    sponsor = next(p for p in people if str(p.id) not in ed["roster"])
+    mod._bank.balances[sponsor.id] = 5000
+    return cog, guild, sponsor, next(iter(ed["roster"]))
+
+
+def restart(mod, cog):
+    new = mod.HungerGames(cog.bot)
+    new.config, new._now = cog.config, cog._now
+    return new
+
+
+@pytest.mark.parametrize("change", ["midnight", "settings"])
+async def test_shop_quote_must_match_confirmation(mod, change):
+    cog, guild, sponsor, uid = await shop_world(mod)
+    midnight = datetime(2026, 11, 25, tzinfo=HOME_TZ).timestamp()
+    cog._now = lambda: midnight - 1
+    selection = tk.FakeInteraction(guild, sponsor)
+    await cog.render_shop(selection, uid, "water")
+    old = selection.response.edits[-1]["view"]
+    if change == "midnight":
+        cog._now = lambda: midnight + 1
+    else:
+        async with cog.config.guild(guild).prices() as prices:
+            prices["water"] = 2100
+    click = tk.FakeInteraction(guild, sponsor)
+    await old._buy(click)
+    assert not mod._bank.withdrawals
+    assert any("price" in text.lower() for text in click.texts())
+    fresh = tk.FakeInteraction(guild, sponsor)
+    await cog.render_shop(fresh, uid, "water")
+    await fresh.response.edits[-1]["view"]._buy(tk.FakeInteraction(guild, sponsor))
+    assert mod._bank.withdrawals == [(sponsor.id, 1700 if change == "midnight" else 2100)]
+
+
+def interrupt_write(monkeypatch, key):
+    original = tk._Val.set
+    async def fail_once(self, value):
+        await original(self, value)
+        if self.key == key:
+            monkeypatch.setattr(tk._Val, "set", original)
+            raise RuntimeError("power loss")
+    monkeypatch.setattr(tk._Val, "set", fail_once)
+
+
+async def test_interrupted_purchase_replays_delivery_once(mod, monkeypatch):
+    cog, guild, sponsor, uid = await shop_world(mod)
+    interrupt_write(monkeypatch, "items_sent")
+    with pytest.raises(RuntimeError, match="power loss"):
+        await cog.buy(tk.FakeInteraction(guild, sponsor), uid, "water")
+    cog = restart(mod, cog)
+    for _ in range(2):
+        await cog._tick(guild)
+    ed = await cog.config.guild(guild).current()
+    assert len(ed["ledger"]) == 1 and ed["roster"][uid]["parachutes"] == 1
+    assert mod._bank.withdrawals == [(sponsor.id, 1500)]
+    assert await cog.config.member(sponsor).items_sent() == 1
+    assert await cog.config.member(sponsor).coins_spent() == 1500
+    assert len([e for e in cog.bot.dispatched if e[0] == "wonderland_quest"]) == 1
+
+
+async def test_uncertain_debit_blocks_second_charge(mod, monkeypatch):
+    import asyncio
+    cog, guild, sponsor, uid = await shop_world(mod)
+    withdraw = mod._bank.withdraw_credits
+    async def crash(*args):
+        await withdraw(*args)
+        raise asyncio.CancelledError()
+    with monkeypatch.context() as patch:
+        patch.setattr(mod._bank, "withdraw_credits", crash)
+        with pytest.raises(asyncio.CancelledError):
+            await cog.buy(tk.FakeInteraction(guild, sponsor), uid, "water")
+    cog = restart(mod, cog)
+    await cog._tick(guild)
+    await cog.buy(tk.FakeInteraction(guild, sponsor), uid, "water")
+    assert len(mod._bank.withdrawals) == 1
+    assert not (await cog.config.guild(guild).current())["ledger"]
+    assert "1,500" in await cog._act_report(guild, sponsor, None)
+
+
+async def finale_world(mod, monkeypatch):
+    monkeypatch.setattr(mod, "arena_art", None)
+    cog, guild, _, uid = await shop_world(mod)
+    ed = await cog.config.guild(guild).current()
+    ed.update(victor=uid, step=len(ed["schedule"]), broadcast={
+        "queue": [{"t": "victor", "uid": uid}], "pos": 0, "next_ts": 0})
+    ed["roster"][uid]["kills"] = 2
+    await cog.config.guild(guild).current.set(ed)
+    return cog, guild, int(uid)
+
+
+@pytest.mark.parametrize("stage", ["before_crown", "wins", "hall", "reports", "last_tributes"])
+async def test_interrupted_finale_recovers_once(mod, monkeypatch, stage):
+    cog, guild, winner = await finale_world(mod, monkeypatch)
+    if stage == "before_crown":
+        async def fail(*args):
+            raise RuntimeError("power loss")
+        monkeypatch.setattr(cog, "_crown", fail)
+    else:
+        interrupt_write(monkeypatch, stage)
+    with pytest.raises(RuntimeError, match="power loss"):
+        await cog._tick(guild)
+    cog = restart(mod, cog)
+    await cog._tick(guild)
+    await cog._tick(guild)
+    conf = cog.config.guild(guild)
+    assert not await conf.current()
+    assert len(await conf.hall()) == len(await conf.reports()) == 1
+    assert mod._bank.deposits == [(winner, 10000)]
+    member = cog.config.member_from_ids(guild.id, winner)
+    assert await member.wins() == 1 and await member.kills() == 2
+    assert sum("is the Victor of" in msg for msg in texts(ch(guild))) == 1
+    await cog._tick(guild, now=SUNDAY + 7 * 24 * H)
+    assert (await conf.current())["edition"] == 2
+
+
+async def test_uncertain_prize_never_repaid(mod, monkeypatch):
+    import asyncio
+    cog, guild, winner = await finale_world(mod, monkeypatch)
+    deposit = mod._bank.deposit_credits
+    async def crash(*args):
+        await deposit(*args)
+        raise asyncio.CancelledError()
+    monkeypatch.setattr(mod._bank, "deposit_credits", crash)
+    with pytest.raises(asyncio.CancelledError):
+        await cog._tick(guild)
+    cog = restart(mod, cog)
+    await cog._tick(guild)
+    assert not await cog.config.guild(guild).current()
+    assert mod._bank.deposits == [(winner, 10000)]
+    assert "10,000" in await cog._act_report(guild, None, None)
+
+
+async def test_legacy_finale_does_not_pay_or_award_again(mod, monkeypatch):
+    cog, guild, winner = await finale_world(mod, monkeypatch)
+    conf = cog.config.guild(guild)
+    async with conf.current() as ed:
+        ed["broadcast"]["pos"] = 1
+    await conf.hall.set([{"edition": 1, "uid": str(winner), "prize": 10000}])
+    await cog._tick(guild)
+    assert not await conf.current()
+    assert not mod._bank.deposits and len(await conf.hall()) == 1
+    assert (await conf.reports())[0]["prize"] == 10000
+
+
+async def test_uncertain_prize_report_does_not_claim_burn(mod, monkeypatch):
+    cog, guild, winner = await finale_world(mod, monkeypatch)
+    async def unavailable(*args):
+        raise RuntimeError("bank unavailable")
+    monkeypatch.setattr(mod._bank, "deposit_credits", unavailable)
+    await cog._tick(guild)
+    report = await cog._act_report(guild, None, None)
+    assert "10,000" in report and "burned" not in report
+    assert not mod._bank.deposits and not await cog.config.guild(guild).current()
+
+
+async def test_legacy_finale_without_payment_evidence_requires_review(mod, monkeypatch):
+    cog, guild, winner = await finale_world(mod, monkeypatch)
+    conf = cog.config.guild(guild)
+    async with conf.current() as ed:
+        ed["broadcast"] = None
+    await cog._tick(guild)
+    assert not await conf.current() and not mod._bank.deposits
+    report = await cog._act_report(guild, None, None)
+    assert "legacy finale" in report and "burned" not in report
+
+
+async def test_shop_quote_expires_on_unload(mod):
+    cog, guild, sponsor, uid = await shop_world(mod)
+    selection = tk.FakeInteraction(guild, sponsor)
+    await cog.render_shop(selection, uid, "water")
+    view = selection.response.edits[-1]["view"]
+    cog.cog_unload()
+    assert view.is_finished()
+    await view._buy(tk.FakeInteraction(guild, sponsor))
+    assert not mod._bank.withdrawals

@@ -15,6 +15,7 @@ import io
 import logging
 import random
 import time
+import weakref
 from datetime import timedelta
 
 import discord
@@ -57,6 +58,8 @@ class HungerGames(commands.Cog):
         self.ciphers = content.load_ciphers()
         self._sessions: dict = {}
         self._pins: set = set()   # messages we pinned: Discord's "pinned a message" notice for them gets deleted
+        self._shops = weakref.WeakSet()
+        self._unloaded = False
         self.views = ui.persistent_views(self)
         if hasattr(bot, "add_view"):
             for view in self.views:
@@ -64,8 +67,9 @@ class HungerGames(commands.Cog):
         self._task = self.bot.loop.create_task(self._loop())
 
     def cog_unload(self):
+        self._unloaded = True
         self._task.cancel()
-        for view in self.views:
+        for view in (*self.views, *self._shops):
             try:
                 view.stop()
             except Exception:
@@ -80,6 +84,11 @@ class HungerGames(commands.Cog):
                     if h.get("uid") == str(user_id):
                         h["uid"], h["name"] = None, "a former member"
                 await self.config.guild(guild).hall.set(hall)
+                async with self.config.guild(guild).bank_reviews() as rows:
+                    for row in rows:
+                        for field in ("uid", "tribute"):
+                            if row.get(field) == str(user_id):
+                                row[field] = None
 
     def _lock(self, guild_id: int) -> asyncio.Lock:
         return self._locks.setdefault(guild_id, asyncio.Lock())
@@ -326,7 +335,25 @@ class HungerGames(commands.Cog):
                     return
             if ed is None:
                 return
+            await self._recover_purchase(guild, ed)
             b = ed.get("broadcast")
+            if ed.get("victor") and (not b or b["pos"] >= len(b["queue"])):
+                if "settlement" in ed:
+                    await self._crown(guild, s, ed)
+                elif not ed.get("test"):
+                    # Older builds advanced the cursor before paying. No safe way to
+                    # infer a partial payout or partial member stats from balances.
+                    previous = next((h for h in s["hall"] if h["edition"] == ed["edition"]), None)
+                    if previous:
+                        ed["prize"] = previous["prize"]
+                        cut, _ = engine.prize(engine.total_spend(ed), s["prize_share"], 0)
+                        ed["minted"] = max(0, ed["prize"] - cut)
+                    else:
+                        amount, _ = engine.prize(engine.total_spend(ed), s["prize_share"], s["prize_floor"])
+                        ed["prize_review"] = True
+                        await self._review(guild, ed, "legacy finale and stats", ed["victor"], amount)
+                await self._finish(guild, s, ed)
+                return
             if b and b["pos"] < len(b["queue"]):
                 if now >= b["next_ts"]:
                     item = b["queue"][b["pos"]]
@@ -342,6 +369,8 @@ class HungerGames(commands.Cog):
                     else:
                         gap = POST_GAP
                     b["next_ts"] = now + self.rng.uniform(*gap)
+                    if item["t"] == "victor":
+                        ed["settlement"] = {"payment": "ready"}
                     await gconf.current.set(ed)   # mark it posted first: never double-post after a crash
                     await self._post_item(guild, s, ed, item)
                     if item["t"] == "victor":
@@ -707,36 +736,85 @@ class HungerGames(commands.Cog):
         except _DISCORD_ERRORS:
             log.debug("hungergames: could not delete message %s", message_id, exc_info=True)
 
-    async def _crown(self, guild, s, ed):
-        channel = self._channel(guild, s, ed)
+    async def _settle_prize(self, guild, s, ed, member):
+        state = ed["settlement"]
+        current = self.config.guild(guild).current
+        if state["payment"] == "ready":
+            amount, minted = engine.prize(engine.total_spend(ed), s["prize_share"], s["prize_floor"])
+            state.update(payment="paying", amount=amount)
+            await current.set(ed)
+            if member is not None:
+                try:
+                    await bank.deposit_credits(member, amount)
+                except Exception:
+                    log.exception("hungergames: could not verify the victor payment")
+                else:
+                    ed.update(prize=amount, minted=minted)
+                    state["payment"] = "paid"
+                    await current.set(ed)
+        if state["payment"] == "paying":
+            # A crash could have occurred either side of Red's deposit.
+            await self._review(guild, ed, "prize", ed["victor"], state["amount"])
+            state["payment"] = "review"
+            await current.set(ed)
+
+    async def _record_results(self, guild, ed):
+        conf = self.config.guild(guild)
+        state = ed["settlement"]
         uid = ed["victor"]
+        if "targets" not in state:
+            # Snapshot all absolute results before writing the first member.
+            targets = {}
+            for tid, t in ed["roster"].items():
+                if tid.isdigit():
+                    m = await self.config.member_from_ids(guild.id, int(tid)).all()
+                    targets[tid] = dict(kills=m["kills"] + t["kills"], deaths=m["deaths"] + int(not t["alive"]),
+                                        best_score=max(m["best_score"], t["score"]), wins=m["wins"] + int(tid == uid))
+            state["targets"] = targets
+            await conf.current.set(ed)
+        for tid, fields in state["targets"].items():
+            member = self.config.member_from_ids(guild.id, int(tid))
+            for key, value in fields.items():
+                await getattr(member, key).set(value)
+        hall = await conf.hall()
+        if not any(h["edition"] == ed["edition"] for h in hall):
+            t = ed["roster"][uid]
+            hall.append({"edition": ed["edition"], "title": engine.edition_title(ed), "uid": uid, "name": t["name"],
+                         "score": t["score"], "kills": t["kills"], "prize": ed["prize"], "ts": self._now()})
+            await conf.hall.set(hall)
+        state["recorded"] = True
+        await conf.current.set(ed)
+
+    async def _crown(self, guild, s, ed):
+        uid = ed["victor"]
+        state = ed["settlement"]
+        if not ed.get("test"):
+            member = guild.get_member(int(uid)) if uid.isdigit() and not ed["roster"][uid].get("fake") else None
+            await self._settle_prize(guild, s, ed, member)
+            if not state.get("recorded"):
+                await self._record_results(guild, ed)
+            role = guild.get_role(s["victor_role_id"]) if s["victor_role_id"] else None
+            if member and role and role not in member.roles:
+                try:
+                    await member.add_roles(role, reason=f"Victor of {engine.edition_title(ed)}")
+                except _DISCORD_ERRORS:
+                    log.warning("hungergames: could not give the Victor role")
+        if not state.get("announced"):
+            # Discord posting is best effort. Never repeat the role ping after a crash.
+            state["announced"] = True
+            await self.config.guild(guild).current.set(ed)
+            await self._announce_crown(guild, s, ed)
+
+    async def _announce_crown(self, guild, s, ed):
+        channel = self._channel(guild, s, ed)
+        uid, prize = ed["victor"], ed["prize"]
         currency = "coins"
-        prize = minted = 0
-        member = guild.get_member(int(uid)) if uid.isdigit() and not ed["roster"][uid].get("fake") else None
         if not ed.get("test"):
             try:
                 currency = await bank.get_currency_name(guild)
             except Exception:
                 pass
-            prize, minted = engine.prize(engine.total_spend(ed), s["prize_share"], s["prize_floor"])
-            if member is not None:
-                try:
-                    await bank.deposit_credits(member, prize)
-                except Exception:
-                    log.exception("hungergames: could not pay the victor")
-                    prize = minted = 0
-                role = guild.get_role(s["victor_role_id"]) if s["victor_role_id"] else None
-                if role is not None:
-                    try:
-                        await member.add_roles(role, reason=f"Victor of {engine.edition_title(ed)}")
-                    except _DISCORD_ERRORS:
-                        log.warning("hungergames: could not give the Victor role")
-            else:
-                prize = minted = 0
-        ed["prize"], ed["minted"] = prize, minted
-        wins = None
-        if not ed.get("test") and uid.isdigit():
-            wins = (await self.config.member_from_ids(guild.id, int(uid)).wins()) + 1   # counting this one
+        wins = ed["settlement"].get("targets", {}).get(uid, {}).get("wins")
         awards = engine.awards(ed)
         prefix, mentions = self._pings(s, ed, [uid])
         text = f"{prefix}🏆 {self._mention(ed, uid)} is the Victor of **{engine.edition_title(ed)}**!"
@@ -760,29 +838,17 @@ class HungerGames(commands.Cog):
         await self._send(channel, embed=embeds.recap_embed(ed, engine.recap(ed), currency, test=bool(ed.get("test"))))
         await self._teaser(guild, s, ed, f"🏆 {self._mention(ed, uid)} won **{engine.edition_title(ed)}**! "
                                          f"See the Crowning in {channel.mention if channel else 'the Hunger Games channel'}.")
-        if ed.get("test"):
-            return
-        for tid, t in ed["roster"].items():
-            if not tid.isdigit():
-                continue
-            mconf = self.config.member_from_ids(guild.id, int(tid))
-            m = await mconf.all()
-            await mconf.kills.set(m["kills"] + t["kills"])
-            await mconf.deaths.set(m["deaths"] + (0 if t["alive"] else 1))
-            await mconf.best_score.set(max(m["best_score"], t["score"]))
-            if tid == uid:
-                await mconf.wins.set(m["wins"] + 1)
-        hall = s["hall"]
-        t = ed["roster"][uid]
-        hall.append({"edition": ed["edition"], "title": engine.edition_title(ed), "uid": uid, "name": t["name"],
-                     "score": t["score"], "kills": t["kills"], "prize": prize, "ts": self._now()})
-        await self.config.guild(guild).hall.set(hall)
 
     async def _finish(self, guild, s, ed):
         gconf = self.config.guild(guild)
-        reports = (await gconf.reports())[-(REPORTS_KEPT - 1):]
-        reports.append(engine.edition_report(ed))
-        await gconf.reports.set(reports)
+        reports = await gconf.reports()
+        report = engine.edition_report(ed)
+        if ed.get("prize_review") or ed.get("settlement", {}).get("payment") == "review":
+            report["prize_review"] = True
+        if not ed.get("test"):
+            reports = [r for r in reports if r["edition"] != ed["edition"] or r.get("test")]
+        reports.append(report)
+        await gconf.reports.set(reports[-REPORTS_KEPT:])
         await self._cleanup_threads(guild, ed)
         await self._delete_message(self._channel(guild, s, ed), ed["messages"].get("board"))
         if not ed.get("test"):
@@ -1199,43 +1265,89 @@ class HungerGames(commands.Cog):
         if item is not None and item not in {k for k, _l, _d in items}:
             item = None
         embed = embeds.shop_embed(ed, tribute, prices, blocked)
-        view = ui.ShopView(self, interaction.user.id, tributes, items, tribute, item)
+        quote = (ed["edition"], prices.get(item))
+        view = ui.ShopView(self, interaction.user.id, tributes, items, tribute, item, quote)
+        self._shops.add(view)
         if tribute is None:   # opened from a Sponsor button: a fresh private shop
             await interaction.response.send_message(embed=embed, view=view, ephemeral=True)
         else:                 # a choice inside the shop: redraw it
             await interaction.response.edit_message(embed=embed, view=view)
 
-    async def buy(self, interaction, tribute: str, item: str):
+    async def _review(self, guild, ed, kind, uid, amount, **details):
+        """A bank mutation and a Config write cannot commit atomically."""
+        row = dict(edition=ed["edition"], kind=kind, uid=uid, amount=amount, **details)
+        async with self.config.guild(guild).bank_reviews() as rows:
+            if row not in rows:
+                rows.append(row)
+                log.error("Hunger Games guild %s needs manual reconciliation: %s", guild.id, row)
+
+    async def _recover_purchase(self, guild, ed):
+        """Under the guild lock, finish confirmed deliveries or quarantine uncertain debits."""
+        tx = ed.get("purchase")
+        if not tx:
+            return
+        uid = tx["uid"]
+        if tx["state"] == "charging":
+            await self._review(guild, ed, "debit", uid, tx["price"], tribute=tx["tribute"],
+                               item=tx["item"], ts=tx["ts"])
+            ed.setdefault("held_pairs", []).append([uid, tx["tribute"]])
+        else:
+            # Ledger and inventory were saved with these absolute targets.
+            member_conf = self.config.member_from_ids(guild.id, int(uid))
+            await member_conf.items_sent.set(tx["items_sent"])
+            await member_conf.coins_spent.set(tx["coins_spent"])
+        del ed["purchase"]
+        await self.config.guild(guild).current.set(ed)
+        if tx["state"] == "delivered":
+            member = guild.get_member(int(uid))
+            if member and engine.day_key(tx["ts"]) == engine.day_key(self._now()):
+                self.bot.dispatch("wonderland_quest", member, "sponsor", 1)
+
+    async def buy(self, interaction, tribute: str, item: str, *, quote=None):
         guild, member = interaction.guild, interaction.user
         sponsor = str(member.id)
-        now = self._now()
         await self._ack(interaction)
         async with self._lock(guild.id):
+            if self._unloaded:
+                return await ui.say(interaction, "Please reopen Sponsor. Nothing was charged.")
             s = await self.config.guild(guild).all()
-            ed = (s["current"] or None)
+            ed = s["current"]
             if not engine.shop_open(ed):
-                await ui.say(interaction, "The shop just closed. Nothing was charged.")
-                return
+                return await ui.say(interaction, "The shop just closed. Nothing was charged.")
+            await self._recover_purchase(guild, ed)
+            if [sponsor, tribute] in ed.get("held_pairs", []):
+                return await ui.say(interaction, "Your previous payment needs staff review. No new charge.")
+            now = self._now()
             err = engine.purchase_error(ed, sponsor, tribute, item, engine.day_key(now))
             if err:
-                await ui.say(interaction, err + " Nothing was charged.")
-                return
+                return await ui.say(interaction, err + " Nothing was charged.")
             price = engine.unit_price(s["prices"].get(item, ITEMS[item][2]), now, test=ed.get("test"))
+            if quote is not None and quote != (ed["edition"], price):
+                return await ui.say(interaction, f"The price or edition changed. The price is now {price:,}. "
+                                    "Nothing was charged. Reopen Sponsor to confirm.")
+            conf = self.config.guild(guild)
             if not ed.get("test"):
+                totals = await self.config.member(member).all()
+                ed["purchase"] = dict(state="charging", uid=sponsor, tribute=tribute, item=item, price=price,
+                                      ts=now, items_sent=totals["items_sent"] + 1,
+                                      coins_spent=totals["coins_spent"] + price)
+                await conf.current.set(ed)
                 try:
                     await bank.withdraw_credits(member, price)
                 except ValueError:
+                    del ed["purchase"]
+                    await conf.current.set(ed)
                     currency = await bank.get_currency_name(guild)
-                    await ui.say(interaction, f"You need {price:,} {currency} for that parachute.")
-                    return
-                mconf = self.config.member(member)
-                await mconf.items_sent.set(await mconf.items_sent() + 1)
-                await mconf.coins_spent.set(await mconf.coins_spent() + price)
+                    return await ui.say(interaction, f"You need {price:,} {currency} for that parachute.")
+                except Exception:
+                    log.exception("Hunger Games debit uncertain")
+                    await self._recover_purchase(guild, ed)
+                    return await ui.say(interaction, "Payment could not be verified. Please contact staff.")
+                ed["purchase"]["state"] = "delivered"
             engine.apply_purchase(ed, sponsor, tribute, item, price, engine.day_key(now), now)
-            if not ed.get("test"):
-                self.bot.dispatch("wonderland_quest", member, "sponsor", 1)   # daily quests (wonderland)
             self._touch(ed, sponsor)
-            await self.config.guild(guild).current.set(ed)
+            await conf.current.set(ed)
+            await self._recover_purchase(guild, ed)
             name, emoji = ITEMS[item][0], ITEMS[item][1]
             await self._send(self._channel(guild, s, ed),
                              f"🪂 A silver parachute! {member.mention} sends {emoji} **{name}** to **{ed['roster'][tribute]['name']}**.")
@@ -1497,6 +1609,9 @@ class HungerGames(commands.Cog):
             ed = (s["current"] or None)
             if not ed:
                 raise PanelError("Nothing is running.")
+            if ed.get("victor") and not ed.get("test"):
+                raise PanelError("The finale is settling. Cancellation is no longer available.")
+            await self._recover_purchase(guild, ed)
             refunded = 0
             if not ed.get("test"):
                 for row in ed["ledger"]:
@@ -1560,6 +1675,11 @@ class HungerGames(commands.Cog):
         except Exception:
             currency = "coins"
         parts = []
+        if s["bank_reviews"]:
+            rows = s["bank_reviews"]
+            parts.append(f"**Bank review ({len(rows)} records, latest 3)** — verify before adjusting coins.\n" +
+                         "\n".join(f"Edition {r['edition']} · {r['kind']} · {r['uid']} · {r['amount']:,} {currency}"
+                                   for r in rows[-3:]))
         if (s["current"] or None):
             parts.append("**Running now**\n" + embeds.report_text(engine.edition_report((s["current"] or None)), currency))
         for r in reversed(s["reports"][-3:]):

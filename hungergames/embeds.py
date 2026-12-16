@@ -379,12 +379,14 @@ def leaderboard_embed(rows: list) -> "discord.Embed":
 
 def report_text(r: dict, currency: str) -> str:
     ch = r["challenges_done"]
+    payment = ("prize and burn pending bank review" if r.get("prize_review") else
+               f"{r['burned']:,} burned, prize {r['prize']:,} ({r['minted']:,} newly minted)")
     return (
         f"**{'Test run' if r['test'] else 'Edition ' + str(r['edition'])}**: {r['tributes']} tributes, "
         f"{r['volunteers']} volunteers, {r['swap_requests']} swap requests ({r['swaps']} accepted), "
         f"{r['withdrawals']} withdrawals\n"
         f"Training done: " + ", ".join(f"{k} {v}" for k, v in ch.items()) + f"; {r['cheer_voters']} cheer voters\n"
         f"Sponsors: {r['sponsors']} people, {r['items']} parachutes, {r['spent']:,} {currency} spent, "
-        f"{r['burned']:,} burned, prize {r['prize']:,} ({r['minted']:,} newly minted)\n"
+        f"{payment}\n"
         f"Members who pressed any button: {r['unique_members']}"
     )
