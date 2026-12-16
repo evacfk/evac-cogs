@@ -6,6 +6,7 @@ member, is discord.py's own), and Red's own get_prefix / get_context / invoke wi
 registered, so the pieces the fakes can't prove (the Message copy trick, Red's before-invoke hooks and checks,
 ctx.reply_privately on a real Context) are exercised for real. Only Discord's HTTP send is replaced.
 """
+from io import BytesIO
 from types import SimpleNamespace
 
 import pytest
@@ -103,8 +104,12 @@ class Val:
 @pytest.fixture
 async def world(red, monkeypatch):
     posted = []
+    seen = {}
 
     async def fake_send(self, content=None, **kwargs):  # the real one would call Discord's HTTP API
+        if seen.get("refuse_public") or (seen.get("refuse_file") and kwargs.get("file") is not None):
+            raise discord.Forbidden(SimpleNamespace(status=403, reason="Forbidden"),
+                                    {"code": 50013, "message": "Missing Permissions"})
         posted.append((getattr(getattr(self, "channel", self), "id"), content, kwargs))
         return SimpleNamespace(id=1)
 
@@ -116,7 +121,15 @@ async def world(red, monkeypatch):
     # Load the synthetic guild members even when the Red fixture disables caching.
     monkeypatch.setattr(red._connection, "member_cache_flags", discord.MemberCacheFlags.all())
     red._connection.user = discord.ClientUser(state=red._connection, data=_user(BOT_ID, "Hana", bot=True))
-    seen = {}
+    dispatch = red.dispatch
+
+    def record_error(event, *args, **kwargs):
+        if event == "command_error":
+            seen["command_error"] = args[1]
+        else:
+            dispatch(event, *args, **kwargs)
+
+    monkeypatch.setattr(red, "dispatch", record_error)
 
     class CardStub(commands.Cog):
         """Stands in for cardcollect's `.card daily`: records the Context it was run with."""
@@ -130,6 +143,8 @@ async def world(red, monkeypatch):
         async def daily(self, ctx):
             seen["ctx"] = ctx
             seen["has_hook"] = callable(getattr(ctx, "reply_privately", None))
+            if seen.get("fail"):
+                raise RuntimeError("test command failed")
             if seen.get("go_private"):
                 await ctx.reply_privately("Already pulled.")
             else:
@@ -178,3 +193,69 @@ async def test_a_timed_out_member_is_refused_before_anything_runs(world):
     assert "ctx" not in world.seen and world.posted == []
     (text, kwargs), = click.sent
     assert "can't post" in text and kwargs == {"ephemeral": True}
+
+
+async def test_a_failed_command_does_not_tell_the_clicker_it_posted(world):
+    guild, member, hub_message = make_world(world.red)
+    world.seen["fail"] = True
+    click = Click(guild, member, hub_message)
+    await world.cog._invoke_post(click, member, world.red.get_command("card daily"))
+    assert world.seen["ctx"].command_failed
+    assert isinstance(world.seen["command_error"], commands.CommandInvokeError)
+    assert world.posted == []
+    (text, kwargs), = click.sent
+    assert "couldn’t post a reply" in text and kwargs == {"ephemeral": True}
+
+
+@pytest.mark.parametrize("art_problem", [None, "corrupt", "forbidden", "public_refused"])
+async def test_real_daily_cards_posts_the_pull_and_private_pack_offer(world, monkeypatch, art_problem):
+    from PIL import Image
+
+    from cardcollect import CardCollect, engine, winter
+    from cardcollect.models import Card
+    from cardcollect.storage import save_card_image
+
+    guild, member, hub_message = make_world(world.red)
+    await world.red.remove_cog("CardStub")
+    cards = CardCollect(world.red)
+    await world.red.add_cog(cards)
+    try:
+        monkeypatch.setattr(engine, "today_str", lambda _tz: "2026-12-16")
+        image = BytesIO()
+        Image.new("RGB", (24, 24)).save(image, format="PNG")
+        path = save_card_image(cards.data_path, guild.id, 1,
+                               b"invalid image bytes" if art_problem == "corrupt" else image.getvalue())
+        await cards.config.member(member).clear()
+        conf = cards.config.guild(guild)
+        await conf.daily_weights.set({"common": 1, "rare": 0, "epic": 0, "legendary": 0})
+        await conf.winter_published.set(True)
+        pool = {"1": Card(1, "Example", "", "common", str(path)).to_dict()}
+        for cid in range(2, 5):
+            pool[str(cid)] = Card(cid, f"Winter {cid}", winter.SERIES, "rare", str(path),
+                                  limited_until=winter.RETIRE_ON).to_dict()
+        await conf.pool.set(pool)
+        world.seen["refuse_file"] = art_problem == "forbidden"
+        world.seen["refuse_public"] = art_problem == "public_refused"
+        command = world.red.get_command("card daily")
+        click = Click(guild, member, hub_message)
+        await world.cog._invoke_post(click, member, command)
+
+        assert (await cards._member_state(member)).collection == [1]
+        (text, kwargs), = click.sent
+        if art_problem == "public_refused":
+            assert world.posted == [] and "pulled **Example**" in text
+        else:
+            (channel_id, content, post_kwargs), = world.posted
+            assert channel_id == REPLY_ID and "pulled **Example**" in content
+            assert ("file" in post_kwargs) is (art_problem is None)
+        assert "streak" in text
+        assert kwargs["view"].button.label == "Open today's pack · 50,000"
+        assert kwargs["view"].winter_button.label == "Winter Pack · 100,000"
+
+        second_click = Click(guild, member, hub_message)
+        await world.cog._invoke_post(second_click, member, command)
+        assert len(world.posted) == (0 if art_problem == "public_refused" else 1)
+        (text, kwargs), = second_click.sent
+        assert "already pulled" in text and kwargs["view"].winter_button is not None
+    finally:
+        await world.red.remove_cog("CardCollect")

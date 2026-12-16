@@ -19,7 +19,7 @@ from .settings_panel import PanelError, open_panel
 
 log = logging.getLogger("red.evac-cogs.gamble")
 
-COG_VERSION = "1.12.1"
+COG_VERSION = "1.12.2"
 DUEL_COUNT_GAP = 30                 # seconds between hub edits that only change the duel "waiting" number
 
 # The pixel canvas (canvas_*.py) is built into this cog: no commands of its own. Members open it from the
@@ -1302,16 +1302,19 @@ class GambleThreads(commands.Cog):
         private = {"used": False}
 
         async def reply_privately(content=None, **kwargs):
-            private["used"] = True
             for key in ("delete_after", "reference", "mention_author"):
                 kwargs.pop(key, None)
             kwargs["ephemeral"] = True
-            return await interaction.followup.send(content, **kwargs)
+            sent = await interaction.followup.send(content, **kwargs)
+            private["used"] = True
+            return sent
 
         ctx.reply_privately = reply_privately
         await self._invoke_from_hub(ctx)
         if not private["used"]:
-            await interaction.followup.send(f"Done — head to {channel.mention}.", ephemeral=True)
+            text = (f"I couldn’t post a reply in {channel.mention}. Try the button again in a moment."
+                    if getattr(ctx, "command_failed", False) else f"Done — head to {channel.mention}.")
+            await interaction.followup.send(text, ephemeral=True)
 
     async def _invoke_in_thread(
         self,

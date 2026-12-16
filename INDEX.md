@@ -11,11 +11,11 @@ Use it to answer "does a cog already cover this?" and "what depends on this cog?
 - **afterdark** 1.9.1: Gated Rabbit Hole access: permanent rabbit button + invitations, interest opt-ins, inactivity cleanup, exclude list.
 - **blackjacktable** 1.2.0: Multiplayer blackjack table (.wonderjack)
 - **bumpreward** 1.1.0: Currency rewards, streaks, auto reminders and a daily board for Disboard bumps.
-- **cardcollect** 2.28.2: Ambient anime-character card collecting: pick the card you want from each drop and the draw decides.
+- **cardcollect** 2.28.3: Ambient anime-character card collecting: pick the card you want from each drop and the draw decides.
 - **celebrations** 1.2.1: Birthdays (hoisted role, wondercoin gift, posts), join-anniversary shout-outs and year club roles.
 - **dailyquests** 1.4.1: Daily quests with streak badges, XP and weekly prizes
 - **duel** 2.2.0: 1v1 best-of-3 wagered duels with moves, side bets and a ladder
-- **gamble** 1.12.1: Per-user gambling threads plus the Wondercasino hub menu.
+- **gamble** 1.12.2: Per-user gambling threads plus the Wondercasino hub menu.
 - **hungergames** 1.7.0: A weekly Hunger Games: Reaping, training challenges, live arena broadcasts and Wondercoin sponsorship.
 - **lurker** 2.7.0: Auto-hide inactive members behind a Lurker role.
 - **minigamehub** 1.7.0: Unified, config-driven minigame spawner (pet/mathdrop/hunt/lootdrop).
@@ -58,7 +58,7 @@ Needs: no extra pip packages · Config scopes: guild, member
 Data: Stores per-member bump counts, streak and last bump date.
 
 ### cardcollect
-v2.28.2 · CardCollect · 8885 lines · 403 tests
+v2.28.3 · CardCollect · 8902 lines · 403 tests
 Commands:
 - `.card|cards`: addcard, daily, diagnostics, find, give, grant, importseries, leaderboard, sell, settings, showcase{add, remove}, trade
 Links: called by dailyquests, duel, minigamehub, wonderland
@@ -93,7 +93,7 @@ Needs: no extra pip packages · Config scopes: guild, member
 Data: Stores duel statistics, ratings, cooldowns and participation IDs.
 
 ### gamble
-v1.12.1 · GambleThreads · 3981 lines · 166 tests
+v1.12.2 · GambleThreads · 3984 lines · 168 tests
 Commands:
 - `.gamblehub`: addgame, addmodalgame, banners, canvas, listgames, lockdown, notifyrecipient, removegame, setup
 - `.gambleset`: settings, version

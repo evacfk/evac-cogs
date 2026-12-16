@@ -18,7 +18,7 @@ if not _real_red:
 import copy
 
 from gamble import panel as panel_mod
-from gamble.gamblethreads import COG_VERSION, GambleThreads
+from gamble.gamblethreads import GambleThreads
 from gamble.settings_panel import PanelError, SettingsPanel
 
 
@@ -182,7 +182,6 @@ async def test_group_opens_the_panel_for_admins_and_help_for_everyone_else():
 def test_removed_setters_are_gone_and_the_probe_exists():
     names = {c.name for c in GambleThreads.gambleset.commands}
     assert names == {"version", "settings"}
-    assert COG_VERSION == "1.12.1"
     assert {"setup", "listgames", "lockdown"} <= {c.name for c in GambleThreads.gamblehub.commands}
 
 

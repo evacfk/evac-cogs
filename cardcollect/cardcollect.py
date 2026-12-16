@@ -1455,25 +1455,42 @@ class CardCollect(winter.WinterActions, TradeUpActions, commands.Cog):
         if bonus and pack_price and pack_view is not None and not extra_pack:
             footer += " · \U0001f381 pack half price"  # the button carries the price; this only flags the discount
         status.append(footer)
-        image_bytes = self._read_card_image(ctx.guild, card.card_id)
         rendered = None
-        if image_bytes is not None:
-            rendered = await asyncio.to_thread(imagegen.render_thumb, card, image_bytes,
-                                               (await self._member_state(ctx.author)).collection.count(card.card_id))
-        none = discord.AllowedMentions.none()
-        files = {"file": discord.File(rendered, filename="daily.png")} if rendered is not None else {}
+        quantity = (await self._member_state(ctx.author)).collection.count(card.card_id)
+        try:
+            image_bytes = self._read_card_image(ctx.guild, card.card_id)
+            if image_bytes is not None:
+                rendered = await asyncio.to_thread(imagegen.render_thumb, card, image_bytes, quantity)
+        except Exception:
+            log.exception("cardcollect: couldn't render daily card %s in guild %s", card.card_id, ctx.guild.id)
         if private:
-            await ctx.send("\n".join(public), allowed_mentions=none, **files)
+            try:
+                await self._send_daily_post(ctx, public, rendered)
+            except discord.HTTPException:
+                log.warning("cardcollect: couldn't post daily pull in channel %s", ctx.channel.id, exc_info=True)
+                status = public + status
             try:
                 sent = await private("\n".join(status), **extra)
             except discord.HTTPException:
                 log.warning("cardcollect: couldn't send %s the private pull details; posting them instead",
                             getattr(ctx.author, "id", "?"), exc_info=True)
-                sent = await ctx.send("\n".join(status), allowed_mentions=none, **extra)
+                sent = await self._send_daily_post(ctx, status, **extra)
         else:
-            sent = await ctx.send("\n".join(public + status), allowed_mentions=none, **files, **extra)
+            sent = await self._send_daily_post(ctx, public + status, rendered, **extra)
         if pack_view is not None:
             pack_view.message = sent
+
+    @staticmethod
+    async def _send_daily_post(ctx, lines, rendered=None, **kwargs):
+        content = "\n".join(lines)
+        kwargs["allowed_mentions"] = discord.AllowedMentions.none()
+        if rendered is not None:
+            try:
+                return await ctx.send(content, file=discord.File(rendered, filename="daily.png"), **kwargs)
+            except discord.HTTPException as exc:
+                if exc.status not in (403, 413):
+                    raise
+        return await ctx.send(content, **kwargs)
 
     async def daily_pull(self, guild: discord.Guild, member: discord.Member):
         """Do one `.card daily` pull. Returns an error string, or
