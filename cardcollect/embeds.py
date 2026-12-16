@@ -9,7 +9,7 @@ from typing import Dict, List, Optional, Sequence, Tuple
 
 import discord
 
-from . import import_characters
+from . import import_characters, winter
 from .constants import ACTIVITY_TIMEZONE, DRAW_NAMES_MAX, SCORE_POINTS, SET_MIN_CARDS, TIERS, WISHLIST_MAX
 from .imagegen import RARITY_COLORS
 from .models import Card, SellToken, SeriesPreview
@@ -520,6 +520,18 @@ def sets_embed(
     embed.description = "\n".join(lines)
     embed.set_footer(text=f"{complete} complete of {total_sets} sets · finishing one pays a wondercoin bonus once")
     return embed
+
+
+def add_winter_checklist(embed: discord.Embed, cards: Sequence[Card], collection, today: str) -> None:
+    owned = set(collection)
+    retired = today >= winter.RETIRE_ON
+    status = ("Retired from new rolls. Trade for missing cards." if retired
+              else f"Available until {winter.CUTOFF_LABEL}.")
+    lines = [status]
+    for card in cards:
+        mark = "✅" if card.card_id in owned else "▫️"
+        lines.append(f"{mark} {RARITY_EMOJI[card.rarity]} {discord.utils.escape_markdown(card.name)}")
+    embed.add_field(name=f"{winter.SERIES} checklist", value="\n".join(lines), inline=False)
 
 
 def wishlist_embed(cards: Sequence[Card], pings_off: bool) -> discord.Embed:

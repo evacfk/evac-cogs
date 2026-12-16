@@ -229,6 +229,11 @@ def build_specs():
              fmt=lambda v, g: f"this week: {v.get('series') or 'none yet'}" if v else "",
              confirm="Replace this week's featured series with a new random one (and announce it)?",
              help="Only if you want a different one this week; otherwise it changes by itself on Monday."),
+        Spec("winter2026", "Winter 2026", "Featured", "action",
+             apply=_apply("_apply_winter_launch"), button="Launch set",
+             confirm="Add all eight Winter 2026 cards to the live pool with a 3× weight within their rarity?",
+             help="Winter cards retire at the start of January 15, 2027 (midnight Pacific). "
+                  "Members can still trade them and complete the set afterward."),
         Spec("setroles", "Set roles", "Rewards", "collection", get=_set_roles_get, item_get=_set_role_get,
              save=_set_role_save, remove=_set_role_remove,
              fields=(Field("sets", "Sets completed to earn it", value=lambda r: str(r.get("sets", "")),

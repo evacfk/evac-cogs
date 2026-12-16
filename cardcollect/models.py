@@ -25,6 +25,7 @@ class Card:
     retired: bool = False  # removed from future rolls, but existing owners keep it
     anilist_id: Optional[int] = None  # None for hand-added cards; used to dedupe re-imports
     series_alt: str = ""  # the series' English title (series holds AniList's romaji one), so search finds either
+    limited_until: str = ""  # first Pacific date outside the acquisition window
 
     def __post_init__(self):
         if self.rarity not in TIERS:
@@ -37,6 +38,9 @@ class Card:
         whatever the card was given."""
         return (self.series_alt or self.series or "").strip()
 
+    def season_ended(self, today: str) -> bool:
+        return bool(self.limited_until and today >= self.limited_until)
+
     def to_dict(self) -> dict:
         return {
             "name": self.name,
@@ -48,6 +52,7 @@ class Card:
             "retired": self.retired,
             "anilist_id": self.anilist_id,
             "series_alt": self.series_alt,
+            **({"limited_until": self.limited_until} if self.limited_until else {}),
         }
 
     @staticmethod
@@ -63,6 +68,7 @@ class Card:
             retired=data.get("retired", False),
             anilist_id=data.get("anilist_id"),
             series_alt=data.get("series_alt", "") or "",
+            limited_until=data.get("limited_until", ""),
         )
 
 

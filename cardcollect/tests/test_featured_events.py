@@ -70,7 +70,7 @@ async def test_a_series_is_featured_once_a_week_and_announced(cog, monkeypatch):
     assert await cog.featured_series(guild) == first and len(channel.sent) == posts  # same week: no new pick
     at(monkeypatch, "2026-11-09")
     assert await cog.featured_series(guild) not in (None, first)  # next week: the other one
-    boosts = await cog._roll_boosts(guild)
+    _, boosts = await cog._weighted_pool(guild)
     assert len(boosts) == 3 and set(boosts.values()) == {3.0}
 
 
@@ -82,7 +82,9 @@ async def test_the_featured_series_can_be_turned_off_or_rerolled(cog, monkeypatc
     second = await cog._apply_featured_reroll(guild, admin, None)
     assert first not in second and "featured" in channel.sent[-1].content
     await cog._apply_featured_enabled(guild, admin, False)
-    assert await cog.featured_series(guild) is None and await cog._roll_boosts(guild) == {}
+    assert await cog.featured_series(guild) is None
+    _, boosts = await cog._weighted_pool(guild)
+    assert boosts == {}
     with pytest.raises(PanelError):
         await cog._apply_featured_reroll(guild, admin, None)
 

@@ -35,7 +35,7 @@ import discord
 from redbot.core import Config, bank, commands
 from redbot.core.data_manager import cog_data_path
 
-from . import embeds, engine, imagegen, import_characters, sources, storage, views, whosthat_art
+from . import embeds, engine, imagegen, import_characters, sources, storage, views, whosthat_art, winter
 from . import panel as panel_specs
 from .settings_panel import PanelError, open_panel
 from .tradeup_ui import TradeUpActions
@@ -234,9 +234,17 @@ class CardCollect(TradeUpActions, commands.Cog):
     # helpers
     # ------------------------------------------------------------------
 
+    @staticmethod
+    def _pool_card(card_id: int, data: dict, today: str) -> Card:
+        card = Card.from_dict(card_id, data)
+        if card.season_ended(today):
+            card.retired = True
+        return card
+
     async def _pool_cards(self, guild: discord.Guild) -> List[Card]:
         pool = await self.config.guild(guild).pool()
-        return [Card.from_dict(int(cid), data) for cid, data in pool.items()]
+        today = engine.today_str(ACTIVITY_TIMEZONE)
+        return [self._pool_card(int(cid), data, today) for cid, data in pool.items()]
 
     async def _rollable_pool_cards(self, guild: discord.Guild) -> List[Card]:
         """Cards eligible to actually drop: everything except retired characters. Retired cards stay in the
@@ -249,7 +257,7 @@ class CardCollect(TradeUpActions, commands.Cog):
         data = pool.get(str(card_id))
         if data is None:
             return None
-        return Card.from_dict(card_id, data)
+        return self._pool_card(card_id, data, engine.today_str(ACTIVITY_TIMEZONE))
 
     async def _member_state(self, member: discord.Member) -> MemberState:
         data = await self.config.member(member).all()
@@ -414,16 +422,15 @@ class CardCollect(TradeUpActions, commands.Cog):
         a tick silently is correct there), but command call sites should
         always surface it to the admin who asked for a drop."""
         conf = self.config.guild(guild)
-        pool_cards = await self._rollable_pool_cards(guild)
-        if not pool_cards:
-            return "The card pool is empty. Add characters first with `.card addcard` or `.card importseries`."
-
         weights = await conf.drop_weights()
         drop_size = max(1, min(MAX_DROP_SIZE, await conf.drop_size()))
         window = await conf.draw_window_seconds()
+        pool_cards, boosts = await self._weighted_pool(guild)
+        if not pool_cards:
+            return "The card pool is empty. Add characters first with `.card addcard` or `.card importseries`."
 
         drop = engine.build_drop(
-            pool_cards, weights, drop_size, guild.id, channel.id, is_test=is_test, boosts=await self._roll_boosts(guild)
+            pool_cards, weights, drop_size, guild.id, channel.id, is_test=is_test, boosts=boosts,
         )
         if drop is None:
             return "Couldn't roll a drop from the current pool (no cards available in any rarity tier)."
@@ -446,8 +453,7 @@ class CardCollect(TradeUpActions, commands.Cog):
 
         # Pillow work off the event loop: a 3-card composite is tens of ms of
         # CPU, which is long enough to delay gateway heartbeats if done inline
-        featured = await self.featured_series(guild)
-        featured_ids = {card.card_id for card, _ in entries if featured and card.series == featured}
+        featured_ids = {card.card_id for card, _ in entries if card.card_id in boosts}
         composite = await asyncio.get_running_loop().run_in_executor(
             None, functools.partial(imagegen.render_drop, entries, is_test=is_test, featured_ids=featured_ids)
         )
@@ -1126,9 +1132,13 @@ class CardCollect(TradeUpActions, commands.Cog):
         featured = await self.featured_series(guild)
         if featured in names:
             names[featured] = f"\U0001f31f {names[featured] or featured}"
-        return embeds.sets_embed(
+        embed = embeds.sets_embed(
             engine.set_progress(sets, state.collection), set(state.sets_claimed), whose, len(sets), names
         )
+        winter_cards = [card for card in sets.get(winter.SERIES, ()) if card.limited_until]
+        if winter_cards:
+            embeds.add_winter_checklist(embed, winter_cards, state.collection, engine.today_str(ACTIVITY_TIMEZONE))
+        return embed
 
     async def wishlist_cards(self, guild: discord.Guild, state: MemberState) -> List[Card]:
         cards = [await self._card_by_id(guild, cid) for cid in state.wishlist]
@@ -1305,17 +1315,16 @@ class CardCollect(TradeUpActions, commands.Cog):
         return bool(is_admin is not None and await is_admin(member))
 
     async def search_pool(self, guild: discord.Guild, member: discord.Member, query: str, scope: str) -> List[Card]:
-        """Cards a member can see matching `query`: the whole pool (retired
-        cards only if they own one, or they're an admin) or, with scope "mine",
-        just their own. A number is a card ID; an exact name wins over longer
-        names that merely contain it."""
+        """Search the pool or the member's own collection. Seasonal cards stay
+        discoverable after retirement so members can find spares to trade for.
+        Other retired cards are visible only to owners and admins."""
         state = await self._member_state(member)
         owned = set(state.collection)
         pool = await self._pool_cards(guild)
         if scope == "mine":
             pool = [c for c in pool if c.card_id in owned]
         elif not await self._is_pool_admin(member):
-            pool = [c for c in pool if not c.retired or c.card_id in owned]
+            pool = [c for c in pool if not c.retired or c.limited_until or c.card_id in owned]
         pool = [c for c in pool if storage.card_image_exists(self.data_path, guild.id, c.card_id)]
         text = query.strip().lstrip("#").strip()
         if text.isdigit():
@@ -1467,10 +1476,9 @@ class CardCollect(TradeUpActions, commands.Cog):
                         f"(streak: {state.daily_streak} day{'s' if state.daily_streak != 1 else ''}).")
             conf = self.config.guild(guild)
             bonus = engine.is_bonus_day(streak, DAILY_STREAK_BONUS_EVERY)
-            card = engine.roll_daily(
-                await self._rollable_pool_cards(guild), await conf.daily_weights(), bonus,
-                boosts=await self._roll_boosts(guild),
-            )
+            weights = await conf.daily_weights()
+            pool, boosts = await self._weighted_pool(guild)
+            card = engine.roll_daily(pool, weights, bonus, boosts=boosts)
             if card is None:
                 return "The card pool is empty right now, so there's nothing to pull."
             outcome, price = self._grant_card(state, card, await conf.sell_prices())
@@ -1490,13 +1498,12 @@ class CardCollect(TradeUpActions, commands.Cog):
         allowed = set(TIERS[:TIERS.index(max_rarity) + 1])
         async with self._get_claim_lock(guild.id):
             conf = self.config.guild(guild)
-            pool = [c for c in await self._rollable_pool_cards(guild) if c.rarity in allowed]
-            if not pool:
-                return None
             weights = {t: w for t, w in (await conf.daily_weights()).items() if t in allowed}
             if not any(weights.values()):
                 weights = {t: 1 for t in allowed}
-            card = engine.roll_daily(pool, weights, False, rng=self._rng, boosts=await self._roll_boosts(guild))
+            pool, boosts = await self._weighted_pool(guild)
+            pool = [c for c in pool if c.rarity in allowed]
+            card = engine.roll_daily(pool, weights, False, rng=self._rng, boosts=boosts)
             if card is None or card.rarity not in allowed:
                 return None
             state = await self._member_state(member)
@@ -1617,11 +1624,11 @@ class CardCollect(TradeUpActions, commands.Cog):
 
     # -- daily pack -------------------------------------------------------
 
-    async def _roll_boosts(self, guild: discord.Guild) -> Dict[int, float]:
-        """Per-card weight multipliers for the next roll (card_id -> weight): this week's featured series.
-        Empty means every card in a tier is equally likely."""
+    async def _weighted_pool(self, guild: discord.Guild) -> Tuple[List[Card], Dict[int, float]]:
+        """Use one fresh pool snapshot for draw eligibility and within-tier weights."""
         featured = await self.featured_series(guild)
-        return engine.roll_boosts(await self._rollable_pool_cards(guild), featured, FEATURED_BOOST)
+        pool = await self._rollable_pool_cards(guild)
+        return pool, engine.roll_boosts(pool, featured, FEATURED_BOOST, winter.BOOST)
 
     # -- weekly featured series ------------------------------------------------
 
@@ -1641,7 +1648,7 @@ class CardCollect(TradeUpActions, commands.Cog):
             if featured.get("week") == week and not force_new:
                 self._featured_week[guild.id] = week
                 return featured.get("series") or None
-            sets = engine.build_sets(await self._rollable_pool_cards(guild))
+            sets = engine.build_sets([card for card in await self._rollable_pool_cards(guild) if not card.limited_until])
             history = list(featured.get("history", []))
             series = engine.pick_featured(sets, history, rng=self._rng)
             if series:
@@ -1746,8 +1753,7 @@ class CardCollect(TradeUpActions, commands.Cog):
                 if await self.extra_packs_left(guild, buyer_state, today) <= 0:
                     return "You've already used today's pack and any extras. More at midnight Pacific."
             state = await self._member_state(recipient) if gift else buyer_state
-            pool = await self._rollable_pool_cards(guild)
-            if not pool:
+            if not await self._rollable_pool_cards(guild):
                 return "The card pool is empty right now, so there's nothing to open."
             if bonus:
                 price = bonus_price
@@ -1771,9 +1777,12 @@ class CardCollect(TradeUpActions, commands.Cog):
                 floor = engine.pack_floor(state.pack_pity, PACK_PITY_AFTER) if own else "rare"
                 if own and state.legendary_pity >= LEGENDARY_PITY_AFTER:
                     floor = "legendary"
+                weights = await conf.daily_weights()
+                pool, boosts = await self._weighted_pool(guild)
+                if not pool:
+                    raise RuntimeError("The card pool became empty while opening a pack")
                 cards = engine.roll_pack(
-                    pool, await conf.daily_weights(), PACK_SIZE, floor, rng=self._rng,
-                    boosts=await self._roll_boosts(guild), owned=set(state.collection),
+                    pool, weights, PACK_SIZE, floor, rng=self._rng, boosts=boosts, owned=set(state.collection),
                 )
                 sell_prices = await conf.sell_prices()
                 entries, set_lines = [], []
@@ -1812,6 +1821,7 @@ class CardCollect(TradeUpActions, commands.Cog):
             "legendary_pity_used": floor == "legendary", "legendary_pity": 0 if gift else state.legendary_pity,
             "pity_used": floor == "epic", "pity": 0 if gift else state.pack_pity,
             "gifted_by": buyer if gift else None, "bonus": bonus,
+            "featured_ids": {card.card_id for card in cards if card.card_id in boosts},
         }
 
     async def pack_result_message(self, guild: discord.Guild, member: discord.Member, result: dict):
@@ -1864,9 +1874,7 @@ class CardCollect(TradeUpActions, commands.Cog):
                 art.append((card, image_bytes))
         file = None
         if art:
-            featured = await self.featured_series(guild)
-            featured_ids = {card.card_id for card, _ in art if featured and card.series == featured}
-            composite = await asyncio.to_thread(imagegen.render_drop, art, False, False, featured_ids)
+            composite = await asyncio.to_thread(imagegen.render_drop, art, False, False, result.get("featured_ids", ()))
             file = discord.File(composite, filename="pack.png")
         return "\n".join(lines), file
 
@@ -2363,6 +2371,34 @@ class CardCollect(TradeUpActions, commands.Cog):
 
     # -- featured series (panel) ----------------------------------
 
+    async def _apply_winter_launch(self, guild, member, _value) -> str:
+        if engine.today_str(ACTIVITY_TIMEZONE) >= winter.RETIRE_ON:
+            raise PanelError("The Winter 2026 season ended on January 15, 2027.")
+        try:
+            roster = await asyncio.to_thread(winter.read_art)
+        except OSError as exc:
+            log.exception("cardcollect: Winter 2026 art could not be loaded")
+            raise PanelError("The bundled Winter 2026 art is missing or unreadable.") from exc
+        async with self.config.guild(guild).all() as data:
+            if engine.today_str(ACTIVITY_TIMEZONE) >= winter.RETIRE_ON:
+                raise PanelError("The Winter 2026 season ended on January 15, 2027.")
+            existing = [entry for entry in data["pool"].values() if entry.get("series") == winter.SERIES]
+            if any(entry.get("limited_until") == winter.RETIRE_ON for entry in existing):
+                return "Winter 2026 is already live."
+            if existing:
+                raise PanelError("This server already has cards using the Winter 2026 series name.")
+            first_id = data["next_id"]
+            added = {}
+            for card_id, (name, rarity, art) in enumerate(roster, start=first_id):
+                path = storage.save_card_image(self.data_path, guild.id, card_id, art)
+                added[str(card_id)] = Card(
+                    card_id, name, winter.SERIES, rarity, str(path),
+                    added_by=member.id, limited_until=winter.RETIRE_ON,
+                ).to_dict()
+            data["pool"].update(added)
+            data["next_id"] = first_id + len(added)
+        return f"Winter 2026 launched with {len(added)} cards. They retire at {winter.CUTOFF_LABEL}."
+
     async def _apply_featured_enabled(self, guild, member, value) -> str:
         await self.config.guild(guild).featured_enabled.set(bool(value))
         if not value:
@@ -2462,6 +2498,9 @@ class CardCollect(TradeUpActions, commands.Cog):
             name, series = (part.strip() for part in name_and_series.split("|", 1))
         else:
             name, series = name_and_series.strip(), ""
+        if engine.fold_text(series) == engine.fold_text(winter.SERIES):
+            await ctx.send("Winter 2026 is reserved for the bundled set in `.card settings`.")
+            return
 
         image_bytes = await ctx.message.attachments[0].read()
 
@@ -2588,6 +2627,8 @@ class CardCollect(TradeUpActions, commands.Cog):
             entry = pool.get(str(card_id))
             if entry is None:
                 raise KeyError(card_id)
+            if Card.from_dict(card_id, entry).season_ended(engine.today_str(ACTIVITY_TIMEZONE)):
+                raise PanelError("This card retired when the season ended.")
             if retired:
                 entry["retired"] = True
             else:

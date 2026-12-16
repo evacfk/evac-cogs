@@ -18,6 +18,7 @@ import discord
 
 from . import embeds, engine, import_characters, imagegen
 from .constants import (
+    ACTIVITY_TIMEZONE,
     ART_UPLOAD_WAIT_SECONDS,
     FIND_GRID_PAGE_SIZE,
     GALLERY_PAGE_SIZE,
@@ -37,6 +38,7 @@ from .constants import (
     TRADE_TIMEOUT_SECONDS,
     UPLOAD_CANCELLED,
 )
+from .settings_panel import PanelError
 
 log = logging.getLogger("red.evac-cogs.cardcollect")
 
@@ -1061,13 +1063,14 @@ class FindView(_InvokerView):
             self.replace_art = discord.ui.Button(label="Replace art", style=discord.ButtonStyle.secondary, row=3)
             self.replace_art.callback = self._on_replace_art
             self.add_item(self.replace_art)
-            self.retire = discord.ui.Button(
-                label="Restore to drops" if card.retired else "Retire from drops",
-                style=discord.ButtonStyle.success if card.retired else discord.ButtonStyle.danger,
-                row=3,
-            )
-            self.retire.callback = self._on_retire
-            self.add_item(self.retire)
+            if not card.season_ended(engine.today_str(ACTIVITY_TIMEZONE)):
+                self.retire = discord.ui.Button(
+                    label="Restore to drops" if card.retired else "Retire from drops",
+                    style=discord.ButtonStyle.success if card.retired else discord.ButtonStyle.danger,
+                    row=3,
+                )
+                self.retire.callback = self._on_retire
+                self.add_item(self.retire)
 
     # -- shared refresh ------------------------------------------------------------
 
@@ -1203,6 +1206,9 @@ class FindView(_InvokerView):
             card = await self.cog.set_card_retired(interaction.guild, self.card.card_id, retire)
         except KeyError:
             await interaction.response.send_message("That card is no longer in the pool.", ephemeral=True)
+            return
+        except PanelError as exc:
+            await interaction.response.send_message(str(exc), ephemeral=True)
             return
         self.card = card
         await interaction.response.defer()

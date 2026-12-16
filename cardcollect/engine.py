@@ -208,11 +208,10 @@ def resolve_drop(
 
 
 def build_sets(cards: Sequence[Card]) -> Dict[str, List[Card]]:
-    """Series sets: every active (not retired) card grouped by its exact series
-    text, keeping only series with at least SET_MIN_CARDS cards."""
+    """Group active cards and the permanent rosters of seasonal sets."""
     grouped: Dict[str, List[Card]] = {}
     for card in cards:
-        if card.retired or not card.series:
+        if not card.series or (card.retired and not card.limited_until):
             continue
         grouped.setdefault(card.series, []).append(card)
     return {series: members for series, members in grouped.items() if len(members) >= SET_MIN_CARDS}
@@ -492,11 +491,15 @@ def pick_featured(sets: Dict[str, List[Card]], history: Sequence[str], rng: Opti
     return rng.choice(fresh or sorted(sets))
 
 
-def roll_boosts(pool: Sequence[Card], featured: Optional[str], featured_boost: float) -> Dict[int, float]:
-    """Per-card weights for a roll: this week's featured series gets `featured_boost`."""
+def roll_boosts(
+    pool: Sequence[Card], featured: Optional[str], featured_boost: float, seasonal_boost: float
+) -> Dict[int, float]:
+    """Weight eligible seasonal cards and the weekly feature within their tiers."""
     boosts: Dict[int, float] = {}
     for card in pool:
-        if featured and card.series == featured:
+        if card.limited_until:
+            boosts[card.card_id] = seasonal_boost
+        elif featured and card.series == featured:
             boosts[card.card_id] = featured_boost
     return boosts
 
