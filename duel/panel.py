@@ -36,6 +36,14 @@ async def _channel_get(cog, guild):
     return await cog.config.guild(guild).announce_channel()
 
 
+def _match_fmt(value, guild):
+    return _channel_fmt(value, guild) if value else "off"
+
+
+async def _match_get(cog, guild):
+    return await cog.config.guild(guild).match_channel()
+
+
 async def _side_get(cog, guild):
     return await cog.config.guild(guild).side_bets()
 
@@ -58,6 +66,9 @@ def build_specs():
              help="The cooldown starts for both players when a duel finishes."),
         Spec("side_bets", "Side bets", "Rules", "toggle", get=_side_get, apply=_apply("_apply_side_bets"),
              help="Spectators back a fighter before the first result. Off only affects new duels."),
+        Spec("match", "Matchmaking channel", "Rules", "channel", get=_match_get, apply=_apply("_apply_match"),
+             fmt=_match_fmt, channel_types=("text",), clearable=True,
+             help="Where Find a duel (on the Play card) posts matches. Clear it to switch matchmaking off."),
         Spec("economy", "House cut and quest floor", "Economy", "modal", get=_get, apply=_apply("_apply_economy"),
              fmt=_economy_fmt, button="Edit…",
              fields=(
@@ -72,5 +83,5 @@ def build_specs():
              fmt=_channel_fmt, channel_types=("text",), clearable=True,
              help="Where the monthly winners are announced."),
         Spec("usage", "Show usage numbers", "Season", "action", apply=_apply("_apply_usage"), button="Show",
-             help="Duels, players, open challenges, rematches, side bets and coins burned."),
+             help="Duels, players, matchmaking, open challenges, rematches, side bets and coins burned."),
     ]

@@ -1,6 +1,7 @@
 """The Play card: one Components V2 card with the daily buttons, posted in #cuddle on a schedule and kept in #server-guide.
 
-Buttons: Your day (what this member has left today), Daily Quests, Daily Cards, Payday. The card owns no game
+Buttons: Your day (what this member has left today), Daily Quests, Daily Cards, Payday, and Find a duel (the duel cog's
+matchmaking, with how many are waiting). The card owns no game
 logic: quests and the Your day data come from DailyQuests, and Daily Cards and Payday run the casino hub's own
 entries through GambleThreads.run_from_card, so checks, cooldowns and reply rules are the hub's.
 
@@ -16,9 +17,11 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from typing import List, Optional
 
 import discord
+from discord.ext import commands as dpy_commands
 
 from . import play
 from .settings_panel import Field, PanelError, Spec
@@ -29,6 +32,7 @@ V2 = hasattr(discord.ui, "LayoutView")
 CUDDLE_ID = 93284396739604480          # #cuddle; both are editable in `.wld play`
 GUIDE_ID = 1556216673508528188         # #server-guide
 TICK_SECONDS = 20
+COUNT_GAP = 10                         # seconds between edits that only change the "waiting" number
 MAX_TRIES = 3                          # send attempts per posting time before waiting for the next one
 CUSTOM_ID = "wldplay:"
 
@@ -61,7 +65,7 @@ if V2:
     class PlayCard(discord.ui.LayoutView):
         """`keys`: which buttons to show ("day" gets its own row). Built fresh for every post."""
 
-        def __init__(self, cog, keys, casino_id: Optional[int] = None, banner: bool = True):
+        def __init__(self, cog, keys, casino_id: Optional[int] = None, banner: bool = True, waiting: int = 0):
             super().__init__(timeout=None)
             parts: list = []
             if banner:
@@ -75,6 +79,9 @@ if V2:
                 if key in keys]
             if row:
                 parts.append(discord.ui.ActionRow(*row))
+            if "duel" in keys:
+                label = "Find a duel" + (f" · {waiting} waiting" if waiting else "")
+                parts.append(discord.ui.ActionRow(_PlayButton(cog, "duel", label, "⚔️")))
             if casino_id:
                 parts.append(discord.ui.Separator())
                 parts.append(discord.ui.TextDisplay(f"-# more games in <#{casino_id}>"))
@@ -104,7 +111,9 @@ class PlayMixin:
     def _play_setup(self) -> None:
         self._play_live = False           # on anywhere? Gates the guide's Play line (`@play`)
         self._play_task = None
-        self._play_views: list = []       # every view this load registered or sent, stopped on unload
+        self._play_views: dict = {}       # (guild id, place) -> the view on that live card, stopped on unload
+        self._play_count_tasks: dict = {} # guild id -> a pending "waiting" number update
+        self._play_count_last: dict = {}  # guild id -> when the last one went out
         self._play_locks: dict = {}       # guild id -> Lock: one post or settings change at a time
         self._play_tap_lock = asyncio.Lock()
         self._play_tries: dict = {}       # (guild id, slot) -> failed sends
@@ -120,7 +129,7 @@ class PlayMixin:
             if V2:
                 routing = PlayCard(self, tuple(play.BUTTONS), banner=False)
                 self.bot.add_view(routing)
-                self._play_views.append(routing)
+                self._play_views["routing"] = routing
                 self._play_task = asyncio.create_task(self._play_loop())
         except Exception:
             log.exception("play: could not start")
@@ -128,13 +137,20 @@ class PlayMixin:
     def cog_unload(self) -> None:
         if self._play_task is not None:
             self._play_task.cancel()
-        for view in self._play_views:
+        for task in self._play_count_tasks.values():
+            task.cancel()
+        for view in self._play_views.values():
             view.stop()
         self._play_views.clear()
         super().cog_unload()
 
     async def _play_loop(self) -> None:
         await self.bot.wait_until_ready()
+        for guild in list(self.bot.guilds):
+            try:
+                await self._play_refresh(guild)     # live cards pick up this version's buttons without a repost
+            except Exception:
+                log.exception("play: refreshing the live cards failed for %s", guild.id)
         while True:
             for guild in list(self.bot.guilds):
                 try:
@@ -191,7 +207,24 @@ class PlayMixin:
             keys.append("quests")
         if hasattr(gamble, "run_from_card"):
             keys += ["cards", "payday"]
+        duel = self.bot.get_cog("Duel")
+        if hasattr(duel, "open_matchmaking") and await duel.matchmaking_open(guild):
+            keys.append("duel")
         return keys
+
+    async def _play_view(self, guild, keys):
+        duel = self.bot.get_cog("Duel")
+        return PlayCard(self, keys, await self._play_casino_id(guild),
+                        waiting=duel.matchmaking_waiting(guild) if "duel" in keys else 0)
+
+    def _play_track(self, guild, place: str, view) -> None:
+        """Make `view` the live one for this card. The old one is stopped first: discord.py files views by message,
+        so stopping it after an in-place edit would take the new view's buttons with it."""
+        old = self._play_views.pop((guild.id, place), None)
+        if old is not None:
+            old.stop()
+        if view is not None:
+            self._play_views[(guild.id, place)] = view
 
     async def _play_casino_id(self, guild) -> Optional[int]:
         gamble = self.bot.get_cog("GambleThreads")
@@ -218,7 +251,7 @@ class PlayMixin:
         if not keys:
             return "none of its buttons can work: the dailyquests and gamble cogs aren't loaded"
         path = play.pick_banner(self._play_data_path(), now or play.local_now())
-        view = PlayCard(self, keys, await self._play_casino_id(guild))
+        view = await self._play_view(guild, keys)
 
         def image():      # a File can only be sent once, so each attempt gets its own
             return discord.File(str(path), filename=play.BANNER_NAME)
@@ -226,16 +259,16 @@ class PlayMixin:
         old = list(conf[f"{place}_msg"] or [])
         try:
             if place == "guide" and old and old[0] == channel.id:
+                self._play_track(guild, place, view)
                 try:
                     await channel.get_partial_message(old[1]).edit(view=view, attachments=[image()])
-                    self._play_views.append(view)
                     return None
                 except discord.NotFound:
                     old = []
             message = await channel.send(view=view, file=image(), allowed_mentions=discord.AllowedMentions.none())
         except discord.HTTPException as e:
             return f"Discord refused it ({e})"
-        self._play_views.append(view)
+        self._play_track(guild, place, view)
         await self._play_save(guild, **{f"{place}_msg": [channel.id, message.id]})
         await self._play_delete(guild, old)
         return None
@@ -252,6 +285,50 @@ class PlayMixin:
         except discord.HTTPException:
             log.warning("play: couldn't delete the old card %s", saved[1], exc_info=True)
 
+    # ------------------------------------------------------------ the "waiting" number
+
+    @dpy_commands.Cog.listener()
+    async def on_wonderland_duel_queue(self, guild) -> None:
+        """The duel cog's queue changed. Updates are bunched, so a busy queue never spams Discord with edits."""
+        if not V2 or guild.id in self._play_count_tasks:
+            return                                  # one is already on its way and will read the latest number
+        wait = max(1.0, self._play_count_last.get(guild.id, 0) + COUNT_GAP - time.time())
+        self._play_count_tasks[guild.id] = asyncio.create_task(self._play_count_later(guild, wait))
+
+    async def _play_count_later(self, guild, wait: float) -> None:
+        await asyncio.sleep(wait)
+        self._play_count_tasks.pop(guild.id, None)  # a change from here on gets its own update
+        self._play_count_last[guild.id] = time.time()
+        try:
+            await self._play_refresh(guild)
+        except Exception:
+            log.exception("play: updating the waiting number failed")
+
+    async def _play_refresh(self, guild) -> None:
+        """Redraw the buttons of both live cards in place. The banner already on the message stays."""
+        async with self._play_lock(guild):
+            conf = await self._play_conf(guild)
+            if not conf["enabled"]:
+                return
+            keys = await self._play_keys(guild)
+            for place in PLACES:
+                saved = conf[f"{place}_msg"]
+                channel = guild.get_channel(saved[0]) if saved else None
+                if channel is None or not keys:
+                    continue
+                message, view = channel.get_partial_message(saved[1]), await self._play_view(guild, keys)
+                self._play_track(guild, place, view)
+                try:
+                    try:
+                        await message.edit(view=view)
+                    except discord.NotFound:
+                        continue                    # deleted by hand: the next post or daily refresh replaces it
+                    except discord.HTTPException:   # refused without the picture: send it along
+                        path = play.pick_banner(self._play_data_path(), play.local_now())
+                        await message.edit(view=view, attachments=[discord.File(str(path), filename=play.BANNER_NAME)])
+                except discord.HTTPException:
+                    log.warning("play: couldn't update the %s card", place, exc_info=True)
+
     # ------------------------------------------------------------ taps
 
     async def play_click(self, interaction: discord.Interaction, key: str) -> None:
@@ -266,6 +343,10 @@ class PlayMixin:
                 cog = self.bot.get_cog("DailyQuests")
                 if hasattr(cog, "open_quest_panel") and await cog.quests_open(guild):
                     return await cog.open_quest_panel(interaction)
+            elif key == "duel":
+                cog = self.bot.get_cog("Duel")
+                if hasattr(cog, "open_matchmaking"):
+                    return await cog.open_matchmaking(interaction)
             else:
                 cog = self.bot.get_cog("GambleThreads")
                 if hasattr(cog, "run_from_card"):
@@ -371,6 +452,10 @@ class PlayMixin:
             if not conf["enabled"]:
                 raise PanelError("Switch the Play card on first.")
             error = await self._play_post(guild, "cuddle")
+            if not error and conf["guide_id"]:
+                note = await self._play_post(guild, "guide")
+                if note:
+                    log.warning("play: refreshing the guide card failed: %s", note)
         if error:
             raise PanelError(f"Not posted: {error}.")
         return f"Posted in <#{conf['cuddle_id']}>; the previous one is gone."
@@ -460,7 +545,7 @@ def build_specs() -> list:
         Spec("enabled", "Play card", "Card", "toggle", get=conf("enabled"), apply=action("_play_apply_enabled"),
              help="On posts both copies now. Off takes them down."),
         Spec("post", "Post it in chat now", "Card", "action", apply=action("_play_apply_post"), button="Post now",
-             help="An extra post. The schedule carries on."),
+             help="An extra post; also refreshes the permanent copy. The schedule carries on."),
         Spec("usage", "Show usage numbers", "Card", "action", apply=action("_play_apply_usage"), button="Show",
              help="Taps and different members per button."),
         Spec("times", "Posting times", "Where and when", "modal", get=conf("times"), apply=action("_play_apply_times"),

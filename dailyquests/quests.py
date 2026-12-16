@@ -90,7 +90,7 @@ QUESTS = (
     Quest("welcome", "Welcome a newcomer in {#cuddle}", "Reply to, or @mention, someone who joined in the last 2 days.", CHAT),
     Quest("heist", "Finish a heist", "Run one: `.heist start` in {#bot-commands}. Win or lose, it counts once it ends.", COUNTER),
     Quest("getaway", "Make a clean getaway", "Pull off a heist and don't get caught: `.heist start` in {#bot-commands}.", COUNTER),
-    Quest("duel", "Play a duel", "Duel someone with `.duel @them <wager>` (or post `.duel <wager>` for anyone) and see the fight through. The wager has to be big enough to count.", HOOK),
+    Quest("duel", "Play a duel", "Tap **Find a duel** on the Play card in {#cuddle} to get matched, or use `.duel @them <wager>`. See the fight through; the wager has to be big enough to count.", HOOK),
     Quest("guide", "Look something up in the guide", "Type `.wld search card` (or any word) in {#bot-commands}.", HOOK),
     Quest("acro", "Play Acrophobia", "Enter an acronym or vote on one when a round pops up. Rounds run twice a day at busy hours.",
           HOOK),

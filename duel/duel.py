@@ -2,6 +2,7 @@ import asyncio
 import logging
 import random
 import time
+from datetime import datetime, timedelta
 from typing import Dict, Optional
 
 import discord
@@ -10,6 +11,7 @@ from redbot.core.utils.chat_formatting import humanize_number
 
 from . import engine
 from . import panel as panel_specs
+from .match import MATCH_CHANNEL_ID, MatchMixin
 from .settings_panel import PanelError, open_panel
 from .views import (
     BetView, DuelView, OpenChallengeView, PICK_SECONDS, RematchView, RoundView, StatsView,
@@ -53,6 +55,7 @@ DEFAULT_GUILD = {
     "quest_min_wager": 1000,  # smallest wager that counts for the daily quest
     "side_bets": True,
     "announce_channel": 0,
+    "match_channel": MATCH_CHANNEL_ID,   # where matchmaking posts and fights; 0 = matchmaking off
     "season": {"id": "", "pot": 0},
     "last_season": {},
     "escrow": {},           # fights in progress: coins taken from members and not yet paid out or refunded
@@ -68,6 +71,7 @@ DEFAULT_MEMBER = {
     "games": 0,
     "streak": 0,
     "best_streak": 0,
+    "mm_limit": 0,          # the wager limit they last searched with (prefills the form)
     "s_id": "",             # season the two counters below belong to
     "s_games": 0,
     "recent": {},           # opponent id -> timestamps of duels in the last day (rating farming guard)
@@ -82,10 +86,10 @@ def _parse_amount(text: Optional[str]) -> Optional[int]:
         return None
 
 
-class Duel(commands.Cog):
-    """Wagered best-of-3 duels: pick a move each round, side bets, a monthly ladder."""
+class Duel(MatchMixin, commands.Cog):
+    """Wagered best-of-3 duels: pick a move each round, side bets, a monthly ladder, matchmaking."""
 
-    __version__ = "2.0.1"
+    __version__ = "2.1.0"
 
     def __init__(self, bot):
         self.bot = bot
@@ -96,11 +100,13 @@ class Duel(commands.Cog):
         self._active: set = set()
         self._season_lock = asyncio.Lock()
         self._task: Optional[asyncio.Task] = None
+        self._mm_setup()
 
     async def cog_load(self):
         self._task = asyncio.create_task(self._background())
 
     async def cog_unload(self):
+        self._mm_stop()
         if self._task is not None:
             self._task.cancel()
 
@@ -233,6 +239,8 @@ class Duel(commands.Cog):
         try:
             await self.bot.wait_until_red_ready()
             await self._refund_orphans()
+            for guild in self.bot.guilds:
+                self._mm_changed(guild)     # the queue starts empty: clear any old number off the Play card
             while True:
                 for guild in self.bot.guilds:
                     try:
@@ -602,9 +610,13 @@ class Duel(commands.Cog):
                 s["rematches"] = s.get("rematches", 0) + 1
             elif via == "open":
                 s["open"] = s.get("open", 0) + 1
+            elif via == "match":
+                s["matched"] = s.get("matched", 0) + 1
             daily = s.setdefault("daily", {})
             day = daily.setdefault(today, {"duels": 0, "players": []})
             day["duels"] += 1
+            if via == "match":
+                day["matched"] = day.get("matched", 0) + 1
             for pid in player_ids:
                 if pid not in day["players"]:
                     day["players"].append(pid)
@@ -775,16 +787,32 @@ class Duel(commands.Cog):
         await conf.announce_channel.set(channel.id)
         return f"Season results post in {channel.mention}."
 
+    async def _apply_match(self, guild, member, channel) -> str:
+        await self.config.guild(guild).match_channel.set(channel.id if channel is not None else 0)
+        self._mm_changed(guild)     # the Play card drops or adds its button
+        if channel is None:
+            return "Matchmaking is off. The Find a duel button goes away on the Play card's next update."
+        return f"Matchmaking is on: matches post and fight in <#{channel.id}>."
+
     async def _apply_usage(self, guild, member, _value) -> str:
         stats = await self.config.guild(guild).stats()
         daily = stats.get("daily") or {}
-        days = sorted(daily)[-7:]
+        cutoff = (datetime.now(engine.TZ).date() - timedelta(days=6)).isoformat()
+        days = [d for d in daily if d >= cutoff]       # calendar days: quiet days count as zero, not as skipped
         duels = sum(daily[d]["duels"] for d in days)
+
+        def total(key):
+            return sum(daily[d].get(key, 0) for d in days)
+
+        searchers = len({p for d in days for p in daily[d].get("searchers", [])})
         players = len({p for d in days for p in daily[d]["players"]})
         currency = await bank.get_currency_name(guild)
         season = await self.config.guild(guild).season()
-        return (f"Last {len(days) or 7} days: {duels} duels, {players} different players. All time: "
-                f"{stats.get('duels', 0)} duels, {stats.get('open', 0)} from open challenges, "
+        return (f"Last 7 days: {duels} duels, {players} different players. "
+                f"Matchmaking, last 7 days: {total('searches')} searches by {searchers}, {total('matches')} matches found, "
+                f"{total('matched')} fought, {total('expired')} searches ran out. All time: "
+                f"{stats.get('duels', 0)} duels, {stats.get('matched', 0)} from matchmaking, "
+                f"{stats.get('open', 0)} from open challenges, "
                 f"{stats.get('rematches', 0)} rematches, {stats.get('bets', 0)} side bets "
                 f"({humanize_number(stats.get('bet_volume', 0))} {currency}), "
                 f"{humanize_number(stats.get('burned', 0))} {currency} burned. "

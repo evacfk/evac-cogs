@@ -76,6 +76,7 @@ def make(**guild_values):
     cog = object.__new__(Duel)
     cog._active = set()
     cog._season_lock = asyncio.Lock()
+    cog._mm_setup()
     cog.config = FakeConfig(guild_values)
     cog.bot = SimpleNamespace(dispatch=lambda *a: None, get_cog=lambda n: None, guilds=[])
     return cog, cog.config.guild(None)
@@ -331,7 +332,7 @@ async def test_duelset_opens_the_panel_and_version_reports(monkeypatch):
 
     monkeypatch.setattr(module, "open_panel", fake_open)
     await getattr(Duel.duelset, "callback")(object.__new__(Duel), "CTX")
-    assert opened == {"title": "Duels", "n": 5}
+    assert opened == {"title": "Duels", "n": 6}
 
     class Ctx:
         async def send(self, text, **kw):

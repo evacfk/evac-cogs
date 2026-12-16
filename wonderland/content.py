@@ -77,6 +77,9 @@ PAGES = (
         Entry(".duel @user <bet>", "challenge someone to a best-of-3 duel for coins. Each round you both secretly pick a move: "
               "Card Toss beats Hat Trick, Hat Trick beats Looking Glass, Looking Glass beats Card Toss, and you only get 3 of each. "
               "The winner takes the pot minus a small house cut. A rematch button appears for the loser", requires=("duel",)),
+        Entry("Find a duel", "the button on the Play card in #cuddle: say the most you'd wager and get matched with someone else "
+              "who's searching. The stake is the lower of your two limits, and nothing is taken until you both press Ready",
+              requires=("duel", "@play")),
         Entry(".duel <bet>", "post an open challenge; the first person to press Accept gets the duel", requires=("duel",)),
         Entry(".duelstats [@user]", "a duel record, rank and streak. The Season ladder button shows the top 10; the top 3 each month split a prize pot",
               requires=("duelstats",)),

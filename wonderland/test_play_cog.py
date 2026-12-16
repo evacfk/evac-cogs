@@ -37,7 +37,7 @@ IDS = iter(range(1000, 9999))
 class Channel:
     def __init__(self, cid, log):
         self.id, self.mention, self.log = cid, f"<#{cid}>", log
-        self.messages, self.fail = {}, None
+        self.messages, self.fail, self.refuse_bare = {}, None, False
         self.perms = discord.Permissions(view_channel=True, send_messages=True, attach_files=True)
 
     def permissions_for(self, who):
@@ -58,6 +58,9 @@ class Channel:
             async def edit(self, **kw):
                 if mid not in channel.messages:
                     raise http_error(discord.NotFound, 404)
+                if channel.refuse_bare and "attachments" not in kw:
+                    raise http_error()
+                channel.messages[mid].update(kw)
                 channel.log.append(("edit", channel.id, mid))
 
             async def delete(self):
@@ -150,10 +153,10 @@ class Click:
 
 # ------------------------------------------------------------------ the card
 
-def test_the_card_has_four_buttons_a_banner_and_a_pointer_to_the_casino():
+def test_the_card_has_its_buttons_a_banner_and_a_pointer_to_the_casino():
     view = play_cog.PlayCard(object(), tuple(play.BUTTONS), CASINO)
     assert view.has_components_v2() and view.is_persistent()
-    assert buttons(view) == ["wldplay:day", "wldplay:quests", "wldplay:cards", "wldplay:payday"]
+    assert buttons(view) == ["wldplay:day", "wldplay:quests", "wldplay:cards", "wldplay:payday", "wldplay:duel"]
     assert any(p["type"] == 12 and p["items"][0]["media"]["url"] == "attachment://play.jpg" for p in parts(view))
     assert any("<#30>" in p.get("content", "") for p in parts(view))
 
@@ -319,6 +322,81 @@ async def test_a_tap_on_something_gone_or_broken_still_gets_an_answer(w):
     await w.cog.play_click(click, "payday")
     assert click.sent == ["Something went wrong. Try again in a moment."]
     await asyncio.gather(*w.cog._play_bg)
+
+
+# ------------------------------------------------------------------ find a duel
+
+def duel_cog(w, waiting=0):
+    async def opened(interaction):
+        w.calls.append(("duel",))
+    cog = SimpleNamespace(waiting=waiting, on=True, open_matchmaking=opened)
+    cog.matchmaking_open = lambda g: _ret(cog.on)
+    cog.matchmaking_waiting = lambda g: cog.waiting
+    w.cogs["Duel"] = cog
+    return cog
+
+
+def duel_label(w, cid=CUDDLE):
+    (message,) = w.guild.chans[cid].messages.values()
+    return next((p["label"] for p in parts(message["view"]) if p.get("custom_id") == "wldplay:duel"), None)
+
+
+async def test_find_a_duel_shows_the_queue_on_both_cards_and_opens_it(w):
+    duel = duel_cog(w)
+    await w.cog._play_apply_enabled(w.guild, None, True)
+    assert duel_label(w) == duel_label(w, GUIDE) == "Find a duel"
+    duel.waiting, w.log[:] = 2, []
+    await w.cog._play_refresh(w.guild)
+    assert [e[:2] for e in w.log] == [("edit", CUDDLE), ("edit", GUIDE)]                  # in place: no new posts
+    assert duel_label(w) == duel_label(w, GUIDE) == "Find a duel · 2 waiting"
+    await w.cog.play_click(Click(w.guild), "duel")
+    assert w.calls == [("duel",)]
+    duel.on = False
+    await w.cog._play_refresh(w.guild)
+    assert duel_label(w) is None
+    await asyncio.gather(*w.cog._play_bg)
+
+
+async def test_a_refused_in_place_update_is_retried_with_the_picture(w):
+    duel = duel_cog(w)
+    await w.cog._play_apply_enabled(w.guild, None, True)
+    for chan in w.guild.chans.values():
+        chan.refuse_bare = True
+    duel.waiting = 1
+    await w.cog._play_refresh(w.guild)
+    assert duel_label(w) == "Find a duel · 1 waiting"
+
+
+async def test_a_busy_queue_is_bunched_into_one_update(w, monkeypatch):
+    duel_cog(w)
+    waits, gate, refreshed = [], asyncio.Event(), []
+
+    async def fake_sleep(seconds):
+        waits.append(seconds)
+        await gate.wait()
+
+    async def refresh(guild):
+        refreshed.append(guild)
+    monkeypatch.setattr(play_cog, "asyncio", SimpleNamespace(sleep=fake_sleep, create_task=asyncio.create_task))
+    w.cog._play_refresh = refresh
+    for _ in range(5):
+        await w.cog.on_wonderland_duel_queue(w.guild)
+    task = w.cog._play_count_tasks[w.guild.id]
+    gate.set()
+    await task
+    assert len(refreshed) == 1 and waits == [1.0] and not w.cog._play_count_tasks
+    await w.cog.on_wonderland_duel_queue(w.guild)                                          # right after: waits out the gap
+    await w.cog._play_count_tasks[w.guild.id]
+    assert waits[1] > play_cog.COUNT_GAP - 2
+
+
+async def test_an_in_place_update_stops_the_view_it_replaces(w):
+    duel_cog(w)
+    await w.cog._play_apply_enabled(w.guild, None, True)
+    old = w.cog._play_views[(w.guild.id, "cuddle")]
+    await w.cog._play_refresh(w.guild)
+    new = w.cog._play_views[(w.guild.id, "cuddle")]
+    assert old.is_finished() and not new.is_finished() and new is not old
 
 
 # ------------------------------------------------------------------ lifecycle, panel

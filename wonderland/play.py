@@ -125,7 +125,7 @@ def day_text(rows: List[dict]) -> str:
 # ------------------------------------------------------------------ tap counts
 
 KEEP_DAYS = 35
-BUTTONS = {"day": "Your day", "quests": "Daily Quests", "cards": "Daily Cards", "payday": "Payday", "pet": "Pet care (on Your day)"}
+BUTTONS = {"day": "Your day", "quests": "Daily Quests", "cards": "Daily Cards", "payday": "Payday", "duel": "Find a duel", "pet": "Pet care (on Your day)"}
 
 
 def count_tap(days: Dict[str, dict], day: str, key: str, place: str, user_id: int) -> None:

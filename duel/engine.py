@@ -1,8 +1,10 @@
 """Pure duel rules: moves, ratings, rake, side-bet payouts, seasons. No discord and no Red in here."""
+import math
 import random
+import re
 import time
 from datetime import datetime, timedelta
-from typing import Dict, List, Optional, Sequence, Tuple
+from typing import Dict, List, NamedTuple, Optional, Sequence, Tuple
 from zoneinfo import ZoneInfo
 
 TZ = ZoneInfo("America/Los_Angeles")
@@ -140,6 +142,60 @@ def recent_opponents(recent: Dict[str, List[float]], now: Optional[float] = None
         if keep:
             out[opp] = keep
     return out
+
+
+# ------------------------------------------------------------------ matchmaking
+PAIR_POOL = 8       # longest-waiting people considered at once (105 ways to pair 8)
+
+
+class Seeker(NamedTuple):
+    uid: int
+    limit: int      # the most they'd wager, already capped by what they have
+    rating: int
+    joined: float
+
+
+def parse_wager(text: str) -> Optional[int]:
+    """"5000", "5,000", "5k" or "1.5m" -> coins, else None."""
+    match = re.fullmatch(r"(\d+(?:\.\d+)?)([km]?)", str(text).replace(",", "").replace(" ", "").lower())
+    if match is None or ("." in match[1] and not match[2]):
+        return None
+    value = int(round(float(match[1]) * {"": 1, "k": 1000, "m": 1_000_000}[match[2]]))
+    return value if value > 0 else None
+
+
+def _pair_cost(a: Seeker, b: Seeker) -> Tuple[int, int]:
+    """How bad a pairing is: how far apart the limits are (as a ratio, in coarse steps), then the rating gap."""
+    return round(abs(math.log2(a.limit / b.limit)) * 10), abs(a.rating - b.rating)
+
+
+def _best_pairs(pool: List[Seeker]) -> Tuple[Tuple[int, int], List[Tuple[Seeker, Seeker]]]:
+    if not pool:
+        return (0, 0), []
+    first, best = pool[0], None
+    for i in range(1, len(pool)):
+        cost, pairs = _best_pairs(pool[1:i] + pool[i + 1:])
+        here = _pair_cost(first, pool[i])
+        total = (cost[0] + here[0], cost[1] + here[1])
+        if best is None or total < best[0]:
+            best = (total, [(first, pool[i])] + pairs)
+    return best
+
+
+def pair_up(waiting: Sequence[Seeker]) -> List[Tuple[Seeker, Seeker]]:
+    """Pair everyone so limits are as close as possible overall, then ratings. With an odd number, whoever fits
+    worst sits out; on a tie it's the newest."""
+    pool = sorted(waiting, key=lambda s: s.joined)[:PAIR_POOL]
+    if len(pool) < 2:
+        return []
+    if len(pool) % 2 == 0:
+        return _best_pairs(pool)[1]
+    best = None
+    for out in reversed(range(len(pool))):
+        candidate = _best_pairs(pool[:out] + pool[out + 1:])
+        if best is None or candidate[0] < best[0]:
+            best = candidate
+    return best[1]
 
 
 # ------------------------------------------------------------------ seasons
