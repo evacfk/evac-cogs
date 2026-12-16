@@ -417,3 +417,28 @@ async def test_only_commands_with_a_hub_button_can_be_made_button_only(tmp_path)
     assert group.hub_only.data == ["card daily", "payday"]
     assert "every hub command" in await cog._apply_hub_only(None, None, {"names": ""})
     assert group.hub_only.data == []
+
+
+# --------------------------------------------------------------------- Find a duel on the hub
+
+
+def test_hub_shows_find_a_duel_next_to_active_tables_only_when_asked():
+    view = hub_card.CasinoCard(object(), LIVE, True, FLAGSHIP_KEYS, QUESTS_CUSTOM_ID, duel=True)
+    parts = list(walk(view.to_components()))
+    buttons = {b["custom_id"]: b for b in parts if b["type"] == 2}
+    assert buttons[hub_card.DUEL_CUSTOM_ID]["label"] == "Find a duel"
+    rows = [p for p in parts if p["type"] == 1 and any(c.get("custom_id") == "gamblehub:active" for c in p["components"])]
+    assert [c["custom_id"] for c in rows[0]["components"]] == ["gamblehub:active", hub_card.DUEL_CUSTOM_ID]
+    _, plain = card_payload()
+    assert hub_card.DUEL_CUSTOM_ID not in {p.get("custom_id") for p in plain}
+    assert sum(1 for _ in parts) <= 40
+
+
+@pytest.mark.asyncio
+async def test_duel_button_routes_to_the_cog():
+    calls = []
+    cog = SimpleNamespace(handle_duel_click=lambda i: _rec(calls, ("duel",)))
+    view = hub_card.CasinoCard(cog, LIVE, True, FLAGSHIP_KEYS, QUESTS_CUSTOM_ID, duel=True)
+    items = {getattr(i, "custom_id", None): i for i in view.walk_children()}
+    await items[hub_card.DUEL_CUSTOM_ID].callback(None)
+    assert calls == [("duel",)]

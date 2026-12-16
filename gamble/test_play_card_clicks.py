@@ -109,3 +109,56 @@ async def test_clicks_on_the_hub_itself_are_unchanged_and_counted():
     cog, click, ran, taps = world(tapped=HUB)
     await cog.handle_hub_click(click, "payday")
     assert ran[0].channel.id == HUB and ran[0].channel._real_channel is click.channel and taps == ["payday"]
+
+
+# --------------------------------------------------------------------- the hub's own Find a duel button
+
+
+class _Resp:
+    def __init__(self):
+        self.sent = []
+
+    async def send_message(self, text, **kw):
+        self.sent.append(text)
+
+
+def _hub_cog(duel):
+    cog = object.__new__(GambleThreads)
+    cog.bot = SimpleNamespace(get_cog=lambda name: duel if name == "Duel" else None)
+    return cog
+
+
+@pytest.mark.asyncio
+async def test_hub_duel_click_opens_matchmaking_when_it_is_on():
+    opened = []
+
+    class FakeDuel:
+        async def matchmaking_open(self, guild):
+            return True
+
+        async def open_matchmaking(self, interaction):
+            opened.append(interaction)
+
+    ix = SimpleNamespace(guild=object(), response=_Resp())
+    await _hub_cog(FakeDuel()).handle_duel_click(ix)
+    assert opened == [ix] and ix.response.sent == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("duel", [None, "off", "broken"])
+async def test_hub_duel_click_says_so_when_matchmaking_is_unavailable(duel):
+    class Off:
+        async def matchmaking_open(self, guild):
+            return False
+
+        async def open_matchmaking(self, interaction):
+            raise AssertionError("must not open")
+
+    class Broken(Off):
+        async def matchmaking_open(self, guild):
+            raise RuntimeError("boom")
+
+    cog = _hub_cog({"off": Off(), "broken": Broken()}.get(duel))
+    ix = SimpleNamespace(guild=object(), response=_Resp())
+    await cog.handle_duel_click(ix)
+    assert ix.response.sent == ["Duel matchmaking isn't available right now."]

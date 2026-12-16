@@ -15,7 +15,7 @@ Use it to answer "does a cog already cover this?" and "what depends on this cog?
 - **celebrations** 1.2.1: Birthdays (hoisted role, wondercoin gift, posts), join-anniversary shout-outs and year club roles.
 - **dailyquests** 1.4.1: Daily quests with streak badges, XP and weekly prizes
 - **duel** 2.1.0: 1v1 best-of-3 wagered duels with moves, side bets and a ladder
-- **gamble** 1.11.0: Per-user gambling threads plus the Wondercasino hub menu.
+- **gamble** 1.12.0: Per-user gambling threads plus the Wondercasino hub menu.
 - **hungergames** 1.4.1: A weekly Hunger Games: Reaping, training challenges, live arena broadcasts and Wondercoin sponsorship.
 - **lurker** 2.7.0: Auto-hide inactive members behind a Lurker role.
 - **minigamehub** 1.7.0: Unified, config-driven minigame spawner (pet/mathdrop/hunt/lootdrop).
@@ -88,16 +88,16 @@ v2.1.0 · Duel · 1848 lines · 75 tests
 Commands:
 - `.duelset`: version
 - Standalone: `.duel`, `.duelstats`
-Links: calls cardcollect; called by wonderland
+Links: calls cardcollect; called by gamble, wonderland
 Needs: no extra pip packages · Config scopes: guild, member
 
 ### gamble
-v1.11.0 · GambleThreads · 3930 lines · 160 tests
+v1.12.0 · GambleThreads · 3950 lines · 164 tests
 Commands:
 - `.gamblehub`: addgame, addmodalgame, banners, canvas, listgames, lockdown, notifyrecipient, removegame, setup
 - `.gambleset`: settings, version
 - Standalone: `.endgambling`, `.gamble`
-Links: calls dailyquests, lurker; called by dailyquests, wonderland
+Links: calls dailyquests, duel, lurker; called by dailyquests, wonderland
 Needs: Pillow · Config scopes: guild
 Data: The pixel canvas stores, per guild in the cog's data folder: every painted pixel (position, colour, the owner's user ID, price, time, and any text up to 100 characters),…
 

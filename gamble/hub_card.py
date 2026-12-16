@@ -31,6 +31,7 @@ ACCENT = 0x8E3044
 TITLE = "## ˚₊‧ Wondercasino ‧₊˚"
 SUBTITLE = "-# ୨ pick a game and get your own table · this channel stays quiet ୧"
 FOOTER = "-# † the house always smiles"
+DUEL_CUSTOM_ID = "gamblehub:duel"
 MORE_PLACEHOLDER = "꒰ more… ꒱"
 
 # Order of the "more" menu. Keys not listed keep their registry order after these.
@@ -145,6 +146,8 @@ if V2:
                 await self.cog.show_active_sessions(interaction)
             elif self.key == "quests":
                 await self.cog.handle_quests_click(interaction)
+            elif self.key == "duel":
+                await self.cog.handle_duel_click(interaction)
             else:
                 await self.cog.handle_hub_click(interaction, self.key)
 
@@ -166,7 +169,7 @@ if V2:
         """The hub card. Built fresh on every render; one routing copy is registered at load."""
 
         def __init__(self, cog, games: dict, quests: bool, flagship_keys: Iterable[str],
-                     quests_custom_id: str, banner: bool = True):
+                     quests_custom_id: str, banner: bool = True, duel: bool = False):
             super().__init__(timeout=None)
             grey, blurple = discord.ButtonStyle.secondary, discord.ButtonStyle.primary
 
@@ -187,8 +190,10 @@ if V2:
                 row.append(_HubButton(cog, "quests", quests_custom_id, "Daily Quests", "\U0001F4DC", grey))
             children.append(discord.ui.ActionRow(*row))
             children.append(discord.ui.ActionRow(_MoreSelect(cog, more_options(games, flagship_keys, True))))
-            children.append(discord.ui.ActionRow(
-                _HubButton(cog, "active", "gamblehub:active", "Active Tables", "\U0001F4CB", grey)))
+            bottom = [_HubButton(cog, "active", "gamblehub:active", "Active Tables", "\U0001F4CB", grey)]
+            if duel:
+                bottom.append(_HubButton(cog, "duel", DUEL_CUSTOM_ID, "Find a duel", "\u2694\ufe0f", grey))
+            children.append(discord.ui.ActionRow(*bottom))
             children.append(discord.ui.Separator())
             children.append(discord.ui.TextDisplay(FOOTER))
             self.add_item(discord.ui.Container(*children, accent_colour=discord.Colour(ACCENT)))

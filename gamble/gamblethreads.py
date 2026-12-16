@@ -19,7 +19,7 @@ from .settings_panel import PanelError, open_panel
 
 log = logging.getLogger("red.evac-cogs.gamble")
 
-COG_VERSION = "1.11.0"
+COG_VERSION = "1.12.0"
 
 # The pixel canvas (canvas_*.py) is built into this cog: no commands of its own. Members open it from the
 # hub's "More…" dropdown (a "canvas" mode entry, handled here instead of resolving a command); mods use
@@ -550,7 +550,7 @@ class GambleThreads(commands.Cog):
         if hub_card.V2:
             # Same custom_ids as HubView, so either copy routes a click on either look of the hub.
             routing = {k: {"label": k, "emoji": None} for k in ("gamble",) + hub_card.FLAGSHIP_ROW}
-            self.bot.add_view(hub_card.CasinoCard(self, routing, True, FLAGSHIP_KEYS, QUESTS_CUSTOM_ID, banner=False))
+            self.bot.add_view(hub_card.CasinoCard(self, routing, True, FLAGSHIP_KEYS, QUESTS_CUSTOM_ID, banner=False, duel=True))
         self.bot.add_view(CloseTableView(self))
         self.bot.add_check(self._hub_only_check)
         self.bot.add_view(canvas_ui.LiveView(self))
@@ -1465,6 +1465,20 @@ class GambleThreads(commands.Cog):
             return
         await opener(interaction)
 
+    async def _duel_available(self, guild: discord.Guild) -> bool:
+        """Whether the duel cog is loaded with matchmaking switched on, so the hub shows Find a duel."""
+        try:
+            duel = self.bot.get_cog("Duel")
+            return bool(hasattr(duel, "open_matchmaking") and await duel.matchmaking_open(guild))
+        except Exception:
+            return False
+
+    async def handle_duel_click(self, interaction: discord.Interaction) -> None:
+        """The hub's Find a duel button: hands over to the duel cog, which asks for a wager limit."""
+        if interaction.guild is not None and await self._duel_available(interaction.guild):
+            return await self.bot.get_cog("Duel").open_matchmaking(interaction)
+        await interaction.response.send_message("Duel matchmaking isn't available right now.", ephemeral=True)
+
     async def _hub_uses_card(self, guild: discord.Guild) -> bool:
         return hub_card.V2 and await self.config.guild(guild).hub_style() == "card"
 
@@ -1508,7 +1522,8 @@ class GambleThreads(commands.Cog):
 
         try:
             if await self._hub_uses_card(guild):
-                view = hub_card.CasinoCard(self, games, quests, FLAGSHIP_KEYS, QUESTS_CUSTOM_ID)
+                duel = await self._duel_available(guild)
+                view = hub_card.CasinoCard(self, games, quests, FLAGSHIP_KEYS, QUESTS_CUSTOM_ID, duel=duel)
                 banner = hub_card.pick_banner(self._data_path())
                 if message is None:
                     await repost(view=view, file=hub_card.banner_file(banner))
@@ -1527,7 +1542,7 @@ class GambleThreads(commands.Cog):
                     if is_card:
                         raise
                     # Discord refused to turn the classic message into a card: post a fresh one.
-                    view = hub_card.CasinoCard(self, games, quests, FLAGSHIP_KEYS, QUESTS_CUSTOM_ID)
+                    view = hub_card.CasinoCard(self, games, quests, FLAGSHIP_KEYS, QUESTS_CUSTOM_ID, duel=duel)
                     await repost(view=view, file=hub_card.banner_file(banner))
                 await conf.banner_day.set(hub_card.today_pacific())
                 return None
