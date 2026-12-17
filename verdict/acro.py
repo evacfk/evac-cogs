@@ -1,6 +1,6 @@
 """Acrophobia: the second Verdict round type, a quick acronym game.
 
-Once a day, an hour after the daily question posts (10am Pacific), the bot posts 3-4 random letters in the same channel.
+Once a day, an hour after the daily question posts (10am Pacific), the bot posts three random letters in the same channel.
 Members tap Submit and write one word per letter (each starting with its letter, in order), anonymously. After 4 hours
 the entries go up numbered for a 4 hour vote (one vote each, never for your own). The winner gets wondercoin from a
 capped daily faucet.
@@ -27,6 +27,7 @@ from . import engine
 from .constants import (
     ACRO_MAX_ENTRIES, ACRO_MAX_PRIZE, ACRO_MIN_ENTRIES, ACRO_REVIEW_DAYS, ACRO_REVIEW_MIN_AVG,
     ACRO_START_GRACE_SECONDS, ACRO_START_OFFSET_HOURS, ACRO_SUBMIT_SECONDS, ACRO_VOTE_SECONDS, ACRO_HISTORY, KEEP_MONTHS,
+    ACRO_THREE_LETTERS_FROM,
 )
 from .settings_panel import PanelError
 
@@ -116,7 +117,9 @@ class AcroMixin:
                 return "Open `.verdict settings` and pick the channel first."
             seq = await conf.acro_seq() + 1
             rid = f"{seq}x{int(now_ts)}"
-            cur = {"rid": rid, "seq": seq, "letters": ae.pick_letters(), "theme": ae.pick_theme(await conf.acro_themes()),
+            letter_count = 3 if engine.pt_date(now_ts) >= ACRO_THREE_LETTERS_FROM else None
+            cur = {"rid": rid, "seq": seq, "letters": ae.pick_letters(count=letter_count),
+                   "theme": ae.pick_theme(await conf.acro_themes()),
                    "phase": "submit", "started_ts": now_ts, "submit_ends_ts": now_ts + ACRO_SUBMIT_SECONDS,
                    "vote_ends_ts": None, "channel_id": channel.id, "message_id": None, "vote_message_id": None,
                    "entries": {}, "order": [], "removed": [], "votes": {}, "manual": manual}

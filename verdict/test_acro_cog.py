@@ -543,6 +543,22 @@ async def test_the_daily_round_follows_the_daily_post_hour_setting(acro):
     assert len(env.chan.sent) == 1
 
 
+@pytest.mark.parametrize("now, manual, count", [
+    (ts(2026, 12, 18, 0) - 1, True, 4),
+    (ts(2026, 12, 18, 0), True, 3),
+    (ts(2026, 12, 18, 10), False, 3),
+])
+async def test_rounds_use_three_letters_from_december_18_pacific(acro, monkeypatch, now, manual, count):
+    env = acro
+    monkeypatch.setattr(env.amod.ae.random, "choice", lambda choices: choices[-1])
+    if manual:
+        await start(env, now=now)
+    else:
+        env.clock.t = now
+        await env.cog._acro_tick(env.g, now)
+    assert len((await cur(env))["letters"]) == count
+
+
 async def test_phases_last_hours_and_close_on_the_clock(acro):
     env = acro
     nine = ts(2026, 11, 26, 10, 0)
