@@ -12,6 +12,7 @@ from .settings_panel import PanelError
 SERIES = "Winter 2026"
 RETIRE_ON = "2027-01-15"
 BOOST = 3.0
+DROP_BOOST = 5.0
 CUTOFF_LABEL = "midnight Pacific at the start of January 15, 2027"
 MIN_CARDS = 8
 MAX_CARDS = 12

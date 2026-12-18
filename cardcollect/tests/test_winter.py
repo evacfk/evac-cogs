@@ -128,7 +128,11 @@ async def test_drop_daily_and_pack_share_the_cutoff(cog, monkeypatch, hour, minu
     assert await cog._post_drop(channel, guild, is_test=True) is None
     assert isinstance(await cog.daily_pull(guild, a), tuple)
     assert isinstance(await cog.open_bonus_pack(guild, b), dict)
-    assert calls == [(active, 3 if active else None)] * 3
+    assert calls == [
+        (active, 5 if active else None),  # ambient drop
+        (active, 3 if active else None),  # daily pull
+        (active, 3 if active else None),  # pack
+    ]
 
 
 @pytest.mark.asyncio

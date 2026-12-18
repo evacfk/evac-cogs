@@ -433,7 +433,7 @@ class CardCollect(winter.WinterActions, TradeUpActions, commands.Cog):
         weights = await conf.drop_weights()
         drop_size = max(1, min(MAX_DROP_SIZE, await conf.drop_size()))
         window = await conf.draw_window_seconds()
-        pool_cards, boosts = await self._weighted_pool(guild)
+        pool_cards, boosts = await self._weighted_pool(guild, seasonal_boost=winter.DROP_BOOST)
         if not pool_cards:
             return "The card pool is empty. Add characters first with `.card addcard` or `.card importseries`."
 
@@ -1672,11 +1672,13 @@ class CardCollect(winter.WinterActions, TradeUpActions, commands.Cog):
 
     # -- daily pack -------------------------------------------------------
 
-    async def _weighted_pool(self, guild: discord.Guild) -> Tuple[List[Card], Dict[int, float]]:
+    async def _weighted_pool(
+        self, guild: discord.Guild, *, seasonal_boost: float = winter.BOOST
+    ) -> Tuple[List[Card], Dict[int, float]]:
         """Use one fresh pool snapshot for draw eligibility and within-tier weights."""
         featured = await self.featured_series(guild)
         pool = await self._rollable_pool_cards(guild)
-        return pool, engine.roll_boosts(pool, featured, FEATURED_BOOST, winter.BOOST)
+        return pool, engine.roll_boosts(pool, featured, FEATURED_BOOST, seasonal_boost)
 
     # -- weekly featured series ------------------------------------------------
 
