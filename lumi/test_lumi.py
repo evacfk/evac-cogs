@@ -61,12 +61,16 @@ async def test_welcome_posts_audio_or_falls_back_to_text(tts_fails):
 
     assert "moonlit maya" in cog._speak.await_args.args[0]
     channel.send.assert_awaited_once()
-    assert "<@42>" in channel.send.await_args.args[0]
     attachment = channel.send.await_args.kwargs.get("file")
     if tts_fails:
         assert attachment is None
+        assert "<@42>" in channel.send.await_args.args[0]
         assert "make yourself at home" in channel.send.await_args.args[0]
     else:
+        embed = channel.send.await_args.kwargs["embed"]
+        assert embed.author.name == "Lumi"
+        assert embed.title == "Welcome to Wonderland"
+        assert channel.send.await_args.args == ("<@42>",)
         assert attachment.filename == "lumi-welcome.mp3"
         assert attachment.fp.read() == b"audio"
         attachment.close()
@@ -102,7 +106,10 @@ async def test_custom_name_preview_posts_to_welcome_channel(raw_name, spoken):
     await command.callback(cog, ctx, name=raw_name)
 
     assert spoken in cog._speak.await_args.args[0]
-    assert welcome_channel.send.await_args.args[0] == f"🌙 Welcome to Wonderland, {spoken}!"
+    assert welcome_channel.send.await_args.args == (None,)
+    embed = welcome_channel.send.await_args.kwargs["embed"]
+    assert embed.title == "Welcome to Wonderland"
+    assert embed.description == f"For {spoken}"
     attachment = welcome_channel.send.await_args.kwargs["file"]
     assert attachment.filename == "lumi-welcome.mp3"
     attachment.close()
@@ -136,9 +143,13 @@ async def test_join_uses_generic_greeting_for_blocked_names(username, display_na
     await cog.on_member_join(member)
 
     assert "friend" in cog._speak.await_args.args[0]
-    caption = channel.send.await_args.args[0]
-    assert "Welcome to Wonderland, friend!" in caption
-    assert "<@12>" not in caption
+    if tts_fails:
+        caption = channel.send.await_args.args[0]
+        assert "Welcome to Wonderland, friend!" in caption
+        assert "<@12>" not in caption
+    else:
+        assert channel.send.await_args.args == (None,)
+        assert channel.send.await_args.kwargs["embed"].description == "For friend"
     attachment = channel.send.await_args.kwargs.get("file")
     if attachment:
         attachment.close()

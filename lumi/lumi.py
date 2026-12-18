@@ -32,6 +32,7 @@ from .constants import (
     ROASTS,
     STORIES,
 )
+from .embeds import voice_embed
 from .engine import is_blocked_name, preview_name, spoken_name
 
 log = logging.getLogger("red.lumi")
@@ -107,13 +108,13 @@ class Lumi(commands.Cog):
 
     async def _send_welcome(self, name: str, display: str, channel):
         text = random.choice(GREETINGS).format(name=name)
-        caption = f"🌙 Welcome to Wonderland, {display}!"
         await self._post_voice(
             channel,
             text,
-            caption,
+            "Welcome to Wonderland",
+            recipient=display,
             filename="lumi-welcome.mp3",
-            fallback=f"{caption} I'm Lumi — make yourself at home.",
+            fallback=f"🌙 Welcome to Wonderland, {display}! I'm Lumi — make yourself at home.",
         )
 
     @commands.Cog.listener()
@@ -192,18 +193,33 @@ class Lumi(commands.Cog):
             await ctx.send(f"Test welcome posted in {channel.mention}.")
 
     async def _post_voice(
-        self, channel, text: str, caption: str, *, filename="lumi.mp3", fallback=None
+        self, channel, text: str, title: str, *, recipient=None,
+        filename="lumi.mp3", fallback=None,
     ) -> bool:
+        caption = f"Lumi · {title}"
+        if recipient:
+            caption += f"\nFor {recipient}"
         try:
             audio = await self._speak(text)
         except Exception:
             log.exception("Lumi voice post failed")
             await channel.send(fallback or caption)
             return False
-        await channel.send(
-            caption,
-            file=discord.File(io.BytesIO(audio), filename=filename),
-        )
+
+        # Discord only notifies members mentioned in the message content.
+        mention = recipient if recipient and recipient.startswith("<@") else None
+        description = f"For {recipient}" if recipient and not mention else None
+        try:
+            await channel.send(
+                mention,
+                embed=voice_embed(title, description=description),
+                file=discord.File(io.BytesIO(audio), filename=filename),
+            )
+        except discord.Forbidden as exc:
+            if exc.code != 50013:
+                raise
+            # The audio can still be posted in channels that deny Embed Links.
+            await channel.send(caption, file=discord.File(io.BytesIO(audio), filename=filename))
         return True
 
     @lumi.command(name="say")
@@ -216,7 +232,7 @@ class Lumi(commands.Cog):
             await ctx.send("Lumi can speak up to 600 characters, including the emotion tag.")
             return
         posted = await self._post_voice(
-            ctx.channel, text, "🌙 Lumi",
+            ctx.channel, text, "Voice announcement",
             fallback="Lumi couldn't generate the announcement.",
         )
         if not posted:
@@ -232,17 +248,14 @@ class Lumi(commands.Cog):
     @commands.admin_or_permissions(manage_guild=True)
     async def lumi_question(self, ctx):
         """Post a conversation starter in Lumi's voice."""
-        await self._post_voice(
-            ctx.channel, random.choice(DAILY_QUESTIONS),
-            "🌙 Daily question from Lumi")
+        await self._post_voice(ctx.channel, random.choice(DAILY_QUESTIONS), "Daily question")
 
     @lumi.command(name="story")
     @commands.admin_or_permissions(manage_guild=True)
     async def lumi_story(self, ctx):
         """Post a short bedtime story in Lumi's voice."""
         title, text = random.choice(STORIES)
-        await self._post_voice(
-            ctx.channel, text, f"🌙 A little story from Lumi: {title}")
+        await self._post_voice(ctx.channel, text, title)
 
     @lumi.command(name="compliment")
     async def lumi_compliment(self, ctx, member: discord.Member = None):
@@ -251,7 +264,9 @@ class Lumi(commands.Cog):
         await self._post_voice(
             ctx.channel,
             random.choice(COMPLIMENTS).format(name=name),
-            f"🌙 For {display}")
+            "A compliment",
+            recipient=display,
+        )
 
     @lumi.command(name="roast")
     async def lumi_roast(self, ctx, member: discord.Member = None):
@@ -260,4 +275,6 @@ class Lumi(commands.Cog):
         await self._post_voice(
             ctx.channel,
             random.choice(ROASTS).format(name=name),
-            f"🎭 Lumi has words for {display}")
+            "A friendly roast",
+            recipient=display,
+        )
