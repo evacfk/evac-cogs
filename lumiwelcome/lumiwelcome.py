@@ -21,7 +21,7 @@ import discord
 from redbot.core import Config, commands
 
 from .constants import DEFAULT_GUILD_SETTINGS, FISH_MODEL, FISH_TTS_URL, GREETINGS, LUMI_REFERENCE_ID
-from .engine import spoken_name
+from .engine import preview_name, spoken_name
 
 log = logging.getLogger("red.lumiwelcome")
 
@@ -83,17 +83,20 @@ class LumiWelcome(commands.Cog):
 
     async def _welcome(self, member: discord.Member, channel):
         name = spoken_name(member.name, member.display_name)
+        await self._send_welcome(name, member.mention, channel)
+
+    async def _send_welcome(self, name: str, display: str, channel):
         text = random.choice(GREETINGS).format(name=name)
         try:
             audio = await self._speak(text)
         except Exception:
-            log.exception("Lumi welcome TTS failed for %s", member.id)
+            log.exception("Lumi welcome TTS failed")
             await channel.send(
-                f"🌙 Welcome to Wonderland, {member.mention}! "
+                f"🌙 Welcome to Wonderland, {display}! "
                 "I'm Lumi — make yourself at home.")
             return
         await channel.send(
-            f"🌙 Welcome to Wonderland, {member.mention}!",
+            f"🌙 Welcome to Wonderland, {display}!",
             file=discord.File(io.BytesIO(audio), filename="lumi-welcome.mp3"),
         )
 
@@ -144,6 +147,17 @@ class LumiWelcome(commands.Cog):
     @lumiwelcome.command(name="test")
     async def lumiwelcome_test(self, ctx, member: discord.Member = None):
         """Post a test welcome clip for yourself or another member."""
+        member = member or ctx.author
+        name = spoken_name(member.name, member.display_name)
+        await self._post_test(ctx, name, member.mention)
+
+    @lumiwelcome.command(name="testname")
+    async def lumiwelcome_testname(self, ctx, *, name: str):
+        """Post a test welcome speaking a name you type."""
+        name = preview_name(name)
+        await self._post_test(ctx, name, name)
+
+    async def _post_test(self, ctx, name: str, display: str):
         channel_id = await self.config.guild(ctx.guild).channel_id()
         channel = ctx.guild.get_channel(channel_id) if channel_id else ctx.channel
         if channel is None:
@@ -152,6 +166,6 @@ class LumiWelcome(commands.Cog):
                 f"`{ctx.clean_prefix}lumiwelcome channel #channel`."
             )
             return
-        await self._welcome(member or ctx.author, channel)
+        await self._send_welcome(name, display, channel)
         if channel != ctx.channel:
             await ctx.send(f"Test welcome posted in {channel.mention}.")

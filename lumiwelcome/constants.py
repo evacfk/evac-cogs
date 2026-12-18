@@ -1,6 +1,6 @@
 """LumiWelcome settings and greeting templates."""
 
-COG_VERSION = "1.0.0"
+COG_VERSION = "1.1.0"
 DEFAULT_GUILD_SETTINGS = {"enabled": False, "channel_id": None}
 
 FISH_TTS_URL = "https://api.fish.audio/v1/tts"

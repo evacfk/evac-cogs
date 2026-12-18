@@ -17,7 +17,7 @@ Use it to answer "does a cog already cover this?" and "what depends on this cog?
 - **duel** 2.2.0: 1v1 best-of-3 wagered duels with moves, side bets and a ladder
 - **gamble** 1.12.2: Per-user gambling threads plus the Wondercasino hub menu.
 - **hungergames** 1.8.0: A weekly Hunger Games: Reaping, training challenges, live arena broadcasts and Wondercoin sponsorship.
-- **lumiwelcome** 1.0.0: Lumi voice welcome for new members.
+- **lumiwelcome** 1.1.0: Lumi voice welcome for new members.
 - **lurker** 2.7.0: Auto-hide inactive members behind a Lurker role.
 - **minigamehub** 1.7.0: Unified, config-driven minigame spawner (pet/mathdrop/hunt/lootdrop).
 - **puzzle** 1.8.2: Image-reveal puzzle game with an auto-rotating image pool.
@@ -112,9 +112,9 @@ Needs: Pillow · Config scopes: guild, member
 Data: This cog stores, per member, Hunger Games totals (editions played, wins, kills, falls, best score, times drafted or volunteered, parachutes sent and coins spent) and whe…
 
 ### lumiwelcome
-v1.0.0 · LumiWelcome · 201 lines · 3 tests
+v1.1.0 · LumiWelcome · 222 lines · 4 tests
 Commands:
-- `.lumiwelcome`: channel, off, on, test
+- `.lumiwelcome`: channel, off, on, test, testname
 Links: none
 Needs: no extra pip packages · Config scopes: guild
 Data: This cog stores per-server settings.

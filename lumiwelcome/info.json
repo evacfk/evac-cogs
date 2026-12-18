@@ -17,5 +17,5 @@
         "fish audio"
     ],
     "type": "COG",
-    "end_user_data_statement": "This cog stores per-server settings. It sends the cleaned Discord username in the greeting text to Fish Audio and posts the returned clip in Discord. TTS failure logs include the Discord user ID."
+    "end_user_data_statement": "This cog stores per-server settings. It sends the cleaned Discord username or custom preview name in the greeting text to Fish Audio and posts the returned clip in Discord."
 }
