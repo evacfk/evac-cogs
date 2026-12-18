@@ -29,7 +29,7 @@ Checked on 2026-12-16. Some stub suites skip integration tests. Use C for full R
 | duel | C | Needs real `redbot.core.bank` |
 | gamble | C | Needs real `redbot.core.bank` |
 | hungergames | B or C | 38 failures in A |
-| lumiwelcome | C | Uses Red command callbacks. Fish Audio is mocked. |
+| lumi | C | Uses Red command callbacks. Fish Audio is mocked. |
 | lurker | B or C | |
 | minigamehub | C | Needs real redbot.core.bank |
 | puzzle | C | Needs real `redbot.core.bank` |

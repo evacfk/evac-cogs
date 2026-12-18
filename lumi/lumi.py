@@ -1,4 +1,4 @@
-"""LumiWelcome: welcome new Wonderland members with a Lumi voice clip.
+"""Lumi speaks welcomes, questions, stories, compliments and roasts.
 
 On member join, generates a short Fish Audio (s3-pro-free) greeting in
 Lumi's voice (voice B) and posts it as an MP3 in the configured channel,
@@ -20,19 +20,31 @@ import aiohttp
 import discord
 from redbot.core import Config, commands
 
-from .constants import DEFAULT_GUILD_SETTINGS, FISH_MODEL, FISH_TTS_URL, GREETINGS, LUMI_REFERENCE_ID
+from .constants import (
+    COMPLIMENTS,
+    DAILY_QUESTIONS,
+    DEFAULT_GUILD_SETTINGS,
+    FISH_MODEL,
+    FISH_TTS_URL,
+    GREETINGS,
+    LUMI_REFERENCE_ID,
+    ROASTS,
+    STORIES,
+)
 from .engine import preview_name, spoken_name
 
-log = logging.getLogger("red.lumiwelcome")
+log = logging.getLogger("red.lumi")
 
 
-class LumiWelcome(commands.Cog):
-    """Welcome new members with a Lumi voice clip."""
+class Lumi(commands.Cog):
+    """Lumi, Wonderland's warm regular, in voice."""
 
     def __init__(self, bot):
         self.bot = bot
+        # Keep Red's original settings namespace across the package rename.
         self.config = Config.get_conf(
-            self, identifier=2026121801, force_registration=True)
+            self, identifier=2026121801, force_registration=True, cog_name="LumiWelcome"
+        )
         self.config.register_guild(**DEFAULT_GUILD_SETTINGS)
         self.session = aiohttp.ClientSession(
             timeout=aiohttp.ClientTimeout(total=60))
@@ -87,17 +99,13 @@ class LumiWelcome(commands.Cog):
 
     async def _send_welcome(self, name: str, display: str, channel):
         text = random.choice(GREETINGS).format(name=name)
-        try:
-            audio = await self._speak(text)
-        except Exception:
-            log.exception("Lumi welcome TTS failed")
-            await channel.send(
-                f"🌙 Welcome to Wonderland, {display}! "
-                "I'm Lumi — make yourself at home.")
-            return
-        await channel.send(
-            f"🌙 Welcome to Wonderland, {display}!",
-            file=discord.File(io.BytesIO(audio), filename="lumi-welcome.mp3"),
+        caption = f"🌙 Welcome to Wonderland, {display}!"
+        await self._post_voice(
+            channel,
+            text,
+            caption,
+            filename="lumi-welcome.mp3",
+            fallback=f"{caption} I'm Lumi — make yourself at home.",
         )
 
     @commands.Cog.listener()
@@ -110,49 +118,54 @@ class LumiWelcome(commands.Cog):
         channel_id = await guild_config.channel_id()
         channel = member.guild.get_channel(channel_id) if channel_id else None
         if channel is None:
-            log.warning("LumiWelcome enabled but no channel set in %s",
+            log.warning("Lumi welcome enabled but no channel set in %s",
                         member.guild.id)
             return
         await self._welcome(member, channel)
 
     @commands.group(invoke_without_command=True)
     @commands.guild_only()
-    @commands.admin_or_permissions(manage_guild=True)
-    async def lumiwelcome(self, ctx):
-        """Configure Lumi's voice welcome."""
+    async def lumi(self, ctx):
+        """Lumi, in voice."""
         await ctx.send_help()
 
-    @lumiwelcome.command(name="channel")
-    async def lumiwelcome_channel(self, ctx, channel: discord.TextChannel):
+    @lumi.group(name="welcome", invoke_without_command=True)
+    @commands.admin_or_permissions(manage_guild=True)
+    async def lumi_welcome(self, ctx):
+        """Configure Lumi's personalized voice welcome."""
+        await ctx.send_help()
+
+    @lumi_welcome.command(name="channel")
+    async def lumi_welcome_channel(self, ctx, channel: discord.TextChannel):
         """Set the channel Lumi welcomes new members in."""
         await self.config.guild(ctx.guild).channel_id.set(channel.id)
         await ctx.send(f"Lumi will welcome new members in {channel.mention}.")
 
-    @lumiwelcome.command(name="on")
-    async def lumiwelcome_on(self, ctx):
+    @lumi_welcome.command(name="on")
+    async def lumi_welcome_on(self, ctx):
         """Turn Lumi's voice welcome on."""
         if not await self.config.guild(ctx.guild).channel_id():
             await ctx.send("Set a channel first with "
-                           "`[p]lumiwelcome channel #channel`.")
+                           f"`{ctx.clean_prefix}lumi welcome channel #channel`.")
             return
         await self.config.guild(ctx.guild).enabled.set(True)
         await ctx.send("Lumi's voice welcome is on. 🌙")
 
-    @lumiwelcome.command(name="off")
-    async def lumiwelcome_off(self, ctx):
+    @lumi_welcome.command(name="off")
+    async def lumi_welcome_off(self, ctx):
         """Turn Lumi's voice welcome off."""
         await self.config.guild(ctx.guild).enabled.set(False)
         await ctx.send("Lumi's voice welcome is off.")
 
-    @lumiwelcome.command(name="test")
-    async def lumiwelcome_test(self, ctx, member: discord.Member = None):
+    @lumi_welcome.command(name="test")
+    async def lumi_welcome_test(self, ctx, member: discord.Member = None):
         """Post a test welcome clip for yourself or another member."""
         member = member or ctx.author
         name = spoken_name(member.name, member.display_name)
         await self._post_test(ctx, name, member.mention)
 
-    @lumiwelcome.command(name="testname")
-    async def lumiwelcome_testname(self, ctx, *, name: str):
+    @lumi_welcome.command(name="testname")
+    async def lumi_welcome_testname(self, ctx, *, name: str):
         """Post a test welcome speaking a name you type."""
         name = preview_name(name)
         await self._post_test(ctx, name, name)
@@ -163,9 +176,65 @@ class LumiWelcome(commands.Cog):
         if channel is None:
             await ctx.send(
                 "The welcome channel is unavailable. Set a new one with "
-                f"`{ctx.clean_prefix}lumiwelcome channel #channel`."
+                f"`{ctx.clean_prefix}lumi welcome channel #channel`."
             )
             return
         await self._send_welcome(name, display, channel)
         if channel != ctx.channel:
             await ctx.send(f"Test welcome posted in {channel.mention}.")
+
+    async def _post_voice(
+        self, channel, text: str, caption: str, *, filename="lumi.mp3", fallback=None
+    ):
+        try:
+            audio = await self._speak(text)
+        except Exception:
+            log.exception("Lumi voice post failed")
+            await channel.send(fallback or caption)
+            return
+        await channel.send(
+            caption,
+            file=discord.File(io.BytesIO(audio), filename=filename),
+        )
+
+    @lumi.command(name="say")
+    @commands.admin_or_permissions(manage_guild=True)
+    async def lumi_say(self, ctx, *, text: str):
+        """Have Lumi speak the text you enter."""
+        if not text.startswith("["):
+            text = "[warm] " + text
+        await self._post_voice(ctx.channel, text[:600], "🌙 Lumi")
+
+    @lumi.command(name="question")
+    @commands.admin_or_permissions(manage_guild=True)
+    async def lumi_question(self, ctx):
+        """Post a conversation starter in Lumi's voice."""
+        await self._post_voice(
+            ctx.channel, random.choice(DAILY_QUESTIONS),
+            "🌙 Daily question from Lumi")
+
+    @lumi.command(name="story")
+    @commands.admin_or_permissions(manage_guild=True)
+    async def lumi_story(self, ctx):
+        """Post a short bedtime story in Lumi's voice."""
+        title, text = random.choice(STORIES)
+        await self._post_voice(
+            ctx.channel, text, f"🌙 A little story from Lumi: {title}")
+
+    @lumi.command(name="compliment")
+    async def lumi_compliment(self, ctx, member: discord.Member = None):
+        """Lumi compliments you, or someone you mention."""
+        target = member or ctx.author
+        await self._post_voice(
+            ctx.channel,
+            random.choice(COMPLIMENTS).format(name=spoken_name(target.name, target.display_name)),
+            f"🌙 For {target.mention}")
+
+    @lumi.command(name="roast")
+    async def lumi_roast(self, ctx, member: discord.Member = None):
+        """Sarcastic / stern Lumi, affectionate edition."""
+        target = member or ctx.author
+        await self._post_voice(
+            ctx.channel,
+            random.choice(ROASTS).format(name=spoken_name(target.name, target.display_name)),
+            f"🎭 Lumi has words for {target.mention}")

@@ -3,13 +3,13 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 
-from .lumiwelcome import LumiWelcome
+from .lumi import Lumi
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("command_name", "args"), [("test", {}), ("testname", {"name": "Maya"})])
 async def test_deleted_welcome_channel_reports_how_to_fix_it(command_name, args):
-    cog = object.__new__(LumiWelcome)
+    cog = object.__new__(Lumi)
     cog.config = Mock()
     cog.config.guild.return_value.channel_id = AsyncMock(return_value=42)
     cog._speak = AsyncMock()
@@ -21,12 +21,12 @@ async def test_deleted_welcome_channel_reports_how_to_fix_it(command_name, args)
         send=AsyncMock(),
     )
 
-    command = LumiWelcome.lumiwelcome.get_command(command_name)
+    command = Lumi.lumi_welcome.get_command(command_name)
     await command.callback(cog, ctx, **args)
 
     cog._speak.assert_not_awaited()
     ctx.send.assert_awaited_once()
-    assert ".lumiwelcome channel" in ctx.send.await_args.args[0]
+    assert ".lumi welcome channel" in ctx.send.await_args.args[0]
 
 
 @pytest.mark.parametrize(
@@ -50,7 +50,7 @@ def test_spoken_name(username, display_name, expected):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("tts_fails", [False, True])
 async def test_welcome_posts_audio_or_falls_back_to_text(tts_fails):
-    cog = object.__new__(LumiWelcome)
+    cog = object.__new__(Lumi)
     cog._speak = AsyncMock(return_value=b"audio")
     if tts_fails:
         cog._speak.side_effect = RuntimeError("Fish Audio unavailable")
@@ -82,7 +82,7 @@ async def test_welcome_posts_audio_or_falls_back_to_text(tts_fails):
     ],
 )
 async def test_custom_name_preview_posts_to_welcome_channel(raw_name, spoken):
-    cog = object.__new__(LumiWelcome)
+    cog = object.__new__(Lumi)
     cog.config = Mock()
     cog.config.guild.return_value.channel_id = AsyncMock(return_value=42)
     cog._speak = AsyncMock(return_value=b"audio")
@@ -93,7 +93,7 @@ async def test_custom_name_preview_posts_to_welcome_channel(raw_name, spoken):
         send=AsyncMock(),
     )
 
-    command = LumiWelcome.lumiwelcome.get_command("testname")
+    command = Lumi.lumi_welcome.get_command("testname")
     assert command is not None
     await command.callback(cog, ctx, name=raw_name)
 

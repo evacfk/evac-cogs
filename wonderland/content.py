@@ -141,6 +141,8 @@ PAGES = (
               "order, then vote for your favourite until ~6pm (never your own). The winner takes the wondercoin prize", requires=("verdict top",)),
         Entry("/verdict suggest <question> | <a> | <b>", "suggest a daily question, privately (2-4 options)", requires=("verdict suggest",)),
         Entry(".bumpreward top", "top server bumpers", requires=("bumpreward top",)),
+        Entry(".lumi compliment [@member]", "hear a warm compliment in Lumi's voice", requires=("lumi compliment",)),
+        Entry(".lumi roast [@member]", "get an affectionate roast from Lumi", requires=("lumi roast",)),
         Entry(".star / .unstar", "add or remove a message from the starboard", requires=("star", "unstar")),
     )),
     Page("music", "🎵", "Music & Fun", "Voice-channel music and small time-wasters.", (
@@ -159,6 +161,9 @@ PAGES = (
         Entry(".introcleanup sweep", "clean intros left by members who left", requires=("introcleanup",)),
         Entry(".pulse", "server activity: day, week, month, heatmap; `.pulse settings` for setup", requires=("pulse",)),
         Entry(".afterdark", "Rabbit Hole access: opens its settings panel", requires=("afterdark",)),
+        Entry(".lumi welcome", "set up or preview Lumi's voice welcomes", requires=("lumi welcome",)),
+        Entry("{cmds}", "post a voice question, story, or your own text as Lumi",
+              expand=("lumi question", "lumi story", "lumi say")),
         Entry(".event create <kind>", "schedule a movie or game night", requires=("event create",)),
         Entry("{cmds}", "open a settings panel (needs Manage Server)",
               expand=("lurkerset", "minigamehub", "rejoinwatch", "celebrations", "puzzle", "introform", "introcleanup",

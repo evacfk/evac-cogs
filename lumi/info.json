@@ -1,0 +1,22 @@
+{
+    "author": [
+        "Fareed / Syl"
+    ],
+    "description": "Lumi, Wonderland's warm regular in voice: personalized welcomes, daily questions, stories, compliments and roasts via Fish Audio.",
+    "short": "Lumi in voice for Wonderland.",
+    "install_msg": "Lumi uses the same Fish Audio key and welcome settings as LumiWelcome. For a fresh install, save the key with [p]set api fish_audio api_key <key>, then [p]lumi welcome channel #your-channel and [p]lumi welcome on.",
+    "required_cogs": {},
+    "requirements": [],
+    "tags": [
+        "welcome",
+        "voice",
+        "tts",
+        "fish audio",
+        "lumi"
+    ],
+    "min_bot_version": "3.5.0",
+    "hidden": false,
+    "disabled": false,
+    "type": "COG",
+    "end_user_data_statement": "This cog stores per-server welcome settings. It sends greeting and voice command text, which can include cleaned Discord usernames or text entered by users, to Fish Audio and posts the returned clips in Discord."
+}
