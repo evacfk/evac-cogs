@@ -78,6 +78,10 @@ async def test_welcome_posts_audio_or_falls_back_to_text(tts_fails):
     [
         ("moonlit_maya.99 🌙", "moonlit maya 99"),
         ("🌙", "friend"),
+        ("fück", "friend"),
+        ("f4gg0t", "friend"),
+        ("grape_tea", "grape tea"),
+        ("ミカ", "ミカ"),
         ("a" * 41, "a" * 40),
     ],
 )
@@ -103,3 +107,39 @@ async def test_custom_name_preview_posts_to_welcome_channel(raw_name, spoken):
     assert attachment.filename == "lumi-welcome.mp3"
     attachment.close()
     ctx.send.assert_awaited_once_with("Test welcome posted in <#42>.")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("username", "display_name", "tts_fails"),
+    [
+        ("f.u.c.k", "Maya", False),
+        ("moonlit_maya", "ＦＵＣＫ", False),
+        ("fu\u200bck", "Maya", True),
+    ],
+)
+async def test_join_uses_generic_greeting_for_blocked_names(username, display_name, tts_fails):
+    cog = object.__new__(Lumi)
+    cog._speak = AsyncMock(return_value=b"audio")
+    if tts_fails:
+        cog._speak.side_effect = RuntimeError("Fish Audio unavailable")
+    cog.config = Mock()
+    settings = cog.config.guild.return_value
+    settings.enabled = AsyncMock(return_value=True)
+    settings.channel_id = AsyncMock(return_value=42)
+    channel = SimpleNamespace(send=AsyncMock())
+    guild = SimpleNamespace(get_channel=Mock(return_value=channel))
+    member = SimpleNamespace(
+        bot=False, guild=guild, name=username, display_name=display_name, mention="<@12>"
+    )
+
+    await cog.on_member_join(member)
+
+    assert "friend" in cog._speak.await_args.args[0]
+    caption = channel.send.await_args.args[0]
+    assert "Welcome to Wonderland, friend!" in caption
+    assert "<@12>" not in caption
+    attachment = channel.send.await_args.kwargs.get("file")
+    if attachment:
+        attachment.close()
+    assert bool(attachment) is not tts_fails

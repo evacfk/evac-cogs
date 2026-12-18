@@ -1,7 +1,21 @@
 """Lumi settings and greeting templates."""
 
-COG_VERSION = "1.2.0"
+COG_VERSION = "1.3.0"
 DEFAULT_GUILD_SETTINGS = {"enabled": False, "channel_id": None}
+
+FALLBACK_NAME = "friend"
+
+# Match these inside compacted handles. Ambiguous terms use whole words below.
+BLOCKED_NAME_FRAGMENTS = (
+    "asshole", "bitch", "bullshit", "faggot", "fuck", "killyourself",
+    "nigga", "nigger", "pedophile", "retard", "shithead",
+    "whore",
+)
+BLOCKED_NAME_WORDS = frozenset({
+    "ass", "cock", "cum", "cunt", "dick", "dyke", "fag", "nazi", "porn",
+    "pussy", "rape", "rapist", "sex", "shit", "slut", "tranny", "twat",
+})
+NAME_LEETSPEAK = str.maketrans("0134578@$!", "oieastbasi")
 
 FISH_TTS_URL = "https://api.fish.audio/v1/tts"
 FISH_MODEL = "s3-pro-free"

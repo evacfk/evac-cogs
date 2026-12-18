@@ -2,8 +2,8 @@
 
 On member join, generates a short Fish Audio (s3-pro-free) greeting in
 Lumi's voice (voice B) and posts it as an MP3 in the configured channel,
-mentioning the new member. Falls back to a plain text welcome if speech
-generation fails, so a join is never greeted with silence.
+mentioning the new member when their name passes the local filter. Falls
+back to a plain text welcome if speech generation fails.
 
 Fish API key, in order of preference:
   1. Red shared API token:  [p]set api fish_audio api_key <key>
@@ -24,6 +24,7 @@ from .constants import (
     COMPLIMENTS,
     DAILY_QUESTIONS,
     DEFAULT_GUILD_SETTINGS,
+    FALLBACK_NAME,
     FISH_MODEL,
     FISH_TTS_URL,
     GREETINGS,
@@ -31,7 +32,7 @@ from .constants import (
     ROASTS,
     STORIES,
 )
-from .engine import preview_name, spoken_name
+from .engine import is_blocked_name, preview_name, spoken_name
 
 log = logging.getLogger("red.lumi")
 
@@ -93,9 +94,16 @@ class Lumi(commands.Cog):
                 last_error = e
         raise RuntimeError(f"Fish TTS failed: {last_error}")
 
-    async def _welcome(self, member: discord.Member, channel):
+    def _member_name_and_display(self, member: discord.Member) -> tuple[str, str]:
         name = spoken_name(member.name, member.display_name)
-        await self._send_welcome(name, member.mention, channel)
+        # Discord renders a mention with the member's server display name.
+        if any(is_blocked_name(value) for value in (member.name, member.display_name, name)):
+            return FALLBACK_NAME, FALLBACK_NAME
+        return name, member.mention
+
+    async def _welcome(self, member: discord.Member, channel):
+        name, display = self._member_name_and_display(member)
+        await self._send_welcome(name, display, channel)
 
     async def _send_welcome(self, name: str, display: str, channel):
         text = random.choice(GREETINGS).format(name=name)
@@ -161,8 +169,8 @@ class Lumi(commands.Cog):
     async def lumi_welcome_test(self, ctx, member: discord.Member = None):
         """Post a test welcome clip for yourself or another member."""
         member = member or ctx.author
-        name = spoken_name(member.name, member.display_name)
-        await self._post_test(ctx, name, member.mention)
+        name, display = self._member_name_and_display(member)
+        await self._post_test(ctx, name, display)
 
     @lumi_welcome.command(name="testname")
     async def lumi_welcome_testname(self, ctx, *, name: str):
@@ -185,17 +193,18 @@ class Lumi(commands.Cog):
 
     async def _post_voice(
         self, channel, text: str, caption: str, *, filename="lumi.mp3", fallback=None
-    ):
+    ) -> bool:
         try:
             audio = await self._speak(text)
         except Exception:
             log.exception("Lumi voice post failed")
             await channel.send(fallback or caption)
-            return
+            return False
         await channel.send(
             caption,
             file=discord.File(io.BytesIO(audio), filename=filename),
         )
+        return True
 
     @lumi.command(name="say")
     @commands.admin_or_permissions(manage_guild=True)
@@ -203,7 +212,21 @@ class Lumi(commands.Cog):
         """Have Lumi speak the text you enter."""
         if not text.startswith("["):
             text = "[warm] " + text
-        await self._post_voice(ctx.channel, text[:600], "🌙 Lumi")
+        if len(text) > 600:
+            await ctx.send("Lumi can speak up to 600 characters, including the emotion tag.")
+            return
+        posted = await self._post_voice(
+            ctx.channel, text, "🌙 Lumi",
+            fallback="Lumi couldn't generate the announcement.",
+        )
+        if not posted:
+            return
+        try:
+            await ctx.message.delete()
+        except discord.NotFound:
+            pass
+        except discord.HTTPException:
+            await ctx.send("Lumi posted the audio but couldn't delete the command message.")
 
     @lumi.command(name="question")
     @commands.admin_or_permissions(manage_guild=True)
@@ -224,17 +247,17 @@ class Lumi(commands.Cog):
     @lumi.command(name="compliment")
     async def lumi_compliment(self, ctx, member: discord.Member = None):
         """Lumi compliments you, or someone you mention."""
-        target = member or ctx.author
+        name, display = self._member_name_and_display(member or ctx.author)
         await self._post_voice(
             ctx.channel,
-            random.choice(COMPLIMENTS).format(name=spoken_name(target.name, target.display_name)),
-            f"🌙 For {target.mention}")
+            random.choice(COMPLIMENTS).format(name=name),
+            f"🌙 For {display}")
 
     @lumi.command(name="roast")
     async def lumi_roast(self, ctx, member: discord.Member = None):
         """Sarcastic / stern Lumi, affectionate edition."""
-        target = member or ctx.author
+        name, display = self._member_name_and_display(member or ctx.author)
         await self._post_voice(
             ctx.channel,
-            random.choice(ROASTS).format(name=spoken_name(target.name, target.display_name)),
-            f"🎭 Lumi has words for {target.mention}")
+            random.choice(ROASTS).format(name=name),
+            f"🎭 Lumi has words for {display}")

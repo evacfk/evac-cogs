@@ -1,6 +1,7 @@
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
+import discord
 import pytest
 from redbot.core import Config
 from redbot.pytest.core import override_data_path
@@ -31,7 +32,7 @@ async def test_lumi_reads_existing_lumiwelcome_config(override_data_path):
     ("command", "kwargs", "speech", "caption"),
     [
         ("say", {"text": "Hello"}, "[warm] Hello", "🌙 Lumi"),
-        ("say", {"text": "[gentle] " + "x" * 610}, "[gentle] " + "x" * 591, "🌙 Lumi"),
+        ("say", {"text": "[gentle] " + "x" * 591}, "[gentle] " + "x" * 591, "🌙 Lumi"),
         ("question", {}, "Daily question from Lumi", "🌙 Daily question from Lumi"),
         ("story", {}, "Wonderland", "🌙 A little story from Lumi"),
         ("compliment", {}, "moonlit maya", "🌙 For <@42>"),
@@ -48,6 +49,7 @@ async def test_voice_commands(command, kwargs, speech, caption):
     cog._speak = AsyncMock(return_value=b"audio")
     ctx = SimpleNamespace(
         channel=SimpleNamespace(send=AsyncMock()),
+        message=SimpleNamespace(delete=AsyncMock()),
         author=SimpleNamespace(name="moonlit_maya", display_name="Maya", mention="<@42>"),
     )
 
@@ -65,3 +67,71 @@ async def test_voice_commands(command, kwargs, speech, caption):
     attachment = ctx.channel.send.await_args.kwargs["file"]
     assert attachment.filename == "lumi.mp3"
     attachment.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("tts_fails", [False, True])
+async def test_say_deletes_only_after_posting_audio(tts_fails):
+    events = []
+    cog = object.__new__(Lumi)
+    cog._speak = AsyncMock(return_value=b"audio")
+    if tts_fails:
+        cog._speak.side_effect = RuntimeError("Fish Audio unavailable")
+
+    async def send(*args, **kwargs):
+        if "file" in kwargs:
+            events.append("audio posted")
+            kwargs["file"].close()
+
+    async def delete():
+        events.append("invocation deleted")
+
+    ctx = SimpleNamespace(
+        channel=SimpleNamespace(send=AsyncMock(side_effect=send)),
+        message=SimpleNamespace(delete=AsyncMock(side_effect=delete)),
+        send=AsyncMock(),
+    )
+
+    await Lumi.lumi_say.callback(cog, ctx, text="An announcement")
+
+    if tts_fails:
+        ctx.message.delete.assert_not_awaited()
+        assert not events
+    else:
+        ctx.message.delete.assert_awaited_once()
+        assert events == ["audio posted", "invocation deleted"]
+
+
+@pytest.mark.asyncio
+async def test_say_keeps_overlength_announcement_intact():
+    cog = object.__new__(Lumi)
+    cog._post_voice = AsyncMock()
+    ctx = SimpleNamespace(
+        channel=object(),
+        message=SimpleNamespace(delete=AsyncMock()),
+        send=AsyncMock(),
+    )
+
+    await Lumi.lumi_say.callback(cog, ctx, text="x" * 601)
+
+    cog._post_voice.assert_not_awaited()
+    ctx.message.delete.assert_not_awaited()
+    assert "600 characters" in ctx.send.await_args.args[0]
+
+
+@pytest.mark.asyncio
+async def test_say_reports_when_message_deletion_is_forbidden():
+    cog = object.__new__(Lumi)
+    cog._post_voice = AsyncMock(return_value=True)
+    response = SimpleNamespace(status=403, reason="Forbidden")
+    ctx = SimpleNamespace(
+        channel=object(),
+        message=SimpleNamespace(delete=AsyncMock(side_effect=discord.Forbidden(response, ""))),
+        send=AsyncMock(),
+    )
+
+    await Lumi.lumi_say.callback(cog, ctx, text="An announcement")
+
+    cog._post_voice.assert_awaited_once()
+    ctx.message.delete.assert_awaited_once()
+    assert "couldn't delete" in ctx.send.await_args.args[0]
