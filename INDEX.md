@@ -17,7 +17,7 @@ Use it to answer "does a cog already cover this?" and "what depends on this cog?
 - **duel** 2.2.0: 1v1 best-of-3 wagered duels with moves, side bets and a ladder
 - **gamble** 1.12.2: Per-user gambling threads plus the Wondercasino hub menu.
 - **hungergames** 1.8.0: A weekly Hunger Games: Reaping, training challenges, live arena broadcasts and Wondercoin sponsorship.
-- **lumi** 1.3.2: Lumi in voice for Wonderland.
+- **lumi** 1.4.0: Lumi in voice for Wonderland.
 - **lurker** 2.7.0: Auto-hide inactive members behind a Lurker role.
 - **minigamehub** 1.7.0: Unified, config-driven minigame spawner (pet/mathdrop/hunt/lootdrop).
 - **puzzle** 1.8.2: Image-reveal puzzle game with an auto-rotating image pool.
@@ -28,7 +28,7 @@ Use it to answer "does a cog already cover this?" and "what depends on this cog?
 - **tgfeed** tg-v4: Telegram forum group photos/videos -> Discord channels, media only, read-only and throttled.
 - **verdict** 1.7.3: A daily crowd question (pick, then guess the crowd) and Acrophobia, a quick acronym game once a day.
 - **wonderevents** 1.4.2: Movie and game nights: RSVP buttons, Discord scheduled events, votes, reminders and attendance.
-- **wonderland** 1.13.9: The Wonderland guidebook: .wld command guide, server map and mod cheat sheet, plus the intro form and member stats.
+- **wonderland** 1.14.0: The Wonderland guidebook: .wld command guide, server map and mod cheat sheet, plus the intro form and member stats.
 - **wonderpet** 1.3.3: One server pet raised together in #cuddle: daily free care, coin treats, weekly top carers, evolution.
 
 ## Cogs
@@ -112,12 +112,12 @@ Needs: Pillow · Config scopes: guild, member
 Data: This cog stores, per member, Hunger Games totals (editions played, wins, kills, falls, best score, times drafted or volunteered, parachutes sent and coins spent) and whe…
 
 ### lumi
-v1.3.2 · Lumi · 405 lines · 10 tests
+v1.4.0 · Lumi · 496 lines · 14 tests
 Commands:
-- `.lumi`: compliment, question, roast, say, story, welcome{channel, off, on, test, testname}
+- `.lumi`: compliment, greetingstats, question, roast, say, story, welcome{channel, off, on, test, testname}
 Links: none
-Needs: no extra pip packages · Config scopes: guild
-Data: This cog stores per-server welcome settings.
+Needs: no extra pip packages · Config scopes: guild, member
+Data: This cog stores per-server welcome settings and, for each member, GM and GN request counts and cooldown expiry times.
 
 ### lurker
 v2.7.0 · Lurker · 1924 lines · 58 tests
@@ -201,7 +201,7 @@ Needs: no extra pip packages · Config scopes: guild, member
 Data: This cog stores, per event, the user IDs of members who RSVP'd and how many minutes each member spent in voice while the event ran, plus a staff member's chosen timezone…
 
 ### wonderland
-v1.13.9 · IntroCleanup, IntroForm, MyStats, Wonderland · 4727 lines · 308 tests
+v1.14.0 · IntroCleanup, IntroForm, MyStats, Wonderland · 4730 lines · 308 tests
 Commands:
 - `.introcleanup|ic`: settings, sweep
 - `.introform`: panel, prune, settings

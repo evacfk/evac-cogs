@@ -18,5 +18,5 @@
     "hidden": false,
     "disabled": false,
     "type": "COG",
-    "end_user_data_statement": "This cog stores per-server welcome settings. It sends greeting and voice command text, which can include cleaned Discord usernames or text entered by users, to Fish Audio and posts the returned clips in Discord."
+    "end_user_data_statement": "This cog stores per-server welcome settings and, for each member, GM and GN request counts and cooldown expiry times. It sends greeting and voice command text, which can include cleaned Discord usernames or text entered by users, to Fish Audio and posts the returned clips in Discord. GM and GN greetings and staff reports are sent by DM."
 }

@@ -143,6 +143,8 @@ PAGES = (
         Entry(".bumpreward top", "top server bumpers", requires=("bumpreward top",)),
         Entry(".lumi compliment [@member]", "hear a warm compliment in Lumi's voice", requires=("lumi compliment",)),
         Entry(".lumi roast [@member]", "get an affectionate roast from Lumi", requires=("lumi roast",)),
+        Entry("GM or GN in #gm-and-gn-only", "get a voice greeting from Lumi by DM. Each greeting has its own 12-hour cooldown",
+              requires=("lumi greetingstats",)),
         Entry(".star / .unstar", "add or remove a message from the starboard", requires=("star", "unstar")),
     )),
     Page("music", "🎵", "Music & Fun", "Voice-channel music and small time-wasters.", (
@@ -162,6 +164,7 @@ PAGES = (
         Entry(".pulse", "server activity: day, week, month, heatmap; `.pulse settings` for setup", requires=("pulse",)),
         Entry(".afterdark", "Rabbit Hole access: opens its settings panel", requires=("afterdark",)),
         Entry(".lumi welcome", "set up or preview Lumi's voice welcomes", requires=("lumi welcome",)),
+        Entry(".lumi greetingstats [@member]", "get GM and GN request counts by DM", requires=("lumi greetingstats",)),
         Entry("{cmds}", "post a voice question or story as Lumi",
               expand=("lumi question", "lumi story")),
         Entry(".lumi say <text>", "post a voice announcement as Lumi. Hana removes the command message after the audio posts if it has Manage Messages",

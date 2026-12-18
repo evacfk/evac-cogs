@@ -15,19 +15,25 @@ import io
 import logging
 import os
 import random
+from time import time
 
 import aiohttp
 import discord
 from redbot.core import Config, commands
+from redbot.core.utils.chat_formatting import pagify
 
 from .constants import (
     COMPLIMENTS,
     DAILY_QUESTIONS,
+    DEFAULT_GREETING_STATS,
     DEFAULT_GUILD_SETTINGS,
+    DM_GREETINGS,
     FALLBACK_NAME,
     FISH_MODEL,
     FISH_TTS_URL,
     GREETINGS,
+    GREETING_CHANNEL_ID,
+    GREETING_COOLDOWN,
     LUMI_REFERENCE_ID,
     ROASTS,
     STORIES,
@@ -48,6 +54,7 @@ class Lumi(commands.Cog):
             self, identifier=2026121801, force_registration=True, cog_name="LumiWelcome"
         )
         self.config.register_guild(**DEFAULT_GUILD_SETTINGS)
+        self.config.register_member(greetings=DEFAULT_GREETING_STATS)
         self.session = aiohttp.ClientSession(
             timeout=aiohttp.ClientTimeout(total=60))
 
@@ -55,7 +62,11 @@ class Lumi(commands.Cog):
         await self.session.close()
 
     async def red_delete_data_for_user(self, *, requester, user_id):
-        return
+        for guild_id, members in (await self.config.all_members()).items():
+            if user_id in members:
+                member_config = self.config.member_from_ids(guild_id, user_id)
+                async with member_config.greetings.get_lock():
+                    await member_config.clear()
 
     async def _fish_key(self):
         tokens = await self.bot.get_shared_api_tokens("fish_audio")
@@ -131,6 +142,40 @@ class Lumi(commands.Cog):
                         member.guild.id)
             return
         await self._welcome(member, channel)
+
+    @commands.Cog.listener()
+    async def on_message(self, message: discord.Message):
+        if (
+            message.guild is None
+            or message.channel.id != GREETING_CHANNEL_ID
+            or message.author.bot
+            or message.webhook_id is not None
+        ):
+            return
+        greeting = message.content.strip().lower()
+        if greeting not in DM_GREETINGS:
+            return
+        if await self.bot.cog_disabled_in_guild(self, message.guild):
+            return
+
+        # Red locks the member's greeting settings until the updated count and cooldown are saved.
+        async with self.config.member(message.author).greetings() as stats:
+            now = time()
+            if now < stats[greeting]["next_at"]:
+                return
+            stats[greeting]["next_at"] = now + GREETING_COOLDOWN
+            stats[greeting]["count"] += 1
+
+        name, _ = self._member_name_and_display(message.author)
+        text = random.choice(DM_GREETINGS[greeting]).format(name=name)
+        title = "Good morning" if greeting == "gm" else "Good night"
+        try:
+            await self._post_voice(
+                message.author, text, title, filename=f"lumi-{greeting}.mp3",
+                fallback=text.split("] ", 1)[1],
+            )
+        except discord.Forbidden:
+            return  # Keep the greeting private when the member's DMs are closed.
 
     @commands.group(invoke_without_command=True)
     @commands.guild_only()
@@ -210,6 +255,31 @@ class Lumi(commands.Cog):
             delete_after=delete_after,
         )
         return True
+
+    @lumi.command(name="greetingstats")
+    @commands.mod_or_permissions()
+    async def lumi_greetingstats(self, ctx, member: discord.Member = None):
+        """DM this server's greeting counts to a moderator."""
+        if member is not None:
+            stats = await self.config.member(member).greetings()
+            records = {member.id: stats}
+        else:
+            members = await self.config.all_members(ctx.guild)
+            records = {user_id: data["greetings"] for user_id, data in members.items()}
+
+        lines = ["**Lumi greeting requests in this server**"]
+        for user_id, stats in sorted(records.items()):
+            gm = stats["gm"]["count"]
+            gn = stats["gn"]["count"]
+            lines.append(f"<@{user_id}> · GM **{gm}** · GN **{gn}**")
+        if not records:
+            lines.append("No greeting requests yet.")
+
+        try:
+            for page in pagify("\n".join(lines)):
+                await ctx.author.send(page, allowed_mentions=discord.AllowedMentions.none())
+        except discord.Forbidden:
+            await ctx.send("I couldn't DM the greeting stats. Check your DM settings.")
 
     @lumi.command(name="say")
     @commands.admin_or_permissions(manage_guild=True)

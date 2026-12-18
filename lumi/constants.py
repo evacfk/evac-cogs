@@ -1,6 +1,6 @@
 """Lumi settings and greeting templates."""
 
-COG_VERSION = "1.3.2"
+COG_VERSION = "1.4.0"
 DEFAULT_GUILD_SETTINGS = {"enabled": False, "channel_id": None}
 
 FALLBACK_NAME = "friend"
@@ -17,6 +17,27 @@ BLOCKED_NAME_WORDS = frozenset({
     "pussy", "rape", "rapist", "sex", "shit", "slut", "tranny", "twat",
 })
 NAME_LEETSPEAK = str.maketrans("0134578@$!", "oieastbasi")
+
+GREETING_CHANNEL_ID = 1543458107642880080
+GREETING_COOLDOWN = 12 * 60 * 60
+DEFAULT_GREETING_STATS = {
+    "gm": {"count": 0, "next_at": 0},
+    "gn": {"count": 0, "next_at": 0},
+}
+DM_GREETINGS = {
+    "gm": (
+        "[warm] Good morning, {name}. I hope something small makes you smile today.",
+        "[gentle] Good morning, {name}. Take a slow breath and ease into your day.",
+        "[warm] Good morning, {name}. I hope you find a little time for something you love today.",
+        "[gentle] Good morning, {name}. May your first sip be warm and your day be kind.",
+    ),
+    "gn": (
+        "[gentle] Good night, {name}. Let the day settle and give yourself a little rest.",
+        "[warm] Good night, {name}. I hope your pillow is cool and your dreams are sweet.",
+        "[gentle] Good night, {name}. You've done enough for today. Sleep well, friend.",
+        "[warm] Good night, {name}. Make yourself cozy and let tomorrow wait until tomorrow.",
+    ),
+}
 
 FISH_TTS_URL = "https://api.fish.audio/v1/tts"
 FISH_MODEL = "s3-pro-free"
