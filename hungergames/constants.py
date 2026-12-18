@@ -1,7 +1,7 @@
 """Config defaults and lookup tables for hungergames. No discord/redbot imports here."""
 from zoneinfo import ZoneInfo
 
-COG_VERSION = "1.7.0"
+COG_VERSION = "1.8.0"
 CONFIG_IDENTIFIER = 0x48474D31
 HOME_TZ = ZoneInfo("America/Los_Angeles")
 
@@ -154,6 +154,8 @@ DAY_MULTIPLIER = {1: 1.0, 2: 1.15, 3: 1.3, 4: 1.4, 5: 1.5}
 PARACHUTES_PER_DAY = 3
 PRIZE_SHARE = 0.15
 PRIZE_FLOOR = 10000
+PREDICTION_MINIMUM = 10_000
+PREDICTION_TAX = 10
 
 # --- Config ---------------------------------------------------------------------------------------------
 DEFAULT_GUILD = {
@@ -176,6 +178,8 @@ DEFAULT_GUILD = {
     "last_templates": [],
     "hall": [],                       # past victors
     "bank_reviews": [],               # uncertain transfers, never replayed automatically
+    "prediction_pilot_through": 0,    # edition number of the last pilot edition
+    "prediction_payments": {},       # durable obligations, also after an edition ends
     "reports": [],                    # usage counts per finished edition (newest last, capped)
 }
 DEFAULT_MEMBER = {
@@ -189,6 +193,7 @@ DEFAULT_MEMBER = {
     "volunteered": 0,
     "items_sent": 0,
     "coins_spent": 0,
+    "prediction_receipt": {},
 }
 REPORTS_KEPT = 12
 
@@ -205,6 +210,7 @@ BTN = {
     "cheer": "hg:cheer",
     "sponsor": "hg:sponsor",
     "plan": "hg:plan",
+    "predict": "hg:predict",
     "ally_yes": "hg:ally_yes",
     "ally_no": "hg:ally_no",
 }

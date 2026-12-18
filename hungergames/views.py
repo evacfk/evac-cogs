@@ -134,9 +134,18 @@ class CheerView(discord.ui.View):
 
 
 class ArenaView(discord.ui.View):
-    def __init__(self, cog):
+    def __init__(self, cog, *, shop=True, predictions=True):
         super().__init__(timeout=None)
         self.cog = cog
+        if not shop:
+            self.remove_item(self.sponsor)
+            self.remove_item(self.plan)
+        if not predictions:
+            self.remove_item(self.predict)
+
+    @discord.ui.button(label="Predictions", style=discord.ButtonStyle.secondary, custom_id=BTN["predict"])
+    async def predict(self, interaction, button):
+        await self.cog.on_prediction(interaction)
 
     @discord.ui.button(label="Sponsor", emoji="🪂", style=discord.ButtonStyle.success, custom_id=BTN["sponsor"])
     async def sponsor(self, interaction, button):

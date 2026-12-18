@@ -21,7 +21,7 @@ from datetime import timedelta
 import discord
 from redbot.core import Config, bank, commands
 
-from . import content, embeds, engine
+from . import content, embeds, engine, prediction_pool
 from . import panel as panel_specs
 from . import views as ui
 from .constants import (
@@ -30,6 +30,7 @@ from .constants import (
     NEXT_FLAVOR, POST_GAP, REPORTS_KEPT, SCENE_GAP, STAFF_ROLE_IDS, STRATEGIES, TEST_POST_GAP, TICK_SECONDS,
     TEST_TRAINING_REMINDER_LEAD, TOPUP_TARGET, TRAINING_REMINDER_LEAD,
 )
+from .predictions import Predictions
 from .settings_panel import PanelError, open_panel
 
 try:   # the images need Pillow; without it the cog posts text cards only
@@ -44,7 +45,7 @@ TEST_NAMES = ("Glimmer-bot", "Cato-tron", "Foxface 3000", "Thresh.exe", "Rue-mba
               "Peeta Bread", "Finnick-y", "Johanna Byte", "Beetee Beep")
 
 
-class HungerGames(commands.Cog):
+class HungerGames(Predictions, commands.Cog):
     """The Hunger Games: a weekly Reaping, training challenges, live arena broadcasts and sponsorship."""
 
     def __init__(self, bot):
@@ -77,9 +78,23 @@ class HungerGames(commands.Cog):
                 pass
 
     async def red_delete_data_for_user(self, *, requester, user_id: int):
+        uid = str(user_id)
         for guild in self.bot.guilds:
-            await self.config.member_from_ids(guild.id, user_id).clear()
             async with self._lock(guild.id):
+                await self.config.member_from_ids(guild.id, user_id).clear()
+                conf = self.config.guild(guild)
+                ed = await conf.current()
+                if predictions := ed.get("predictions"):
+                    predictions["free"].pop(uid, None)
+                    if uid in predictions["bets"] or any(row["sponsor"] == uid for row in ed["ledger"]):
+                        opted_out = predictions.setdefault("receipt_opt_out", [])
+                        if uid not in opted_out:
+                            opted_out.append(uid)
+                    await conf.current.set(ed)
+                async with conf.prediction_payments() as payments:
+                    for rows in payments.values():
+                        if uid in rows:
+                            rows[uid]["suppress_receipt"] = True
                 async with self.config.guild(guild).last_participation() as previous:
                     for field in ("members", "sponsors"):
                         if str(user_id) in previous.get(field, []):
@@ -326,6 +341,8 @@ class HungerGames(commands.Cog):
         async with self._lock(guild.id):
             s = await gconf.all()
             ed = (s["current"] or None)
+            if s["prediction_payments"]:
+                await self._pay_predictions(guild, ed["edition"] if ed else None, s["prediction_payments"])
             if s["enabled"]:
                 sunday, sched = engine.next_reaping(now)
                 due = now >= sched[0][1] and s["last_sunday"] != sunday.isoformat()
@@ -342,6 +359,10 @@ class HungerGames(commands.Cog):
             if ed is None:
                 return
             await self._recover_purchase(guild, ed)
+            await self._recover_wager(guild, ed)
+            if ed.get("prediction_cancel_requested"):
+                await self._cancel_prediction_edition(guild, s, ed)
+                return
             b = ed.get("broadcast")
             if ed.get("victor") and (not b or b["pos"] >= len(b["queue"])):
                 if "settlement" in ed:
@@ -415,6 +436,8 @@ class HungerGames(commands.Cog):
         number = 0 if test else s["edition_number"] + 1
         channel_id = s["test_channel_id"] if test else s["channel_id"]
         ed = engine.new_edition(number, sched, test=test, channel_id=channel_id, rng=self.rng)
+        if not test and number <= s["prediction_pilot_through"]:
+            ed["predictions"] = {"free": {}, "bets": {}, "debits_under_review": []}
         drawn = await self._draft(guild, s, ed, DRAW_AT_REAPING, now)
         if admin is not None:
             ed["roster"][str(admin.id)] = engine.new_tribute(admin.display_name, "volunteer")
@@ -575,7 +598,7 @@ class HungerGames(commands.Cog):
         channel = self._channel(guild, s, ed)
         prefix, mentions = self._pings(s, ed, [])
         msg = await self._send(channel, f"{prefix}📊 The Training Scores are in.",
-                               embed=embeds.scores_embed(ed), view=self._arena_view(), allowed_mentions=mentions)
+                               embed=embeds.scores_embed(ed), view=self._arena_view(ed, shop=True), allowed_mentions=mentions)
         if msg is not None:
             ed["messages"]["scores"] = msg.id
             await self._pin(channel, msg, ed)
@@ -727,8 +750,11 @@ class HungerGames(commands.Cog):
             except _DISCORD_ERRORS:
                 log.warning("hungergames: could not attach the Fallen wall (needs Attach Files)", exc_info=True)
 
-    def _arena_view(self):
-        view = ui.ArenaView(self)
+    def _arena_view(self, ed, *, shop):
+        predictions = "predictions" in ed
+        if not shop and not predictions:
+            return None
+        view = ui.ArenaView(self, shop=shop, predictions=predictions)
         self._shops.add(view)  # stop message-specific callbacks on unload
         return view
 
@@ -736,12 +762,12 @@ class HungerGames(commands.Cog):
     def _board_state(ed):
         board = ed["messages"].get("board")
         return (board or ed["messages"].get("scores"), ed["step"], engine.broadcasting(ed),
-                len(ed["ledger"]) if board else 0)
+                len(ed["ledger"]) if board else 0, prediction_pool.pot_total(ed))
 
     async def _refresh_board(self, guild, s, ed, now):
         """Repaint on reload, phase changes and purchases, never on every story line."""
         state = self._board_state(ed)
-        mid, _, live, _ = state
+        mid, _, live, _, _ = state
         previous, retry = self._board_updates.get(guild.id, (None, 0))
         if not mid or (previous == state and (not retry or now < retry)):
             return
@@ -752,7 +778,7 @@ class HungerGames(commands.Cog):
         # A restart after the first cannon wall can leave only the scores pinned.
         if board or not ed["broadcasts_done"] or live:
             embed = embeds.board_embed(ed) if board else embeds.scores_embed(ed)
-            view = self._arena_view() if engine.shop_open(ed) else None
+            view = self._arena_view(ed, shop=engine.shop_open(ed))
             # Older score announcements advertised an open shop in their message text.
             content = {"content": None} if not board and live else {}
             try:
@@ -782,7 +808,7 @@ class HungerGames(commands.Cog):
         """A fresh arena board at the bottom of the channel after each night: it is always the last thing there.
         The previous night's board is deleted and the new one pinned."""
         old = ed["messages"].get("board")
-        view = self._arena_view() if engine.shop_open(ed) else None
+        view = self._arena_view(ed, shop=engine.shop_open(ed))
         msg = await self._send(channel, embed=embeds.board_embed(ed), view=view)
         if msg is None:
             return
@@ -853,6 +879,7 @@ class HungerGames(commands.Cog):
         state = ed["settlement"]
         if not ed.get("test"):
             member = guild.get_member(int(uid)) if uid.isdigit() and not ed["roster"][uid].get("fake") else None
+            await self._queue_prediction_payments(guild, ed, uid)
             await self._settle_prize(guild, s, ed, member)
             if not state.get("recorded"):
                 await self._record_results(guild, ed)
@@ -911,6 +938,8 @@ class HungerGames(commands.Cog):
             # preserve the original return counts even after rotation.
             if not any(r["edition"] == ed["edition"] for r in reports):
                 report = engine.edition_report(ed, previous)
+                if prediction_stats := prediction_pool.participation(ed):
+                    report["predictions"] = prediction_stats
                 if ed.get("prize_review") or ed.get("settlement", {}).get("payment") == "review":
                     report["prize_review"] = True
                 reports.append(report)
@@ -1372,9 +1401,14 @@ class HungerGames(commands.Cog):
                 return await ui.say(interaction, "Please reopen Sponsor. Nothing was charged.")
             s = await self.config.guild(guild).all()
             ed = s["current"]
-            if not engine.shop_open(ed):
+            if not engine.shop_open(ed) or ed.get("prediction_cancel_requested"):
                 return await ui.say(interaction, "The shop just closed. Nothing was charged.")
             await self._recover_purchase(guild, ed)
+            await self._recover_wager(guild, ed)
+            if sponsor in ed.get("predictions", {}).get("debits_under_review", []):
+                return await ui.say(interaction, "Your wager needs a bank review before you can sponsor. No charge.")
+            if ed.get("predictions", {}).get("bets", {}).get(sponsor, {}).get("tribute") == tribute:
+                return await ui.say(interaction, "You wagered on that tribute, so you can't sponsor them. No charge.")
             if [sponsor, tribute] in ed.get("held_pairs", []):
                 return await ui.say(interaction, "Your previous payment needs staff review. No new charge.")
             now = self._now()
@@ -1542,6 +1576,11 @@ class HungerGames(commands.Cog):
         """Version probe."""
         await ctx.send(f"hungergames v{COG_VERSION}")
 
+    @hg.command(name="wager")
+    async def hg_wager(self, ctx: commands.Context):
+        """Open your private Hunger Games wager panel or receipt."""
+        await self._wager_launcher(ctx)
+
     @hg.command(name="admin")
     async def hg_admin(self, ctx: commands.Context):
         """Mods: the Hunger Games control panel."""
@@ -1673,6 +1712,11 @@ class HungerGames(commands.Cog):
             if ed.get("victor") and not ed.get("test"):
                 raise PanelError("The finale is settling. Cancellation is no longer available.")
             await self._recover_purchase(guild, ed)
+            if "predictions" in ed:
+                ed["prediction_cancel_requested"] = True
+                await self.config.guild(guild).current.set(ed)
+                await self._cancel_prediction_edition(guild, s, ed)
+                return f"Cancelled {engine.edition_title(ed)}. Full wager and sponsorship refunds are queued."
             refunded = 0
             if not ed.get("test"):
                 for row in ed["ledger"]:
@@ -1689,6 +1733,15 @@ class HungerGames(commands.Cog):
             await self._send(self._channel(guild, s, ed), f"🛑 The Gamemakers have cancelled {engine.edition_title(ed)}."
                              + (f" Sponsors were refunded ({refunded:,} in total)." if refunded else ""))
         return f"Cancelled {engine.edition_title(ed)}." + (f" Refunded {refunded:,} to sponsors." if refunded else "")
+
+    async def _cancel_prediction_edition(self, guild, s, ed):
+        await self._queue_prediction_payments(guild, ed, None)
+        await self.config.guild(guild).current.set({})
+        await self._cleanup_threads(guild, ed)
+        channel = self._channel(guild, s, ed)
+        await self._retire_board(channel, ed)
+        await self._send(channel, f"🛑 The Gamemakers have cancelled {engine.edition_title(ed)}. "
+                         "Full wager and sponsorship refunds are queued.")
 
     async def _act_signup(self, guild, member, _value) -> str:
         s = await self.config.guild(guild).all()
@@ -1747,6 +1800,8 @@ class HungerGames(commands.Cog):
         current = s["current"]
         if current and (current.get("test") or not any(r["edition"] == current["edition"] for r in reports)):
             live = engine.edition_report(current, s["last_participation"])
+            if prediction_stats := prediction_pool.participation(current):
+                live["predictions"] = prediction_stats
             parts.append("**Running now**\n" + embeds.report_text(live, currency, live=True))
         for r in reversed(reports[-3:]):
             parts.append(embeds.report_text(r, currency))

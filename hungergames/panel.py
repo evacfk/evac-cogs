@@ -59,6 +59,10 @@ async def _status(cog, guild):
     return await cog._status_get(guild)
 
 
+async def _pilot(cog, guild):
+    return await cog._prediction_pilot_on(guild)
+
+
 def build_specs():
     return [
         Spec("enabled", "Games on", "Setup", "toggle", get=_conf("enabled"), apply=_apply("_apply_enabled"),
@@ -76,6 +80,10 @@ def build_specs():
         Spec("test_channel", "Test channel", "Setup", "channel", get=_conf("test_channel_id"),
              apply=_apply("_apply_test_channel"), fmt=_fmt_channel, channel_types=("text",), clearable=True,
              help="An owner-only channel for test runs."),
+        Spec("prediction_pilot", "Predictions pilot", "Economy", "toggle", get=_pilot,
+             apply=_apply("_apply_prediction_pilot"),
+             confirm="Open predictions and Wondercoin wagers for the next two real editions?",
+             help="Two upcoming editions. Wagers start at 10,000 with a 10% pot burn. A running edition keeps its settings."),
         Spec("prize", "Victor's prize", "Economy", "modal", get=_prize_get, apply=_apply("_apply_prize"),
              fmt=lambda v, g: f"{v['share']:.0%} of sponsorship spend, at least {v['floor']:,}" if v else "?",
              button="Edit…", help="Everything else that sponsors spend is burned.",
@@ -91,7 +99,7 @@ def build_specs():
         Spec("advance", "Advance to the next step", "Run", "action", apply=_apply("_act_advance"), button="Advance…",
              confirm="Run the next step of the Games right now instead of at its scheduled time?"),
         Spec("cancel", "Cancel this edition", "Run", "action", apply=_apply("_act_cancel"), button="Cancel edition…",
-             confirm="Cancel the running edition? Sponsors are refunded. This can't be undone."),
+             confirm="Cancel the running edition? Sponsors and wagers are refunded. This can't be undone."),
         Spec("signup", "Post the sign-up message", "Run", "action", apply=_apply("_act_signup"), button="Post…",
              confirm="Post (or refresh) the pinned sign-up message in the Hunger Games channel? It has the pings and Never draft me buttons.",
              help="Safe to press again: it edits the existing post instead of adding a second one."),

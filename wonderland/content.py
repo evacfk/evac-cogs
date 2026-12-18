@@ -133,6 +133,9 @@ PAGES = (
         Entry(".event mytz", "set your timezone for event times", requires=("event mytz",)),
         Entry(".hg", "The Hunger Games: volunteer, sponsor a tribute, your stats and the Hall of Victors",
               requires=("hg",)),
+        Entry(".hg wager", "open your private wager panel in #bot-commands during the predictions pilot. "
+              "Minimum 10,000 Wondercoins, 10% burn on settled pools. Free picks are on the Training Scores post.",
+              requires=("hg wager",)),
         Entry(".verdict top", "this month's best crowd-readers and Acrophobia wins. Acrophobia is a daily word game in #qotd "
               "that opens at 10am Pacific, an hour after the daily question: tap Submit before ~2pm and write one word per letter in "
               "order, then vote for your favourite until ~6pm (never your own). The winner takes the wondercoin prize", requires=("verdict top",)),

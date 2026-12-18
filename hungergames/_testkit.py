@@ -309,8 +309,16 @@ class FakeBot:
 
 
 class FakeBank:
+    errors = types.SimpleNamespace(BalanceTooHigh=type("BalanceTooHigh", (OverflowError,), {}))
+
     def __init__(self):
         self.deposits, self.withdrawals, self.balances = [], [], {}
+
+    async def get_balance(self, member):
+        return self.balances.get(member.id, 0)
+
+    async def get_max_balance(self, guild):
+        return 2 ** 63 - 1
 
     async def deposit_credits(self, member, amount):
         self.deposits.append((member.id, amount))

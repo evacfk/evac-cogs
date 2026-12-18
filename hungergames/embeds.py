@@ -5,7 +5,7 @@ import time
 
 import discord
 
-from . import engine
+from . import engine, prediction_pool
 from .constants import BANNER_BASE, BROADCASTS, CHALLENGE_LABEL, CHALLENGES, ITEMS, MAX_TRIBUTES, PHASE_LABEL, STRATEGIES
 
 GOLD = 0xD4A017
@@ -138,6 +138,10 @@ def scores_embed(ed: dict) -> "discord.Embed":
     else:
         desc = (_next_show(ed) + "\n🪂 Sponsorship is **open**. Tap **Sponsor** to send a parachute.\n"
                 "Tributes: tap **📋 My plan** to choose how you play each night.")
+    if "predictions" in ed:
+        desc += ("\n🔮 **Predictions** · See your free pick. Wager with `.hg wager` in #bot-commands."
+                 if not ed["broadcasts_done"] else "\n🔮 **Predictions** · Check your free pick.")
+        desc += f"\nWager pool: **{prediction_pool.pot_total(ed):,} Wondercoins**"
     e = _embed(f"📊 {engine.edition_title(ed)} — Training Scores", desc)
     rows = []
     for uid in engine.ranking(ed["roster"]):
@@ -252,6 +256,9 @@ def board_embed(ed: dict) -> "discord.Embed":
         lines.append("🪂 Sponsorship **paused** until the broadcast ends.")
     else:
         lines.append("🪂 Sponsorship **closed**.")
+    if "predictions" in ed:
+        lines.append(f"🔮 **Predictions** · Check your free pick. "
+                     f"Wager pool: **{prediction_pool.pot_total(ed):,} Wondercoins**.")
     if completed:
         lost = sum((roster[u].get("death") or {}).get("broadcast") == completed for u in fallen)
         lines.append(f"Night {completed} · {lost} fallen · **{len(alive)} of {len(roster)} standing**")
@@ -282,6 +289,17 @@ def recap_embed(ed: dict, r: dict, currency: str, *, test: bool = False) -> "dis
         if not test:
             value += f"\n💰 {r['spent']:,} {currency} spent"
         e.add_field(name="The Capitol", value=value, inline=False)
+    if result := ed.get("prediction_result"):
+        rows = [f"{result['free_correct']} correct free picks"]
+        if result["gross"]:
+            rows.append(f"{result['gross']:,} {currency} wagered")
+            if result["reason"]:
+                rows.append(f"Full refunds queued · {result['reason']}")
+            else:
+                rows.append(f"{result['burn']:,} burned · {result['distributed']:,} in scheduled payouts")
+        if ed["predictions"]["debits_under_review"]:
+            rows.append("Unverified charges need bank review.")
+        e.add_field(name="Predictions", value="\n".join(rows), inline=False)
     e.set_footer(text="See you at the next Reaping, Sunday 10 AM PT.")
     return e
 
@@ -438,4 +456,11 @@ def report_text(r: dict, currency: str, *, live: bool = False) -> str:
     elif not live:
         money += f" · {r['burned']:,} burned · prize {r['prize']:,} ({r['minted']:,} newly minted)"
     lines.append(money)
+    if picks := r.get("predictions"):
+        top_bet = f"{picks['largest'] / picks['gross']:.1%}" if picks["gross"] else "—"
+        lines.append(f"Predictions: {picks['free']} free · {picks['bettors']} bettors · {picks['both']} also sponsored · "
+                     f"{picks['gross']:,} {currency} wagered · largest wager {top_bet}")
+        if result := picks["result"]:
+            lines.append(f"Pool: {result['burn']:,} burned · {result['distributed']:,} owed"
+                         + (f" as refunds ({result['reason']})" if result["reason"] else " in payouts"))
     return "\n".join(lines)

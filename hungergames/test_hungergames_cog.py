@@ -33,7 +33,7 @@ def mod(monkeypatch, tmp_path):
     tk.install(monkeypatch, bank=bank, data_path=tmp_path)
     tk.install_ui(monkeypatch)
     names = [n for n in sys.modules if n.startswith("hungergames.") and n.split(".")[1] in
-             ("hungergames", "views", "embeds", "settings_panel", "panel")]
+             ("hungergames", "views", "embeds", "settings_panel", "panel", "predictions")]
     for name in names:
         monkeypatch.delitem(sys.modules, name, raising=False)
     m = importlib.import_module("hungergames.hungergames")
@@ -41,7 +41,7 @@ def mod(monkeypatch, tmp_path):
     monkeypatch.setattr(m, "CANNON_BEAT", 0)                     # no real waiting between cannons in tests
     yield m
     for name in ("hungergames.hungergames", "hungergames.views", "hungergames.embeds", "hungergames.panel",
-                 "hungergames.settings_panel"):
+                 "hungergames.settings_panel", "hungergames.predictions"):
         sys.modules.pop(name, None)
 
 
@@ -1174,3 +1174,157 @@ async def test_spectator_board_deleted_message_replaced_on_reload(mod, monkeypat
     fresh = ch(guild).sent[-1]
     assert fresh is not old and fresh.pinned and fresh.view is not None
     assert (await cog.config.guild(guild).current())["messages"]["board"] == fresh.id
+
+
+async def prediction_world(mod):
+    cog, guild, people, _ = world(mod, members=20)
+    await enable(cog, guild, prediction_pilot_through=2)
+    guild.add_channel(779, "bot-commands")
+    await full_week_to_scores(cog, guild, people)
+    await cog._tick(guild, now=SUNDAY + 38 * H)
+    await cog._tick(guild, now=SUNDAY + 50 * H)
+    cog._now = lambda: SUNDAY + 51 * H
+    ed = await cog.config.guild(guild).current()
+    spectators = [person for person in people if str(person.id) not in ed["roster"]]
+    for person in spectators:
+        mod._bank.balances[person.id] = 500_000
+    return cog, guild, ed, spectators
+
+
+async def test_predictions_recheck_channel_cutoff_and_sponsorship_in_both_directions(mod):
+    cog, guild, ed, spectators = await prediction_world(mod)
+    a, b = list(ed["roster"])[:2]
+    member, other = spectators[:2]
+    paid = tk.FakeInteraction(guild, member, channel=ch(guild, 779))
+    wrong_channel = tk.FakeInteraction(guild, member, channel=ch(guild, TEASER))
+    await cog._save_prediction(wrong_channel, ed["edition"], a, amount=10_000)
+    assert not mod._bank.withdrawals
+    await cog.buy(paid, a, "water")
+    await cog._save_prediction(paid, ed["edition"], a, amount=10_000)
+    assert len(mod._bank.withdrawals) == 1
+    assert any("already sponsored" in text for text in paid.texts())
+    await cog._save_prediction(paid, ed["edition"], b, amount=125_000)
+    await cog.buy(paid, b, "water")
+    assert mod._bank.withdrawals[-1] == (member.id, 125_000)
+    assert len(mod._bank.withdrawals) == 2
+    assert any("can't sponsor" in text for text in paid.texts())
+    await cog._save_prediction(paid, ed["edition"], a)
+    current = await cog.config.guild(guild).current()
+    assert current["predictions"]["free"] == {str(member.id): a}
+    cog._now = lambda: mod.engine.step_ts(ed["schedule"], "broadcast")
+    late = tk.FakeInteraction(guild, other, channel=ch(guild, 779))
+    await cog._save_prediction(late, ed["edition"], a, amount=10_000)
+    assert len(mod._bank.withdrawals) == 2
+
+
+async def test_predictions_cancel_refunds_full_stakes_and_sponsorship_once(mod):
+    cog, guild, ed, spectators = await prediction_world(mod)
+    a, b = list(ed["roster"])[:2]
+    member = spectators[0]
+    paid = tk.FakeInteraction(guild, member, channel=ch(guild, 779))
+    await cog._save_prediction(paid, ed["edition"], a, amount=20_000)
+    await cog.buy(paid, b, "water")
+    spent = sum(amount for _, amount in mod._bank.withdrawals)
+    await cog._act_cancel(guild, member, None)
+    cog = restart(mod, cog)
+    await cog._tick(guild)
+    await cog._tick(guild)
+    assert mod._bank.deposits == [(member.id, spent)]
+    assert mod._bank.balances[member.id] == 500_000
+    assert await cog.config.guild(guild).prediction_payments() == {}
+    assert (await cog.config.member(member).prediction_receipt())["status"] == "refunded"
+
+
+async def test_predictions_crowning_recovery_never_replays_an_uncertain_deposit(mod, monkeypatch):
+    cog, guild, ed, spectators = await prediction_world(mod)
+    a, b = list(ed["roster"])[:2]
+    winner, loser = spectators[:2]
+    for member, tribute, amount in ((winner, a, 100_000), (loser, b, 400_000)):
+        paid = tk.FakeInteraction(guild, member, channel=ch(guild, 779))
+        await cog._save_prediction(paid, ed["edition"], tribute, amount=amount)
+    conf = cog.config.guild(guild)
+    current = await conf.current()
+    await cog._queue_prediction_payments(guild, current, a)
+    assert current["prediction_result"]["burn"] == 50_000
+    deposit = mod._bank.deposit_credits
+
+    # A BaseException here models a dead process, bypassing ordinary review handling.
+    class ProcessStopped(BaseException):
+        pass
+
+    async def interrupted(member, amount):
+        await deposit(member, amount)
+        raise ProcessStopped
+
+    monkeypatch.setattr(mod._bank, "deposit_credits", interrupted)
+    with pytest.raises(ProcessStopped):
+        await cog._pay_predictions(guild, ed["edition"], await conf.prediction_payments())
+    monkeypatch.setattr(mod._bank, "deposit_credits", deposit)
+    cog = restart(mod, cog)
+    await cog._tick(guild)
+    await cog._tick(guild)
+    assert mod._bank.deposits == [(winner.id, 450_000)]
+    assert (await conf.bank_reviews())[-1]["amount"] == 450_000
+    assert (await cog.config.member(winner).prediction_receipt())["status"] == "review"
+    assert (await cog.config.member(loser).prediction_receipt())["status"] == "lost"
+
+
+async def test_predictions_wager_panel_keeps_pick_and_amount_private(mod):
+    from types import SimpleNamespace
+
+    cog, guild, ed, spectators = await prediction_world(mod)
+    member, outsider = spectators[:2]
+    channel = ch(guild, 779)
+    public = []
+
+    async def send(text, **kwargs):
+        public.append((text, kwargs))
+
+    ctx = SimpleNamespace(channel=channel, author=member, send=send)
+    await cog._wager_launcher(ctx)
+    assert len(public) == 1
+    button = public[0][1]["view"].children[0]
+    denied = tk.FakeInteraction(guild, outsider, channel=channel)
+    await button.callback(denied)
+    assert denied.response.sent[0][1]["ephemeral"]
+    assert "own panel" in denied.texts()[0]
+
+    opened = tk.FakeInteraction(guild, member, channel=channel)
+    await button.callback(opened)
+    assert opened.response.sent[0][1]["ephemeral"]
+    pick_view = opened.response.sent[0][1]["view"]
+    picked = tk.FakeInteraction(guild, member, channel=channel)
+    await pick_view.on_pick(picked, next(iter(ed["roster"])))
+    submitted = tk.FakeInteraction(guild, member, channel=channel)
+    await picked.response.modal._submit(submitted, "125,000")
+    assert submitted.response.sent[0][1]["ephemeral"]
+    assert not mod._bank.withdrawals
+    confirm = submitted.response.sent[0][1]["view"]
+    await confirm.children[0].callback(tk.FakeInteraction(guild, member, channel=channel))
+    assert mod._bank.withdrawals == [(member.id, 125_000)]
+    assert len(public) == 1
+
+
+async def test_predictions_large_payout_keeps_balance_cap_remainder_after_restart(mod, monkeypatch):
+    cog, guild, ed, spectators = await prediction_world(mod)
+    member = spectators[0]
+    conf = cog.config.guild(guild)
+    await conf.prediction_payments.set({
+        "1": {str(member.id): {"amount": 100_000, "status": "pending", "label": "paid"}},
+    })
+    mod._bank.balances[member.id] = 90_000
+
+    async def cap(guild):
+        return 100_000
+
+    monkeypatch.setattr(mod._bank, "get_max_balance", cap)
+    await cog._tick(guild)
+    assert mod._bank.deposits == [(member.id, 10_000)]
+    assert (await cog.config.member(member).prediction_receipt())["amount"] == 90_000
+    cog = restart(mod, cog)
+    await cog._tick(guild)
+    assert len(mod._bank.deposits) == 1
+    mod._bank.balances[member.id] = 0
+    await cog._tick(guild)
+    assert mod._bank.deposits == [(member.id, 10_000), (member.id, 90_000)]
+    assert (await cog.config.member(member).prediction_receipt())["status"] == "paid"
