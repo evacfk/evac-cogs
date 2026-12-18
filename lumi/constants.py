@@ -1,9 +1,10 @@
 """Lumi settings and greeting templates."""
 
-COG_VERSION = "1.3.1"
+COG_VERSION = "1.3.2"
 DEFAULT_GUILD_SETTINGS = {"enabled": False, "channel_id": None}
 
 FALLBACK_NAME = "friend"
+WELCOME_DELETE_AFTER = 10 * 60
 
 # Match these inside compacted handles. Ambiguous terms use whole words below.
 BLOCKED_NAME_FRAGMENTS = (

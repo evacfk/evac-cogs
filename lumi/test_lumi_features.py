@@ -29,23 +29,22 @@ async def test_lumi_reads_existing_lumiwelcome_config(override_data_path):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("command", "kwargs", "speech", "title", "mention"),
+    ("command", "kwargs", "speech", "title"),
     [
-        ("say", {"text": "Hello"}, "[warm] Hello", "Voice announcement", None),
-        ("say", {"text": "[gentle] " + "x" * 591}, "[gentle] " + "x" * 591, "Voice announcement", None),
-        ("question", {}, "Daily question from Lumi", "Daily question", None),
-        ("story", {}, "Wonderland", None, None),
-        ("compliment", {}, "moonlit maya", "A compliment", "<@42>"),
+        ("say", {"text": "Hello"}, "[warm] Hello", "Announcement"),
+        ("say", {"text": "[gentle] " + "x" * 591}, "[gentle] " + "x" * 591, "Announcement"),
+        ("question", {}, "Daily question from Lumi", "Daily question"),
+        ("story", {}, "Wonderland", None),
+        ("compliment", {}, "moonlit maya", "A compliment for <@42>"),
         (
             "roast",
             {"member": SimpleNamespace(name="tea.cup", display_name="Tea", mention="<@12>")},
             "tea cup",
-            "A friendly roast",
-            "<@12>",
+            "A friendly roast for <@12>",
         ),
     ],
 )
-async def test_voice_commands(command, kwargs, speech, title, mention):
+async def test_voice_commands(command, kwargs, speech, title):
     cog = object.__new__(Lumi)
     cog._speak = AsyncMock(return_value=b"audio")
     ctx = SimpleNamespace(
@@ -64,13 +63,16 @@ async def test_voice_commands(command, kwargs, speech, title, mention):
     if command == "say":
         assert prompt == speech
     ctx.channel.send.assert_awaited_once()
-    embed = ctx.channel.send.await_args.kwargs["embed"]
-    assert embed.author.name == "Lumi"
+    caption, = ctx.channel.send.await_args.args
     if command == "story":
-        assert embed.title in {"The Lantern by the Gate", "The Teacup Library"}
+        assert caption in {
+            "**Lumi** · The Lantern by the Gate",
+            "**Lumi** · The Teacup Library",
+        }
     else:
-        assert embed.title == title
-    assert ctx.channel.send.await_args.args == (mention,)
+        assert caption == f"**Lumi** · {title}"
+    assert "embed" not in ctx.channel.send.await_args.kwargs
+    assert ctx.channel.send.await_args.kwargs.get("delete_after") is None
     attachment = ctx.channel.send.await_args.kwargs["file"]
     assert attachment.filename == "lumi.mp3"
     attachment.close()
@@ -142,33 +144,3 @@ async def test_say_reports_when_message_deletion_is_forbidden():
     cog._post_voice.assert_awaited_once()
     ctx.message.delete.assert_awaited_once()
     assert "couldn't delete" in ctx.send.await_args.args[0]
-
-
-@pytest.mark.asyncio
-async def test_say_posts_plain_audio_when_embeds_are_forbidden():
-    cog = object.__new__(Lumi)
-    cog._speak = AsyncMock(return_value=b"audio")
-    response = SimpleNamespace(status=403, reason="Forbidden")
-    missing_permissions = discord.Forbidden(
-        response, {"code": 50013, "message": "Missing Permissions"}
-    )
-
-    async def send(*args, **kwargs):
-        kwargs["file"].close()
-        if "embed" in kwargs:
-            raise missing_permissions
-
-    ctx = SimpleNamespace(
-        channel=SimpleNamespace(send=AsyncMock(side_effect=send)),
-        message=SimpleNamespace(delete=AsyncMock()),
-    )
-
-    await Lumi.lumi_say.callback(cog, ctx, text="An announcement")
-
-    assert ctx.channel.send.await_count == 2
-    first_send, second_send = ctx.channel.send.await_args_list
-    assert first_send.kwargs["embed"].title == "Voice announcement"
-    assert second_send.args == ("Lumi · Voice announcement",)
-    assert "embed" not in second_send.kwargs
-    assert second_send.kwargs["file"] is not first_send.kwargs["file"]
-    ctx.message.delete.assert_awaited_once()

@@ -17,7 +17,7 @@ Use it to answer "does a cog already cover this?" and "what depends on this cog?
 - **duel** 2.2.0: 1v1 best-of-3 wagered duels with moves, side bets and a ladder
 - **gamble** 1.12.2: Per-user gambling threads plus the Wondercasino hub menu.
 - **hungergames** 1.8.0: A weekly Hunger Games: Reaping, training challenges, live arena broadcasts and Wondercoin sponsorship.
-- **lumi** 1.3.1: Lumi in voice for Wonderland.
+- **lumi** 1.3.2: Lumi in voice for Wonderland.
 - **lurker** 2.7.0: Auto-hide inactive members behind a Lurker role.
 - **minigamehub** 1.7.0: Unified, config-driven minigame spawner (pet/mathdrop/hunt/lootdrop).
 - **puzzle** 1.8.2: Image-reveal puzzle game with an auto-rotating image pool.
@@ -112,7 +112,7 @@ Needs: Pillow · Config scopes: guild, member
 Data: This cog stores, per member, Hunger Games totals (editions played, wins, kills, falls, best score, times drafted or volunteered, parachutes sent and coins spent) and whe…
 
 ### lumi
-v1.3.1 · Lumi · 426 lines · 11 tests
+v1.3.2 · Lumi · 405 lines · 10 tests
 Commands:
 - `.lumi`: compliment, question, roast, say, story, welcome{channel, off, on, test, testname}
 Links: none

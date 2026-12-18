@@ -48,11 +48,11 @@ def test_spoken_name(username, display_name, expected):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("tts_fails", [False, True])
-async def test_welcome_posts_audio_or_falls_back_to_text(tts_fails):
+@pytest.mark.parametrize("delivery", ["audio", "text"])
+async def test_welcome_delivery_expires_after_ten_minutes(delivery):
     cog = object.__new__(Lumi)
     cog._speak = AsyncMock(return_value=b"audio")
-    if tts_fails:
+    if delivery == "text":
         cog._speak.side_effect = RuntimeError("Fish Audio unavailable")
     member = SimpleNamespace(id=42, name="moonlit_maya", display_name="Maya", mention="<@42>")
     channel = SimpleNamespace(send=AsyncMock())
@@ -61,16 +61,15 @@ async def test_welcome_posts_audio_or_falls_back_to_text(tts_fails):
 
     assert "moonlit maya" in cog._speak.await_args.args[0]
     channel.send.assert_awaited_once()
+    assert channel.send.await_args.kwargs.get("delete_after") == 600
     attachment = channel.send.await_args.kwargs.get("file")
-    if tts_fails:
+    if delivery == "text":
         assert attachment is None
         assert "<@42>" in channel.send.await_args.args[0]
         assert "make yourself at home" in channel.send.await_args.args[0]
     else:
-        embed = channel.send.await_args.kwargs["embed"]
-        assert embed.author.name == "Lumi"
-        assert embed.title == "Welcome to Wonderland"
-        assert channel.send.await_args.args == ("<@42>",)
+        assert channel.send.await_args.args == ("**Lumi** · Welcome to Wonderland, <@42>!",)
+        assert "embed" not in channel.send.await_args.kwargs
         assert attachment.filename == "lumi-welcome.mp3"
         assert attachment.fp.read() == b"audio"
         attachment.close()
@@ -106,10 +105,8 @@ async def test_custom_name_preview_posts_to_welcome_channel(raw_name, spoken):
     await command.callback(cog, ctx, name=raw_name)
 
     assert spoken in cog._speak.await_args.args[0]
-    assert welcome_channel.send.await_args.args == (None,)
-    embed = welcome_channel.send.await_args.kwargs["embed"]
-    assert embed.title == "Welcome to Wonderland"
-    assert embed.description == f"For {spoken}"
+    assert welcome_channel.send.await_args.args == (f"**Lumi** · Welcome to Wonderland, {spoken}!",)
+    assert welcome_channel.send.await_args.kwargs.get("delete_after") == 600
     attachment = welcome_channel.send.await_args.kwargs["file"]
     assert attachment.filename == "lumi-welcome.mp3"
     attachment.close()
@@ -148,8 +145,7 @@ async def test_join_uses_generic_greeting_for_blocked_names(username, display_na
         assert "Welcome to Wonderland, friend!" in caption
         assert "<@12>" not in caption
     else:
-        assert channel.send.await_args.args == (None,)
-        assert channel.send.await_args.kwargs["embed"].description == "For friend"
+        assert channel.send.await_args.args == ("**Lumi** · Welcome to Wonderland, friend!",)
     attachment = channel.send.await_args.kwargs.get("file")
     if attachment:
         attachment.close()

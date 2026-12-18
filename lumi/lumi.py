@@ -31,8 +31,8 @@ from .constants import (
     LUMI_REFERENCE_ID,
     ROASTS,
     STORIES,
+    WELCOME_DELETE_AFTER,
 )
-from .embeds import voice_embed
 from .engine import is_blocked_name, preview_name, spoken_name
 
 log = logging.getLogger("red.lumi")
@@ -111,9 +111,9 @@ class Lumi(commands.Cog):
         await self._post_voice(
             channel,
             text,
-            "Welcome to Wonderland",
-            recipient=display,
+            f"Welcome to Wonderland, {display}!",
             filename="lumi-welcome.mp3",
+            delete_after=WELCOME_DELETE_AFTER,
             fallback=f"🌙 Welcome to Wonderland, {display}! I'm Lumi — make yourself at home.",
         )
 
@@ -193,33 +193,22 @@ class Lumi(commands.Cog):
             await ctx.send(f"Test welcome posted in {channel.mention}.")
 
     async def _post_voice(
-        self, channel, text: str, title: str, *, recipient=None,
-        filename="lumi.mp3", fallback=None,
+        self, channel, text: str, title: str, *,
+        filename="lumi.mp3", fallback=None, delete_after: int | None = None,
     ) -> bool:
-        caption = f"Lumi · {title}"
-        if recipient:
-            caption += f"\nFor {recipient}"
+        caption = f"**Lumi** · {title}"
         try:
             audio = await self._speak(text)
         except Exception:
             log.exception("Lumi voice post failed")
-            await channel.send(fallback or caption)
+            await channel.send(fallback or caption, delete_after=delete_after)
             return False
 
-        # Discord only notifies members mentioned in the message content.
-        mention = recipient if recipient and recipient.startswith("<@") else None
-        description = f"For {recipient}" if recipient and not mention else None
-        try:
-            await channel.send(
-                mention,
-                embed=voice_embed(title, description=description),
-                file=discord.File(io.BytesIO(audio), filename=filename),
-            )
-        except discord.Forbidden as exc:
-            if exc.code != 50013:
-                raise
-            # The audio can still be posted in channels that deny Embed Links.
-            await channel.send(caption, file=discord.File(io.BytesIO(audio), filename=filename))
+        await channel.send(
+            caption,
+            file=discord.File(io.BytesIO(audio), filename=filename),
+            delete_after=delete_after,
+        )
         return True
 
     @lumi.command(name="say")
@@ -232,7 +221,7 @@ class Lumi(commands.Cog):
             await ctx.send("Lumi can speak up to 600 characters, including the emotion tag.")
             return
         posted = await self._post_voice(
-            ctx.channel, text, "Voice announcement",
+            ctx.channel, text, "Announcement",
             fallback="Lumi couldn't generate the announcement.",
         )
         if not posted:
@@ -264,8 +253,7 @@ class Lumi(commands.Cog):
         await self._post_voice(
             ctx.channel,
             random.choice(COMPLIMENTS).format(name=name),
-            "A compliment",
-            recipient=display,
+            f"A compliment for {display}",
         )
 
     @lumi.command(name="roast")
@@ -275,6 +263,5 @@ class Lumi(commands.Cog):
         await self._post_voice(
             ctx.channel,
             random.choice(ROASTS).format(name=name),
-            "A friendly roast",
-            recipient=display,
+            f"A friendly roast for {display}",
         )
