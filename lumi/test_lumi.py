@@ -1,6 +1,7 @@
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
+import discord
 import pytest
 
 from .lumi import Lumi
@@ -51,10 +52,12 @@ def test_spoken_name(username, display_name, expected):
 @pytest.mark.parametrize("delivery", ["audio", "text"])
 async def test_welcome_delivery_expires_after_ten_minutes(delivery):
     cog = object.__new__(Lumi)
+    cog._welcome_messages = {}
     cog._speak = AsyncMock(return_value=b"audio")
     if delivery == "text":
         cog._speak.side_effect = RuntimeError("Fish Audio unavailable")
     member = SimpleNamespace(id=42, name="moonlit_maya", display_name="Maya", mention="<@42>")
+    member.guild = SimpleNamespace(id=7, get_member=Mock(return_value=member))
     channel = SimpleNamespace(send=AsyncMock())
 
     await cog._welcome(member, channel)
@@ -124,6 +127,7 @@ async def test_custom_name_preview_posts_to_welcome_channel(raw_name, spoken):
 )
 async def test_join_uses_generic_greeting_for_blocked_names(username, display_name, tts_fails):
     cog = object.__new__(Lumi)
+    cog._welcome_messages = {}
     cog._speak = AsyncMock(return_value=b"audio")
     if tts_fails:
         cog._speak.side_effect = RuntimeError("Fish Audio unavailable")
@@ -132,10 +136,11 @@ async def test_join_uses_generic_greeting_for_blocked_names(username, display_na
     settings.enabled = AsyncMock(return_value=True)
     settings.channel_id = AsyncMock(return_value=42)
     channel = SimpleNamespace(send=AsyncMock())
-    guild = SimpleNamespace(get_channel=Mock(return_value=channel))
+    guild = SimpleNamespace(id=7, get_channel=Mock(return_value=channel))
     member = SimpleNamespace(
-        bot=False, guild=guild, name=username, display_name=display_name, mention="<@12>"
+        bot=False, id=12, guild=guild, name=username, display_name=display_name, mention="<@12>"
     )
+    guild.get_member = Mock(return_value=member)
 
     await cog.on_member_join(member)
 
@@ -150,3 +155,116 @@ async def test_join_uses_generic_greeting_for_blocked_names(username, display_na
     if attachment:
         attachment.close()
     assert bool(attachment) is not tts_fails
+
+
+def _joining_member(member_id=42, *, still_present=True):
+    member = SimpleNamespace(
+        id=member_id, name="moonlit_maya", display_name="Maya", mention=f"<@{member_id}>"
+    )
+    member.guild = SimpleNamespace(
+        id=7, get_member=Mock(return_value=member if still_present else None)
+    )
+    return member
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("delivery", ["audio", "text"])
+async def test_welcome_deleted_when_member_leaves(delivery):
+    cog = object.__new__(Lumi)
+    cog._welcome_messages = {}
+    cog._speak = AsyncMock(return_value=b"audio")
+    if delivery == "text":
+        cog._speak.side_effect = RuntimeError("Fish Audio unavailable")
+    message = SimpleNamespace(delete=AsyncMock())
+    channel = SimpleNamespace(send=AsyncMock(return_value=message))
+    member = _joining_member()
+
+    await cog._welcome(member, channel)
+    message.delete.assert_not_awaited()
+
+    await cog.on_member_remove(member)
+    message.delete.assert_awaited_once()
+
+    # A second leave event must not try to delete it again.
+    await cog.on_member_remove(member)
+    message.delete.assert_awaited_once()
+    attachment = channel.send.await_args.kwargs.get("file")
+    if attachment:
+        attachment.close()
+
+
+@pytest.mark.asyncio
+async def test_welcome_removed_if_member_left_while_generating():
+    cog = object.__new__(Lumi)
+    cog._welcome_messages = {}
+    cog._speak = AsyncMock(return_value=b"audio")
+    message = SimpleNamespace(delete=AsyncMock())
+    channel = SimpleNamespace(send=AsyncMock(return_value=message))
+    member = _joining_member(still_present=False)
+
+    await cog._welcome(member, channel)
+
+    message.delete.assert_awaited_once()
+    assert cog._welcome_messages == {}
+    attachment = channel.send.await_args.kwargs.get("file")
+    if attachment:
+        attachment.close()
+
+
+@pytest.mark.asyncio
+async def test_other_member_leaving_keeps_welcome():
+    cog = object.__new__(Lumi)
+    cog._welcome_messages = {}
+    cog._speak = AsyncMock(return_value=b"audio")
+    message = SimpleNamespace(delete=AsyncMock())
+    channel = SimpleNamespace(send=AsyncMock(return_value=message))
+
+    await cog._welcome(_joining_member(42), channel)
+    await cog.on_member_remove(_joining_member(99))
+
+    message.delete.assert_not_awaited()
+    attachment = channel.send.await_args.kwargs.get("file")
+    if attachment:
+        attachment.close()
+
+
+@pytest.mark.asyncio
+async def test_leaving_deletes_every_welcome_for_that_member():
+    cog = object.__new__(Lumi)
+    cog._welcome_messages = {}
+    cog._speak = AsyncMock(return_value=b"audio")
+    messages = [SimpleNamespace(delete=AsyncMock()) for _ in range(2)]
+    channel = SimpleNamespace(send=AsyncMock(side_effect=messages))
+    member = _joining_member()
+
+    await cog._welcome(member, channel)
+    await cog._welcome(member, channel)
+    await cog.on_member_remove(member)
+
+    for message in messages:
+        message.delete.assert_awaited_once()
+    for call in channel.send.await_args_list:
+        attachment = call.kwargs.get("file")
+        if attachment:
+            attachment.close()
+
+
+@pytest.mark.asyncio
+async def test_leaving_after_welcome_already_gone_is_quiet():
+    cog = object.__new__(Lumi)
+    cog._welcome_messages = {}
+    cog._speak = AsyncMock(return_value=b"audio")
+    response = SimpleNamespace(status=404, reason="Not Found")
+    message = SimpleNamespace(
+        delete=AsyncMock(side_effect=discord.NotFound(response, "Unknown Message"))
+    )
+    channel = SimpleNamespace(send=AsyncMock(return_value=message))
+    member = _joining_member()
+
+    await cog._welcome(member, channel)
+    await cog.on_member_remove(member)  # must not raise
+
+    message.delete.assert_awaited_once()
+    attachment = channel.send.await_args.kwargs.get("file")
+    if attachment:
+        attachment.close()

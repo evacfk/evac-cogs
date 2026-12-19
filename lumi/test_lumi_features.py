@@ -131,7 +131,7 @@ async def test_say_keeps_overlength_announcement_intact():
 @pytest.mark.asyncio
 async def test_say_reports_when_message_deletion_is_forbidden():
     cog = object.__new__(Lumi)
-    cog._post_voice = AsyncMock(return_value=True)
+    cog._post_voice = AsyncMock(return_value=(True, SimpleNamespace()))
     response = SimpleNamespace(status=403, reason="Forbidden")
     ctx = SimpleNamespace(
         channel=object(),

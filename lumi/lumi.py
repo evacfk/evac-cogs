@@ -3,7 +3,8 @@
 On member join, generates a short Fish Audio (s3-pro-free) greeting in
 Lumi's voice (voice B) and posts it as an MP3 in the configured channel,
 mentioning the new member when their name passes the local filter. Falls
-back to a plain text welcome if speech generation fails.
+back to a plain text welcome if speech generation fails. The welcome is
+deleted after ten minutes, or as soon as the member leaves.
 
 Fish API key, in order of preference:
   1. Red shared API token:  [p]set api fish_audio api_key <key>
@@ -15,7 +16,7 @@ import io
 import logging
 import os
 import random
-from time import time
+from time import monotonic, time
 
 import aiohttp
 import discord
@@ -55,10 +56,15 @@ class Lumi(commands.Cog):
         )
         self.config.register_guild(**DEFAULT_GUILD_SETTINGS)
         self.config.register_member(greetings=DEFAULT_GREETING_STATS)
+        # (guild_id, member_id) -> [(expiry, message)], so a welcome can be
+        # deleted when its member leaves. In-memory only, like the
+        # delete_after timer itself: a restart loses both.
+        self._welcome_messages = {}
         self.session = aiohttp.ClientSession(
             timeout=aiohttp.ClientTimeout(total=60))
 
     async def cog_unload(self):
+        self._welcome_messages.clear()
         await self.session.close()
 
     async def red_delete_data_for_user(self, *, requester, user_id):
@@ -115,11 +121,20 @@ class Lumi(commands.Cog):
 
     async def _welcome(self, member: discord.Member, channel):
         name, display = self._member_name_and_display(member)
-        await self._send_welcome(name, display, channel)
+        message = await self._send_welcome(name, display, channel)
+        if member.guild.get_member(member.id) is None:
+            # They left while the clip was generating; don't leave it up.
+            await self._delete_welcome_message(message)
+            return
+        self._prune_welcome_messages()
+        key = (member.guild.id, member.id)
+        self._welcome_messages.setdefault(key, []).append(
+            (monotonic() + WELCOME_DELETE_AFTER, message)
+        )
 
     async def _send_welcome(self, name: str, display: str, channel):
         text = random.choice(GREETINGS).format(name=name)
-        await self._post_voice(
+        _, message = await self._post_voice(
             channel,
             text,
             f"Welcome to Wonderland, {display}!",
@@ -127,6 +142,24 @@ class Lumi(commands.Cog):
             delete_after=WELCOME_DELETE_AFTER,
             fallback=f"🌙 Welcome to Wonderland, {display}! I'm Lumi — make yourself at home.",
         )
+        return message
+
+    def _prune_welcome_messages(self):
+        now = monotonic()
+        for key, entries in list(self._welcome_messages.items()):
+            live = [entry for entry in entries if entry[0] > now]
+            if live:
+                self._welcome_messages[key] = live
+            else:
+                del self._welcome_messages[key]
+
+    async def _delete_welcome_message(self, message):
+        try:
+            await message.delete()
+        except discord.NotFound:
+            pass  # The ten-minute timer (or a mod) got there first.
+        except discord.HTTPException:
+            log.warning("Lumi couldn't delete a welcome message", exc_info=True)
 
     @commands.Cog.listener()
     async def on_member_join(self, member: discord.Member):
@@ -142,6 +175,13 @@ class Lumi(commands.Cog):
                         member.guild.id)
             return
         await self._welcome(member, channel)
+
+    @commands.Cog.listener()
+    async def on_member_remove(self, member: discord.Member):
+        self._prune_welcome_messages()
+        entries = self._welcome_messages.pop((member.guild.id, member.id), [])
+        for _, message in entries:
+            await self._delete_welcome_message(message)
 
     @commands.Cog.listener()
     async def on_message(self, message: discord.Message):
@@ -240,21 +280,22 @@ class Lumi(commands.Cog):
     async def _post_voice(
         self, channel, text: str, title: str, *,
         filename="lumi.mp3", fallback=None, delete_after: int | None = None,
-    ) -> bool:
+    ) -> tuple[bool, discord.Message]:
+        """Post a voice clip; returns (audio posted, message sent)."""
         caption = f"**Lumi** · {title}"
         try:
             audio = await self._speak(text)
         except Exception:
             log.exception("Lumi voice post failed")
-            await channel.send(fallback or caption, delete_after=delete_after)
-            return False
+            message = await channel.send(fallback or caption, delete_after=delete_after)
+            return False, message
 
-        await channel.send(
+        message = await channel.send(
             caption,
             file=discord.File(io.BytesIO(audio), filename=filename),
             delete_after=delete_after,
         )
-        return True
+        return True, message
 
     @lumi.command(name="greetingstats")
     @commands.mod_or_permissions()
@@ -290,7 +331,7 @@ class Lumi(commands.Cog):
         if len(text) > 600:
             await ctx.send("Lumi can speak up to 600 characters, including the emotion tag.")
             return
-        posted = await self._post_voice(
+        posted, _ = await self._post_voice(
             ctx.channel, text, "Announcement",
             fallback="Lumi couldn't generate the announcement.",
         )
