@@ -32,8 +32,8 @@ class Character:
             return f"https://anilist.co/character/{self.anilist_id}"
         return None
 
-    def suggested_traits(self, open_traits: list[str]) -> list[str]:
-        return sorted(open_traits, key=self.draft_score, reverse=True)[:2]
+    def top_traits(self) -> list[str]:
+        return sorted(self.scores, key=self.draft_score, reverse=True)[:2]
 
     def draft_score(self, trait: str) -> int:
         return 100 if trait == self.signature else self.scores[trait]

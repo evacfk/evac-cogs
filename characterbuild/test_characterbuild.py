@@ -156,7 +156,7 @@ async def test_unavailable_or_small_collection_gets_an_explanation(game):
     assert ctx.send.await_args.args[0].endswith("You have 1.")
 
 
-async def test_roll_explains_lore_and_suggests_only_open_traits(game):
+async def test_roll_hints_keep_character_strengths_visible_when_slots_fill(game):
     from .engine import Draft, make_roster
     from .test_engine import card
 
@@ -168,19 +168,22 @@ async def test_roll_explains_lore_and_suggests_only_open_traits(game):
     embed = view.embed()
     assert "navigator" in embed.description
     assert "weather" in embed.description
-    assert "Good picks: Intelligence" in embed.description
+    assert "**Top traits:** Intelligence" in embed.description
     assert "98" not in embed.description
     assert embed.url == "https://anilist.co/character/723"
     view.draft.picks["Intelligence"] = roster[-1]
-    tips = next(line for line in view.embed().description.splitlines() if "Good picks" in line)
-    assert "Intelligence" not in tips
+    assert "**Top traits:** Intelligence (filled)" in view.embed().description
+    view.draft.picks.update({trait: roster[-1] for trait in nami.scores if trait != "Combat"})
+    description = view.embed().description
+    assert "**Last slot: Combat.** Lock it in or spend a reroll." in description
+    assert "Good picks: Combat" not in description
 
 
 async def test_roll_gives_gameplay_hints_without_inventing_a_bio(game):
     _, _, view, _ = game
     description = view.embed().description
-    assert "Good picks" in description
-    assert "based on this card’s game ratings" in description
+    assert "Top traits" in description
+    assert "From this card’s game ratings" in description
 
 
 async def test_roll_again_starts_a_fresh_draft_and_keeps_the_previous_result(game, monkeypatch):

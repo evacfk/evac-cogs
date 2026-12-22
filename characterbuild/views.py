@@ -212,11 +212,17 @@ class DraftView(discord.ui.View):
                 description += f"\n\n{hero.introduction}"
             if hero.signature:
                 description += f"\n**Legendary specialty: {hero.signature}**"
-            open_traits = [trait for trait in TRAITS if trait not in draft.picks]
-            tips = ", ".join(hero.suggested_traits(open_traits))
-            description += f"\n\n**Good picks: {tips}**"
+            top_traits = ", ".join(
+                f"{trait} (filled)" if trait in draft.picks else trait for trait in hero.top_traits()
+            )
+            description += f"\n\n**Top traits:** {top_traits}"
             if not hero.introduction:
-                description += "\nSuggestions are based on this card’s game ratings."
+                description += "\nFrom this card’s game ratings."
+            open_traits = [trait for trait in TRAITS if trait not in draft.picks]
+            if len(open_traits) == 1:
+                description += f"\n\n**Last slot: {open_traits[0]}.**"
+                if draft.rerolls:
+                    description += " Lock it in or spend a reroll."
         embed = discord.Embed(title=title, description=f"{PREVIEW_NOTICE}\n\n{description}", color=color, url=url)
         slots = []
         for trait in TRAITS:

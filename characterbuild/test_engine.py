@@ -1,4 +1,5 @@
 import random
+from dataclasses import replace
 
 import pytest
 
@@ -70,3 +71,31 @@ def test_discovery_records_only_selected_traits_and_only_completed_drafts():
     assert discover(known, draft) == 10
     assert known[first] == ["Leadership", "Strength"]
     assert discover(known, draft) == 0
+
+
+def test_early_choices_change_the_score_without_changing_the_rolls():
+    roster = make_roster([card(i) for i in range(len(TRAITS))])
+    game = Draft(roster, random.Random(7))
+    roll_order = []
+    for trait in TRAITS:
+        roll_order.append(game.current.key)
+        game.pick(trait)
+
+    profiles = {roll_order[0]: {"Combat": 95, "Speed": 65},
+                roll_order[-1]: {"Combat": 25, "Speed": 90}}
+    roster = [
+        replace(hero, scores={**hero.scores, **profiles.get(hero.key, {})})
+        for hero in roster
+    ]
+    middle_traits = [trait for trait in TRAITS if trait not in {"Combat", "Speed"}]
+    final_drafts = []
+    for first, last in (("Combat", "Speed"), ("Speed", "Combat")):
+        draft = Draft(roster, random.Random(7))
+        for expected, trait in zip(roll_order, [first, *middle_traits, last]):
+            assert draft.current.key == expected
+            draft.pick(trait)
+        final_drafts.append(draft)
+
+    saved_slot, left_open = final_drafts
+    assert left_open.picks["Combat"].draft_score("Combat") == 25
+    assert saved_slot.score - left_open.score == pytest.approx(9.5)

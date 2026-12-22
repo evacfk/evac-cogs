@@ -101,6 +101,7 @@ class Draft:
         self.current = self._draw()
 
     def _draw(self) -> Character:
+        # The open traits never affect which card comes next.
         if self._legendary and (not self._regular or self._rng.random() < LEGENDARY_CHANCE):
             return self._legendary.pop()
         return self._regular.pop()
