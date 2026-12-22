@@ -2,7 +2,7 @@ from collections import defaultdict
 import random
 import re
 
-from .constants import DRAFT_COLLECTIONS, LEGENDARY_CHANCE, RANKS, REROLLS, TRAITS
+from .constants import DRAFT_COLLECTION_ALIASES, DRAFT_COLLECTIONS, LEGENDARY_CHANCE, RANKS, REROLLS, TRAITS
 from .lore import INTRODUCTIONS, LORE
 from .models import Character
 
@@ -79,7 +79,7 @@ def make_roster(cards: list[dict]) -> list[Character]:
 
 
 def make_draft_roster(cards: list[dict]) -> list[Character]:
-    allowed_series = {normalize(series) for series in DRAFT_COLLECTIONS}
+    allowed_series = {normalize(series) for series in (*DRAFT_COLLECTIONS, *DRAFT_COLLECTION_ALIASES)}
     eligible = [
         card for card in cards
         if normalize(card["series"]) in allowed_series or normalize(card["series_alt"]) in allowed_series

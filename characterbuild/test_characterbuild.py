@@ -181,15 +181,17 @@ async def test_roll_again_starts_a_fresh_draft_and_keeps_the_previous_result(gam
     assert duplicate.followup.send.await_count == 0
 
 
-async def test_draft_filters_owned_cards_by_either_collection_title(game):
+async def test_draft_filters_owned_cards_across_collections_and_aliases(game):
     cog, ctx, view, _ = game
     view.close()
     cards = cog.bot.get_cog.return_value
-    marvel = [card(i, series="  MARVEL   Rivals ") for i in range(5)]
+    marvel = [card(i, series="  MARVEL   Rivals ") for i in range(2)]
     warcraft = [{**card(i, series="Alternate catalog title"), "series_alt": "World of Warcraft"}
-                for i in range(5, 10)]
+                for i in range(2, 4)]
+    overwatch = [card(4, series="Overwatch"), card(5, series="Overwatch 2"), card(6, series="OVERWATCH")]
+    genshin = [card(7, series="Genshin Impact"), card(8, series="Genshin"), card(9, series="Genshin Impact")]
     excluded = [card(i, series="One Piece", rarity="legendary") for i in range(10, 30)]
-    cards.character_build_cards.return_value = marvel + warcraft + excluded
+    cards.character_build_cards.return_value = marvel + warcraft + overwatch + genshin + excluded
     await cog.characterbuild.callback(cog, ctx)
     draft = ctx.send.await_args.kwargs["view"].draft
     assert draft.rerolls == 0
@@ -208,6 +210,6 @@ async def test_insufficient_pool_counts_only_eligible_unique_characters(game):
     cog.bot.get_cog.return_value.character_build_cards.return_value = owned
     await cog.characterbuild.callback(cog, ctx)
     feedback = ctx.send.await_args.args[0]
-    assert "Marvel Rivals and World of Warcraft" in feedback
+    assert "Marvel Rivals, World of Warcraft, Overwatch, and Genshin Impact" in feedback
     assert feedback.endswith("You have 1.")
     assert not cog.active
