@@ -313,6 +313,7 @@ def install(monkeypatch, bank=None):
     commands_ns = types.SimpleNamespace(
         Cog=_Cog, group=_deco, command=_deco, Context=object, guild_only=_passthrough,
         mod_or_permissions=_passthrough, admin_or_permissions=_passthrough, has_permissions=_passthrough,
+        bot_has_permissions=_passthrough,
     )
     core = types.ModuleType("redbot.core")
     core.Config, core.commands = FakeConfig, commands_ns

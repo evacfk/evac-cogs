@@ -78,6 +78,8 @@ async def test_diagnostics_attaches_the_pool_and_counts_requests(cog):
     fields = {f.name: f.value for f in message.embeds[0].fields}
     assert "2** characters" in fields["Pool"] and "1 retired" in fields["Pool"]
     assert "1 pending" in fields["Card requests"]
+    review = next(f for f in message.files if f.filename == "cardcollect_pool_review.txt")
+    assert "No cards were changed" in review.fp.read().decode()
     pool_file = next(f for f in message.files if f.filename == "cardcollect_pool.txt")
     pool_file.fp.seek(0)
     lines = pool_file.fp.read().decode().splitlines()

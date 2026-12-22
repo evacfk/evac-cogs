@@ -24,6 +24,7 @@ import discord
 from redbot.core import Config, commands
 
 from . import embeds, engine
+from .adventure import AdventureView
 from . import panel as panel_specs
 from .settings_panel import PanelError, open_panel
 from .constants import (
@@ -153,6 +154,7 @@ class WonderEvents(commands.Cog):
         self.config.register_guild(**DEFAULT_GUILD)
         self.config.register_member(**DEFAULT_MEMBER)
         self._locks: dict[int, asyncio.Lock] = {}
+        self.adventures: dict[int, AdventureView] = {}
         self.rsvp_view = RSVPView(self)
         if hasattr(bot, "add_view"):
             bot.add_view(self.rsvp_view)  # buttons keep working across restarts
@@ -160,12 +162,16 @@ class WonderEvents(commands.Cog):
 
     def cog_unload(self):
         self._task.cancel()
+        for adventure in tuple(self.adventures.values()):
+            adventure.close()
         try:
             self.rsvp_view.stop()
         except Exception:
             pass
 
     async def red_delete_data_for_user(self, *, requester, user_id: int):
+        for adventure in tuple(self.adventures.values()):
+            await adventure.forget(user_id)
         for guild in self.bot.guilds:
             await self.config.member_from_ids(guild.id, user_id).clear()
             async with self._lock(guild.id):
@@ -537,6 +543,42 @@ class WonderEvents(commands.Cog):
     async def event_version(self, ctx: commands.Context):
         """Show the running build (deploy probe)."""
         await ctx.send(f"WonderEvents v{COG_VERSION}")
+
+    @event.command(name="adventure")
+    @commands.bot_has_permissions(embed_links=True)
+    async def event_adventure(self, ctx: commands.Context, action: str = "start"):
+        """Staff: start the cooperative pilot here, or end it with .event adventure cancel."""
+        if not await self._require_host(ctx):
+            return
+        guild_id = ctx.guild.id
+        async with self._lock(guild_id):
+            active = self.adventures.get(guild_id)
+            if action.casefold() == "cancel":
+                if active is None:
+                    await ctx.send("There’s no adventure running.")
+                else:
+                    await active.end("cancelled")
+                    await ctx.send("Adventure ended.")
+                return
+            if action.casefold() != "start":
+                await ctx.send("Use `.event adventure` or `.event adventure cancel`.")
+                return
+            if active is not None:
+                await ctx.send(f"An adventure is already running. {active.message.jump_url}")
+                return
+
+            def on_close(view):
+                if self.adventures.get(guild_id) is view:
+                    self.adventures.pop(guild_id)
+
+            view = AdventureView(guild_id, lambda: self.bot.get_cog("CharacterBuild"), on_close)
+            self.adventures[guild_id] = view
+            try:
+                message = await ctx.send(embed=view.embed, view=view, allowed_mentions=discord.AllowedMentions.none())
+            except BaseException:
+                view.close()
+                raise
+            view.start(message)
 
     @event.command(name="create")
     async def event_create(self, ctx: commands.Context, kind: str, host: discord.Member = None):

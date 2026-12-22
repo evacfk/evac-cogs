@@ -36,7 +36,7 @@ import discord
 from redbot.core import Config, bank, commands
 from redbot.core.data_manager import cog_data_path
 
-from . import embeds, engine, imagegen, import_characters, sources, storage, views, whosthat_art, winter
+from . import curation, embeds, engine, imagegen, import_characters, sources, storage, views, whosthat_art, winter
 from . import panel as panel_specs
 from .settings_panel import PanelError, open_panel
 from .tradeup_ui import TradeUpActions
@@ -2971,7 +2971,7 @@ class CardCollect(winter.WinterActions, TradeUpActions, commands.Cog):
     @commands.mod_or_permissions(manage_messages=True)
     async def card_diagnostics(self, ctx: commands.Context):
         """Admin report: drop sizing suggestions, how the features are used, wondercoin paid out and taken in,
-        card request counts, and a pool report with aggregate owner, wishlist and showcase counts."""
+        card request counts, and a read-only shortlist for reviewing the card pool."""
         await self._flush_activity()  # include counts still buffered in memory
         tracking = await self.config.guild(ctx.guild).activity_tracking()
         buckets = tracking.get("hourly_buckets", {})
@@ -2991,17 +2991,18 @@ class CardCollect(winter.WinterActions, TradeUpActions, commands.Cog):
             suggested_cooldown = max(180, int(3600 / max(target_drops_per_peak_hour, 1) / 2))
 
         stats = dict(await self.config.guild(ctx.guild).stats())
+        members = await self.config.all_members(ctx.guild)
         stats["extra_buyers"] = sum(
-            1 for d in (await self.config.all_members(ctx.guild)).values() if d.get("extra_packs_total")
+            1 for d in members.values() if d.get("extra_packs_total")
         )
 
         pool_cards = sorted(await self._pool_cards(ctx.guild), key=lambda c: c.card_id)
         by_tier = {t: sum(1 for c in pool_cards if c.rarity == t) for t in TIERS}
         retired = sum(1 for c in pool_cards if c.retired)
         pool_line = (f"**{len(pool_cards)}** characters ({', '.join(f'{n} {t}' for t, n in by_tier.items())}; "
-                     f"{retired} retired). Full list attached.")
+                     f"{retired} retired). Full list and rotation preview attached.")
         owners, wished, showcased = Counter(), Counter(), Counter()
-        for member_id, data in (await self.config.all_members(ctx.guild)).items():
+        for member_id, data in members.items():
             member = ctx.guild.get_member(member_id)
             if member is None or member.bot:
                 continue
@@ -3037,4 +3038,6 @@ class CardCollect(winter.WinterActions, TradeUpActions, commands.Cog):
         files = [discord.File(io.BytesIO(json.dumps(payload, indent=2).encode("utf-8")), filename="cardcollect_diagnostics.json")]
         if pool_cards:
             files.append(discord.File(io.BytesIO(pool_text.encode("utf-8")), filename="cardcollect_pool.txt"))
+            review = curation.review_report(pool_cards, owners, wished, showcased)
+            files.append(discord.File(io.BytesIO(review.encode("utf-8")), filename="cardcollect_pool_review.txt"))
         await ctx.send(embed=embed, files=files)

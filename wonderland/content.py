@@ -170,6 +170,8 @@ PAGES = (
               expand=("lumi question", "lumi story")),
         Entry(".lumi say <text>", "post a voice announcement as Lumi. Hana removes the command message after the audio posts if it has Manage Messages",
               requires=("lumi say",)),
+        Entry(".card diagnostics", "usage report and a read-only card rotation shortlist", requires=("card diagnostics",)),
+        Entry(".event adventure", "start The Lost Lantern cooperative pilot in this channel. Add cancel to end it early", requires=("event adventure",)),
         Entry(".event create <kind>", "schedule a movie or game night", requires=("event create",)),
         Entry("{cmds}", "open a settings panel (needs Manage Server)",
               expand=("lurkerset", "minigamehub", "rejoinwatch", "celebrations", "puzzle", "introform", "introcleanup",

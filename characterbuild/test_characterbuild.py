@@ -67,7 +67,7 @@ def interaction(player=20):
         user=SimpleNamespace(id=player),
         response=SimpleNamespace(send_message=AsyncMock(), edit_message=AsyncMock(), defer=AsyncMock()),
         edit_original_response=AsyncMock(),
-        message=SimpleNamespace(edit=AsyncMock()),
+        message=SimpleNamespace(id=30, edit=AsyncMock()),
         followup=SimpleNamespace(send=AsyncMock(return_value=SimpleNamespace(id=31))),
     )
 
@@ -111,6 +111,8 @@ async def test_completed_preview_renders_a_sheet_without_saving_new_progress(gam
     assert "aren’t saved" in update["embed"].description
     assert known == {first.key: ["Speed"]}
     assert not cog.active
+    assert cog.adventure_trait(ctx.guild.id, ctx.author.id, "Strength") == first.draft_score("Strength")
+    assert cog.adventure_trait(ctx.guild.id + 1, ctx.author.id, "Strength") is None
 
     await cog.characterbuild.callback(cog, ctx, character=first.name)
     profile = ctx.send.await_args.kwargs["embed"]

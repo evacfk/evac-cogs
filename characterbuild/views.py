@@ -156,7 +156,8 @@ class DraftView(discord.ui.View):
                     log.exception("Could not render the Character Build result sheet")
             if self.is_finished():
                 return
-            results = self.results(interaction.message, text_embed if attachments else None)
+            scores = {trait: card.draft_score(trait) for trait, card in self.draft.picks.items()}
+            results = self.results(interaction.message, text_embed if attachments else None, scores)
             try:
                 try:
                     await interaction.edit_original_response(embed=embed, view=results, attachments=attachments)
@@ -164,7 +165,7 @@ class DraftView(discord.ui.View):
                     if not attachments or exc.status not in (400, 403, 413):
                         raise
                     results.close()
-                    results = self.results(interaction.message, None)
+                    results = self.results(interaction.message, None, scores)
                     await interaction.edit_original_response(embed=text_embed, view=results, attachments=[])
             except BaseException:
                 results.close()

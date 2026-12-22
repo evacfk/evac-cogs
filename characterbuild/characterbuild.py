@@ -33,6 +33,9 @@ class CharacterBuild(commands.Cog):
             if player_id == user_id:
                 async with view.lock:
                     view.close()
+        for view in tuple(self.results):
+            if view.author_id == user_id:
+                view.close()
         for guild_id, members in (await self.config.all_members()).items():
             if user_id in members:
                 await self.config.member_from_ids(guild_id, user_id).clear()
@@ -119,10 +122,19 @@ class CharacterBuild(commands.Cog):
             raise
         return True
 
-    def _results_view(self, ctx, message, text_embed):
+    def _results_view(self, ctx, message, text_embed, scores):
         view = ResultsView(ctx.author.id, message, partial(self._replay, ctx), self.results.discard, text_embed)
+        view.guild_id = ctx.guild.id
+        view.scores = scores
         self.results.add(view)
         return view
+
+    def adventure_trait(self, guild_id, member_id, trait):
+        """Read one trait from the member's newest live preview, if there is one."""
+        latest = max((view for view in self.results if view.guild_id == guild_id
+                      and view.author_id == member_id and not view.is_finished()),
+                     key=lambda view: view.message.id, default=None)
+        return latest.scores.get(trait) if latest else None
 
     async def open_builder(self, ctx, interaction):
         """Start a draft from the member's CardCollect view."""
