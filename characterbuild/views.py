@@ -1,35 +1,56 @@
 import asyncio
+import io
+import logging
 from functools import partial
 
 import discord
 
-from .constants import IDLE_TIMEOUT
+from .constants import IDLE_TIMEOUT, TRAITS
 from .engine import Draft
 
 
+log = logging.getLogger("red.evac-cogs.characterbuild")
+
+
+def discovered_lines(hero, known, *, show_unknown=False):
+    return "\n".join(
+        f"**{trait}**  {hero.scores[trait] if trait in known else '???'}"
+        for trait in TRAITS if trait in known or show_unknown
+    )
+
+
+def profile_embed(hero, known):
+    embed = discord.Embed(title=hero.name, description=hero.series, color=discord.Color.blurple())
+    embed.add_field(name="Discovered base scores", value=discovered_lines(hero, known, show_unknown=True))
+    embed.set_footer(text="Assign this card to a trait and finish the draft to reveal its score.")
+    return embed
+
+
 class DraftView(discord.ui.View):
-    def __init__(self, draft: Draft, author: discord.Member, command: str, on_close):
+    def __init__(self, draft: Draft, author: discord.Member, command: str, on_close, known, save, art):
         super().__init__(timeout=IDLE_TIMEOUT)
         self.draft = draft
         self.author = author
         self.command = command
         self.on_close = on_close
+        self.known = known
+        self.save = save
+        self.art = art
         self.message = None
         self.lock = asyncio.Lock()
         self._add_buttons()
 
     def _add_buttons(self):
         self.clear_items()
-        for index, trait in enumerate(self.draft.universe.traits):
+        for index, trait in enumerate(TRAITS):
             self._button(trait, discord.ButtonStyle.primary, index // 5, self.pick, trait in self.draft.picks)
-        self._button(f"Reroll ({self.draft.rerolls})", discord.ButtonStyle.secondary, 4,
+        self._button(f"Reroll ({self.draft.rerolls})", discord.ButtonStyle.secondary, 2,
                      self.reroll, self.draft.rerolls == 0)
-        self._button("End draft", discord.ButtonStyle.danger, 4, self.cancel)
+        self._button("End draft", discord.ButtonStyle.danger, 2, self.cancel)
 
     def _button(self, label, style, row, action, disabled=False):
         button = discord.ui.Button(label=label, style=style, row=row, disabled=disabled)
-        # Capture the character shown with these buttons. An already queued click
-        # must never apply to the next roll, even if its trait is still open.
+        # A queued click can only apply to the character shown when it was sent.
         button.callback = partial(self._act, self.draft.current, action, label)
         self.add_item(button)
 
@@ -48,7 +69,10 @@ class DraftView(discord.ui.View):
 
     async def pick(self, interaction, trait):
         self.draft.pick(trait)
-        await self.update(interaction)
+        if self.draft.complete:
+            await self.finish(interaction)
+        else:
+            await self.update(interaction)
 
     async def reroll(self, interaction, _label):
         self.draft.reroll()
@@ -56,19 +80,45 @@ class DraftView(discord.ui.View):
 
     async def cancel(self, interaction, _label):
         self.close()
-        await interaction.response.edit_message(embed=self.embed("Draft ended"), view=None)
+        await interaction.response.edit_message(embed=self.embed("Draft ended"), view=None, attachments=[])
+
+    async def finish(self, interaction):
+        try:
+            await interaction.response.defer()
+            try:
+                added = await self.save(self.draft)
+                status = f"New traits discovered: **{added}**"
+            except Exception:
+                log.exception("Could not save Character Build discoveries")
+                status = "The draft finished, but your discoveries could not be saved."
+            await interaction.edit_original_response(embed=self.embed(status=status), view=None, attachments=[])
+        finally:
+            self.close()
 
     async def update(self, interaction):
-        if self.draft.complete:
-            self.close()
-            await interaction.response.edit_message(embed=self.embed(), view=None)
-            return
         self._add_buttons()
         try:
-            await interaction.response.edit_message(embed=self.embed(), view=self)
+            embed, art = self._roll_payload()
+            await interaction.response.edit_message(embed=embed, view=self, attachments=[art] if art else [])
         except discord.HTTPException:
             self.close()
             raise
+
+    def _roll_payload(self):
+        embed = self.embed()
+        try:
+            image = self.art(self.draft.current.card_id) if self.art else None
+        except OSError:
+            log.warning("Could not read Character Build card art", exc_info=True)
+            image = None
+        if not image:
+            return embed, None
+        embed.set_thumbnail(url="attachment://card.png")
+        return embed, discord.File(io.BytesIO(image), filename="card.png")
+
+    def initial_payload(self):
+        embed, art = self._roll_payload()
+        return {"embed": embed, "file": art} if art else {"embed": embed}
 
     def close(self):
         self.stop()
@@ -77,42 +127,49 @@ class DraftView(discord.ui.View):
     async def on_timeout(self):
         async with self.lock:
             self.close()
-            if self.message is not None:
+            if self.message is not None and not self.draft.complete:
                 try:
-                    await self.message.edit(embed=self.embed("Draft expired"), view=None)
+                    await self.message.edit(embed=self.embed("Draft expired"), view=None, attachments=[])
                 except discord.HTTPException:
                     pass
 
-    def embed(self, ended=None):
+    def embed(self, ended=None, *, status=""):
         draft = self.draft
         if draft.complete:
             title = f"{draft.rank} · {draft.score:.1f}/100"
             color = discord.Color.gold()
-            description = "Your build is complete. Each score comes from the hero you assigned to that trait."
+            description = f"Your build is complete.\n{status}"
         elif ended:
             title, color = ended, discord.Color.dark_grey()
             description = f"Run `{self.command}` to start a new draft."
         else:
             hero = draft.current
-            title = f"{hero.icon}  {hero.name}"
-            color = discord.Color.blurple()
-            description = f"{hero.description}\n\nChoose an open trait to lock it in."
-            if hero.signature_trait:
-                color = discord.Color.gold()
-                description = f"**Legendary roll · {hero.signature_trait}**\n{description}"
+            title = hero.name
+            color = discord.Color.gold() if hero.legendary else discord.Color.blurple()
+            description = f"**{hero.rarity.title()} roll**"
+            if hero.series:
+                description += f" · {hero.series}"
+            if hero.signature:
+                description += f"\n**Legendary specialty: {hero.signature}**"
+            description += "\n\nChoose an open trait to lock it in."
         embed = discord.Embed(title=title, description=description, color=color)
         slots = []
-        for trait in draft.universe.traits:
+        for trait in TRAITS:
             hero = draft.picks.get(trait)
-            value = f"{hero.icon} {hero.name}" if hero else "—"
+            value = hero.name[:120] if hero else "—"
             if draft.complete:
-                value += f" · **{hero.scores[trait]}**"
+                value += f" · **{hero.draft_score(trait)}**"
+                if hero.signature == trait and hero.scores[trait] < 100:
+                    value += f" (base {hero.scores[trait]})"
             slots.append(f"**{trait}**  {value}")
-        # Keep each field well within Discord's field size limit for the bundled roster.
         for index in range(0, len(slots), 5):
             embed.add_field(name="Traits" if index == 0 else "Traits continued",
                             value="\n".join(slots[index:index + 5]), inline=True)
-        filled = f"{len(draft.picks)}/{len(draft.universe.traits)} traits filled"
+        if not ended and not draft.complete:
+            known = draft.current.known_traits(self.known)
+            if known:
+                embed.add_field(name="Previously discovered base scores", value=discovered_lines(draft.current, known),
+                                inline=False)
         embed.set_author(name=self.author.display_name)
-        embed.set_footer(text=f"{draft.universe.name} · {filled}")
+        embed.set_footer(text=f"CardCollect Classic · {len(draft.picks)}/{len(TRAITS)} traits filled")
         return embed

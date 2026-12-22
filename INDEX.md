@@ -11,9 +11,9 @@ Use it to answer "does a cog already cover this?" and "what depends on this cog?
 - **afterdark** 1.9.1: Gated Rabbit Hole access: permanent rabbit button + invitations, interest opt-ins, inactivity cleanup, exclude list.
 - **blackjacktable** 1.2.0: Multiplayer blackjack table (.wonderjack)
 - **bumpreward** 1.1.0: Currency rewards, streaks, auto reminders and a daily board for Disboard bumps.
-- **cardcollect** 2.28.7: Ambient anime-character card collecting: pick the card you want from each drop and the draw decides.
+- **cardcollect** 2.28.8: Ambient anime-character card collecting: pick the card you want from each drop and the draw decides.
 - **celebrations** 1.2.1: Birthdays (hoisted role, wondercoin gift, posts), join-anniversary shout-outs and year club roles.
-- **characterbuild** 1.0.0: A superhero draft with ten traits and a final rank
+- **characterbuild** 2.0.0: A ten-trait draft powered by your card collection
 - **dailyquests** 1.4.1: Daily quests with streak badges, XP and weekly prizes
 - **duel** 2.2.0: 1v1 best-of-3 wagered duels with moves, side bets and a ladder
 - **gamble** 1.12.2: Per-user gambling threads plus the Wondercasino hub menu.
@@ -29,7 +29,7 @@ Use it to answer "does a cog already cover this?" and "what depends on this cog?
 - **tgfeed** tg-v4: Telegram forum group photos/videos -> Discord channels, media only, read-only and throttled.
 - **verdict** 1.7.3: A daily crowd question (pick, then guess the crowd) and Acrophobia, a quick acronym game once a day.
 - **wonderevents** 1.4.2: Movie and game nights: RSVP buttons, Discord scheduled events, votes, reminders and attendance.
-- **wonderland** 1.14.1: The Wonderland guidebook: .wld command guide, server map and mod cheat sheet, plus the intro form and member stats.
+- **wonderland** 1.14.2: The Wonderland guidebook: .wld command guide, server map and mod cheat sheet, plus the intro form and member stats.
 - **wonderpet** 1.3.3: One server pet raised together in #cuddle: daily free care, coin treats, weekly top carers, evolution.
 
 ## Cogs
@@ -60,10 +60,10 @@ Needs: no extra pip packages · Config scopes: guild, member
 Data: Stores per-member bump counts, streak and last bump date.
 
 ### cardcollect
-v2.28.7 · CardCollect · 9005 lines · 406 tests
+v2.28.8 · CardCollect · 9023 lines · 407 tests
 Commands:
 - `.card|cards`: addcard, daily, diagnostics, find, give, grant, importseries, leaderboard, sell, settings, showcase{add, remove}, trade
-Links: called by dailyquests, duel, minigamehub, wonderland
+Links: called by characterbuild, dailyquests, duel, minigamehub, wonderland
 Needs: Pillow · Config scopes: guild, member
 Data: This cog stores, per member, their card collection, showcase cards, wishlist, completed series sets, pending sell tokens and daily-pull streak.
 
@@ -78,12 +78,12 @@ Needs: no extra pip packages · Config scopes: guild, member
 Data: This cog stores each member's birthday (month, day and, only if they provide it, year) and the date they were last celebrated.
 
 ### characterbuild
-v1.0.0 · CharacterBuild · 288 lines · 7 tests
+v2.0.0 · CharacterBuild · 534 lines · 8 tests
 Commands:
 - Standalone: `.characterbuild`
-Links: none
-Needs: no extra pip packages
-Data: Stores active player IDs and draft choices in memory until the draft ends.
+Links: calls cardcollect
+Needs: no extra pip packages · Config scopes: member
+Data: Stores discovered character traits per member and server.
 
 ### dailyquests
 v1.4.1 · DailyQuests · 2105 lines · 86 tests
@@ -210,7 +210,7 @@ Needs: no extra pip packages · Config scopes: guild, member
 Data: This cog stores, per event, the user IDs of members who RSVP'd and how many minutes each member spent in voice while the event ran, plus a staff member's chosen timezone…
 
 ### wonderland
-v1.14.1 · IntroCleanup, IntroForm, MyStats, Wonderland · 4731 lines · 308 tests
+v1.14.2 · IntroCleanup, IntroForm, MyStats, Wonderland · 4731 lines · 308 tests
 Commands:
 - `.introcleanup|ic`: settings, sweep
 - `.introform`: panel, prune, settings

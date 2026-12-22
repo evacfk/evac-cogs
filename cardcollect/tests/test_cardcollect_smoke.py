@@ -1600,3 +1600,22 @@ async def test_showcase_add_and_remove_take_several_ids_at_once(cog):
     ctx = FakeCtx(member, guild, channel)
     await showcase.commands["remove"].callback(cog, ctx, card_ids="abc")
     assert "card IDs" in ctx.sent[-1].content
+
+
+async def test_character_build_snapshot_contains_only_owned_cards_and_includes_retired(cog):
+    guild = FakeGuild(1)
+    member = FakeMember(2, guild)
+    cards = (
+        Card(1, "Owned", "Series", "common", "1.png", retired=True),
+        Card(2, "Unowned", "Series", "legendary", "2.png"),
+    )
+    await cog.config.guild(guild).pool.set({str(card.card_id): card.to_dict() for card in cards})
+    await cog.config.member(member).collection.set([1, 1, 999])
+    snapshot = await cog.character_build_cards(member)
+    assert snapshot == [{
+        "card_id": 1, "name": "Owned", "series": "Series", "series_alt": "",
+        "rarity": "common", "anilist_id": None,
+    }]
+    snapshot[0]["rarity"] = "epic"
+    assert (await cog.config.guild(guild).pool())["1"]["rarity"] == "common"
+    assert await cog.config.member(member).collection() == [1, 1, 999]

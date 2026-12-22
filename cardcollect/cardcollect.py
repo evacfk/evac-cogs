@@ -271,6 +271,24 @@ class CardCollect(winter.WinterActions, TradeUpActions, commands.Cog):
         data = await self.config.member(member).all()
         return MemberState.from_dict(data)
 
+    async def character_build_cards(self, member: discord.Member) -> list[dict]:
+        """Snapshot metadata for owned cards, including retired editions."""
+        collection = await self.config.member(member).collection()
+        if not collection:
+            return []
+        pool = await self.config.guild(member.guild).pool()
+        return [
+            {"card_id": int(card_id), "name": data["name"], "rarity": data["rarity"],
+             "series": data.get("series") or "", "series_alt": data.get("series_alt") or "",
+             "anilist_id": data.get("anilist_id")}
+            for card_id in dict.fromkeys(collection)
+            if (data := pool.get(str(card_id))) is not None
+        ]
+
+    def character_build_art(self, guild: discord.Guild, card_id: int) -> Optional[bytes]:
+        """Return locally stored artwork for a character in the snapshot."""
+        return self._read_card_image(guild, card_id)
+
     async def _save_member_state(self, member: discord.Member, state: MemberState):
         await self.config.member(member).set(state.to_dict())
 

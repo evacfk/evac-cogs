@@ -102,7 +102,7 @@ PAGES = (
         Entry(".card leaderboard", "top collectors by collection score", requires=("card leaderboard",)),
         Entry("Who's that?", "a blurry card character drops in #cuddle and sharpens every minute: reply to it with their "
               "name (3 guesses each). The first right answer wins a free card pull", requires=("minigamehub",)),
-        Entry(".characterbuild", "roll heroes and assign them to ten traits, then reveal your rank. Each roll has a 1% chance to find a legendary hero", requires=("characterbuild",)),
+        Entry(".characterbuild", "draft from ten or more unique cards you own, then reveal your rank and discover traits. Add a character name to look up the traits you've unlocked", requires=("characterbuild",)),
         Entry(".puzzle status", "progress on the current puzzle", requires=("puzzle status",)),
         Entry(".puzzle mypieces [@user]", "the pieces you've collected, with a preview", requires=("puzzle mypieces",)),
         Entry(".puzzle leaderboard", "all-time puzzle winners", requires=("puzzle leaderboard",)),

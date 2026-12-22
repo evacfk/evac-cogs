@@ -1,64 +1,99 @@
-import json
+from collections import defaultdict
 import random
-from pathlib import Path
+import re
 
-from .constants import LEGENDARY_CHANCE, RANKS, REROLLS, ROSTER_DIR
-from .models import Character, Universe
+from .constants import LEGENDARY_CHANCE, RANKS, REROLLS, TRAITS
+from .lore import LORE
+from .models import Character
 
 
-def load_universes(directory: Path = ROSTER_DIR) -> dict[str, Universe]:
-    universes = {}
-    for path in sorted(directory.glob("*.json")):
-        data = json.loads(path.read_text(encoding="utf-8"))
-        traits = tuple(data["traits"])
-        characters = tuple(Character(**row) for row in data["characters"])
-        if not 1 <= len(traits) <= 20 or len(set(traits)) != len(traits):
-            raise ValueError(f"{path.name} must define 1 to 20 distinct traits")
-        names = {character.name.casefold() for character in characters}
-        regular_count = sum(character.signature_trait is None for character in characters)
-        if len(names) != len(characters) or regular_count < len(traits) + REROLLS:
-            raise ValueError(f"{path.name} needs unique names and enough regular characters for rerolls")
-        for character in characters:
-            if character.scores.keys() != set(traits) or any(
-                type(score) is not int or not 0 <= score <= 100
-                for score in character.scores.values()
-            ):
-                raise ValueError(f"{path.name}: {character.name} needs a score of 0–100 for each trait")
-        for character in characters:
-            trait = character.signature_trait
-            if trait is not None and (
-                trait not in traits
-                or character.scores[trait] != 100
-                or any(other.scores[trait] >= 100 for other in characters if other is not character)
-            ):
-                raise ValueError(f"{path.name}: {character.name} must uniquely lead its signature trait")
-        universes[path.stem] = Universe(data["name"], traits, characters)
-    return universes
+def normalize(value: str) -> str:
+    return " ".join(re.findall(r"[^\W_]+", value.casefold()))
+
+
+def base_name(name: str) -> str:
+    return normalize(re.sub(r"\s*\(winter\)\s*$", "", name, flags=re.IGNORECASE))
+
+
+LORE_BY_NAME = {
+    (series_name, name): (f"lore:{series_names[0]}|{names[0]}", scores)
+    for series_names, profiles in LORE.items()
+    for series_name in (*series_names, "winter 2026")
+    for names, scores in profiles.items()
+    for name in names
+}
+
+
+def character_profile(card: dict) -> tuple[str, dict]:
+    name = base_name(card["name"])
+    series_names = tuple(filter(None, map(normalize, (card["series_alt"], card["series"]))))
+    for series in series_names:
+        if (series, name) in LORE_BY_NAME:
+            return LORE_BY_NAME[series, name]
+    primary_series = series_names[0] if series_names else ""
+    return f"name:{primary_series}|{name}", {}
+
+
+def make_roster(cards: list[dict]) -> list[Character]:
+    """Resolve alternate printings to one playable character."""
+    profiles = [(card, *character_profile(card)) for card in cards]
+    named_ids = {
+        identity: card["anilist_id"] for card, identity, _ in profiles
+        if card["anilist_id"] is not None
+    }
+    lore_ids = {
+        card["anilist_id"]: (identity, lore) for card, identity, lore in profiles
+        if card["anilist_id"] is not None and lore
+    }
+    groups = defaultdict(list)
+    for card, identity, lore in profiles:
+        anilist_id = card["anilist_id"] or named_ids.get(identity)
+        if anilist_id in lore_ids:
+            identity, lore = lore_ids[anilist_id]
+        key = identity if lore or not anilist_id else f"anilist:{anilist_id}"
+        groups[key].append((card, lore))
+
+    roster = []
+    for key, versions in groups.items():
+        card, lore = max(versions, key=lambda entry: entry[0]["rarity"] == "legendary")
+        discovery_keys = {key}
+        for version, _ in versions:
+            discovery_keys.add(f"card:{version['card_id']}")
+            if version["anilist_id"] is not None:
+                discovery_keys.add(f"anilist:{version['anilist_id']}")
+        rng = random.Random(key)
+        scores = {trait: rng.randint(52, 83) for trait in TRAITS}
+        scores.update(lore)
+        roster.append(Character(key, card["card_id"], card["name"],
+                                card["series_alt"] or card["series"], card["rarity"], scores,
+                                tuple(sorted(discovery_keys))))
+    return roster
 
 
 class Draft:
-    def __init__(self, universe: Universe, rng: random.Random | None = None):
-        self.universe = universe
+    def __init__(self, roster: list[Character], rng: random.Random | None = None):
+        if len(roster) < len(TRAITS):
+            raise ValueError("You need one unique character for each trait.")
         self._rng = rng or random.Random()
-        self._regular = [character for character in universe.characters if character.signature_trait is None]
-        self._legendary = [character for character in universe.characters if character.signature_trait is not None]
+        self._regular = [character for character in roster if not character.legendary]
+        self._legendary = [character for character in roster if character.legendary]
         self._rng.shuffle(self._regular)
         self._rng.shuffle(self._legendary)
         self.picks: dict[str, Character] = {}
-        self.rerolls = REROLLS
+        self.rerolls = min(REROLLS, len(roster) - len(TRAITS))
         self.current = self._draw()
 
     def _draw(self) -> Character:
-        if self._legendary and self._rng.random() < LEGENDARY_CHANCE:
+        if self._legendary and (not self._regular or self._rng.random() < LEGENDARY_CHANCE):
             return self._legendary.pop()
         return self._regular.pop()
 
     @property
     def complete(self) -> bool:
-        return len(self.picks) == len(self.universe.traits)
+        return len(self.picks) == len(TRAITS)
 
     def pick(self, trait: str) -> None:
-        if self.complete or trait not in self.universe.traits or trait in self.picks:
+        if self.complete or trait not in TRAITS or trait in self.picks:
             raise ValueError("That trait cannot be picked.")
         self.picks[trait] = self.current
         if not self.complete:
@@ -74,9 +109,23 @@ class Draft:
     def score(self) -> float:
         if not self.complete:
             raise ValueError("Finish the draft to reveal its score.")
-        return sum(character.scores[trait] for trait, character in self.picks.items()) / len(self.picks)
+        return sum(character.draft_score(trait) for trait, character in self.picks.items()) / len(TRAITS)
 
     @property
     def rank(self) -> str:
         score = self.score
         return next(rank for minimum, rank in RANKS if score >= minimum)
+
+
+def discover(known: dict[str, list[str]], draft: Draft) -> int:
+    if not draft.complete:
+        raise ValueError("Finish the draft to record discoveries.")
+    added = 0
+    for trait, hero in draft.picks.items():
+        if trait not in hero.known_traits(known):
+            added += 1
+        for key in hero.discovery_keys:
+            traits = known.setdefault(key, [])
+            if trait not in traits:
+                traits.append(trait)
+    return added

@@ -1,8 +1,9 @@
-from pathlib import Path
-
-COG_VERSION = "1.0.0"
-DEFAULT_UNIVERSE = "breaklight"
-ROSTER_DIR = Path(__file__).with_name("data")
+COG_VERSION = "2.0.0"
+CONFIG_ID = 0x43484255494C44
+TRAITS = (
+    "Strength", "Speed", "Durability", "Intelligence", "Combat",
+    "Power", "Abilities", "Battle IQ", "Endurance", "Leadership",
+)
 REROLLS = 2
 LEGENDARY_CHANCE = 0.01
 IDLE_TIMEOUT = 180

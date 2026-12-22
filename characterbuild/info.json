@@ -1,11 +1,15 @@
 {
-    "author": ["Fareed"],
+    "author": [
+        "Fareed"
+    ],
     "min_bot_version": "3.5.0",
-    "description": "Draft a superhero one trait at a time and reveal its final rank.",
-    "short": "A superhero draft with ten traits and a final rank",
-    "install_msg": "Run .characterbuild to start a draft. Each roll gives you a hero to assign to an open trait.",
-    "end_user_data_statement": "Stores active player IDs and draft choices in memory until the draft ends. Draft messages are posted in Discord.",
+    "description": "Draft a character from your owned CardCollect cards and discover their traits.",
+    "short": "A ten-trait draft powered by your card collection",
+    "install_msg": "Load the latest CardCollect and run .characterbuild to draft from your collection.",
+    "end_user_data_statement": "Stores discovered character traits per member and server. Active drafts are held in memory and draft messages are posted in Discord.",
     "requirements": [],
-    "tags": ["games"],
+    "tags": [
+        "games"
+    ],
     "type": "COG"
 }

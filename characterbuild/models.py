@@ -3,15 +3,26 @@ from dataclasses import dataclass
 
 @dataclass(frozen=True)
 class Character:
+    key: str
+    card_id: int
     name: str
-    icon: str
-    description: str
+    series: str
+    rarity: str
     scores: dict[str, int]
-    signature_trait: str | None = None
+    discovery_keys: tuple[str, ...]
 
+    def known_traits(self, known: dict[str, list[str]]) -> set[str]:
+        return {trait for key in self.discovery_keys for trait in known.get(key, ())}
 
-@dataclass(frozen=True)
-class Universe:
-    name: str
-    traits: tuple[str, ...]
-    characters: tuple[Character, ...]
+    @property
+    def legendary(self) -> bool:
+        return self.rarity == "legendary"
+
+    @property
+    def signature(self) -> str | None:
+        if self.legendary:
+            return max(self.scores, key=self.scores.__getitem__)
+        return None
+
+    def draft_score(self, trait: str) -> int:
+        return 100 if trait == self.signature else self.scores[trait]

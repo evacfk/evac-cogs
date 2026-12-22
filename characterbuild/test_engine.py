@@ -2,66 +2,71 @@ import random
 
 import pytest
 
-from .engine import Draft, load_universes
+from .constants import TRAITS
+from .engine import Draft, discover, make_roster
 
 
-UNIVERSE, = load_universes().values()
+def card(card_id, name=None, series="", rarity="common", anilist_id=None):
+    return dict(card_id=card_id, name=name or f"Card {card_id}", series=series,
+                series_alt="", rarity=rarity, anilist_id=anilist_id)
 
 
-def test_rolls_are_unique_and_rerolls_keep_the_same_slot_open():
-    draft = Draft(UNIVERSE, random.Random(7))
-    seen = {draft.current.name}
-    for _ in range(2):
+@pytest.mark.parametrize("count,rerolls", [(10, 0), (11, 1), (12, 2)])
+def test_small_collections_can_finish_after_using_all_rerolls(count, rerolls):
+    roster = make_roster([card(i, rarity="legendary" if i < 3 else "common") for i in range(count)])
+    draft = Draft(roster, random.Random(7))
+    assert draft.rerolls == rerolls
+    seen = {draft.current.key}
+    for _ in range(rerolls):
         draft.reroll()
-        assert draft.current.name not in seen
-        seen.add(draft.current.name)
-    assert not draft.picks
-    with pytest.raises(ValueError):
-        draft.reroll()
-
-    for trait in UNIVERSE.traits:
+        assert draft.current.key not in seen
+        seen.add(draft.current.key)
+    for trait in TRAITS:
         draft.pick(trait)
         if not draft.complete:
-            assert draft.current.name not in seen
-            seen.add(draft.current.name)
-    assert len(seen) == 12
-    with pytest.raises(ValueError):
-        draft.pick(UNIVERSE.traits[0])
+            assert draft.current.key not in seen
+            seen.add(draft.current.key)
+    assert len(seen) == 10 + rerolls
+    assert draft.score == sum(hero.draft_score(trait) for trait, hero in draft.picks.items()) / len(TRAITS)
 
 
-def test_locked_slot_does_not_consume_a_character():
-    draft = Draft(UNIVERSE, random.Random(7))
-    trait = UNIVERSE.traits[0]
-    draft.pick(trait)
-    current = draft.current
-    with pytest.raises(ValueError):
-        draft.pick(trait)
-    assert draft.current is current
-    assert len(draft.picks) == 1
+def test_lore_applies_to_name_aliases_and_stats_do_not_depend_on_rarity():
+    first, = make_roster([card(10, "Nami", "One Piece", anilist_id=5)])
+    second, = make_roster([card(22, "Nami (Winter)", "One Piece", "legendary", 5)])
+    assert first.scores == second.scores
+    assert first.scores["Intelligence"] > first.scores["Strength"]
+    assert first.scores["Intelligence"] >= 95
+    assert len(make_roster([card(10, "Nami", "One Piece", anilist_id=5),
+                            card(22, "Nami (Winter)", "One Piece", "legendary")])) == 1
 
 
-def test_result_uses_only_the_selected_trait_scores():
-    draft = Draft(UNIVERSE, random.Random(7))
-    expected = []
-    for trait in UNIVERSE.traits:
-        expected.append(draft.current.scores[trait])
-        draft.pick(trait)
-    assert draft.score == sum(expected) / len(expected)
-    assert draft.rank == "B · Vanguard"
-
-
-def test_legendary_rolls_include_rerolls_and_do_not_repeat(monkeypatch):
+def test_legendary_roll_is_rare_when_regular_cards_are_available(monkeypatch):
     rng = random.Random(7)
-    chances = iter([0.01, 0.009, 0.0])
+    chances = iter([0.01, 0.009])
     monkeypatch.setattr(rng, "random", lambda: next(chances))
-    draft = Draft(UNIVERSE, rng)
-    assert draft.current.signature_trait is None
+    roster = make_roster([card(i, rarity="legendary" if i == 0 else "rare") for i in range(12)])
+    draft = Draft(roster, rng)
+    assert not draft.current.legendary
     draft.reroll()
-    first_legend = draft.current
-    assert first_legend.scores[first_legend.signature_trait] == 100
+    hero = draft.current
+    assert hero.legendary
+    assert hero.draft_score(hero.signature) == 100
+    assert all(hero.draft_score(trait) == hero.scores[trait] for trait in TRAITS if trait != hero.signature)
     draft.reroll()
-    second_legend = draft.current
-    assert second_legend.scores[second_legend.signature_trait] == 100
-    assert first_legend != second_legend
-    draft.pick(second_legend.signature_trait)
-    assert draft.current.signature_trait is None
+    assert not draft.current.legendary
+
+
+def test_discovery_records_only_selected_traits_and_only_completed_drafts():
+    roster = make_roster([card(i) for i in range(10)])
+    draft = Draft(roster, random.Random(7))
+    known = {draft.current.key: ["Leadership"]}
+    first = draft.current.key
+    draft.pick("Strength")
+    with pytest.raises(ValueError):
+        discover(known, draft)
+    assert known == {first: ["Leadership"]}
+    for trait in TRAITS[1:]:
+        draft.pick(trait)
+    assert discover(known, draft) == 10
+    assert known[first] == ["Leadership", "Strength"]
+    assert discover(known, draft) == 0
