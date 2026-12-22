@@ -28,8 +28,50 @@ def profile_embed(hero, known):
     return embed
 
 
+class ResultsView(discord.ui.View):
+    def __init__(self, author_id, message, restart, on_close):
+        super().__init__(timeout=IDLE_TIMEOUT)
+        self.author_id = author_id
+        self.message = message
+        self.restart = restart
+        self.on_close = on_close
+        self.lock = asyncio.Lock()
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        if interaction.user.id == self.author_id:
+            return True
+        await interaction.response.send_message("Only the player who finished this build can roll again here.",
+                                                ephemeral=True)
+        return False
+
+    @discord.ui.button(label="Roll Again", style=discord.ButtonStyle.primary)
+    async def roll_again(self, interaction: discord.Interaction, _button: discord.ui.Button):
+        async with self.lock:
+            if self.is_finished():
+                await interaction.response.send_message("This replay button has already closed.", ephemeral=True)
+                return
+            await interaction.response.defer()
+            if await self.restart(interaction):
+                await self.remove_button()
+
+    def close(self):
+        self.stop()
+        self.on_close(self)
+
+    async def remove_button(self):
+        self.close()
+        try:
+            await self.message.edit(view=None)
+        except discord.HTTPException:
+            pass
+
+    async def on_timeout(self):
+        async with self.lock:
+            await self.remove_button()
+
+
 class DraftView(discord.ui.View):
-    def __init__(self, draft: Draft, author: discord.Member, command: str, on_close, known, save, art):
+    def __init__(self, draft: Draft, author: discord.Member, command: str, on_close, known, save, art, results):
         super().__init__(timeout=IDLE_TIMEOUT)
         self.draft = draft
         self.author = author
@@ -38,6 +80,7 @@ class DraftView(discord.ui.View):
         self.known = known
         self.save = save
         self.art = art
+        self.results = results
         self.message = None
         self.lock = asyncio.Lock()
         self._add_buttons()
@@ -93,9 +136,15 @@ class DraftView(discord.ui.View):
             except Exception:
                 log.exception("Could not save Character Build discoveries")
                 status = "The draft finished, but your discoveries could not be saved."
-            await interaction.edit_original_response(embed=self.embed(status=status), view=None, attachments=[])
         finally:
             self.close()
+
+        results = self.results(interaction.message)
+        try:
+            await interaction.edit_original_response(embed=self.embed(status=status), view=results, attachments=[])
+        except BaseException:
+            results.close()
+            raise
 
     async def update(self, interaction):
         self._add_buttons()

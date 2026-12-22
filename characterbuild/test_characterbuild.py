@@ -62,6 +62,8 @@ def interaction(player=20):
         user=SimpleNamespace(id=player),
         response=SimpleNamespace(send_message=AsyncMock(), edit_message=AsyncMock(), defer=AsyncMock()),
         edit_original_response=AsyncMock(),
+        message=SimpleNamespace(edit=AsyncMock()),
+        followup=SimpleNamespace(send=AsyncMock(return_value=SimpleNamespace(id=31))),
     )
 
 
@@ -81,7 +83,7 @@ async def test_completed_draft_saves_only_assigned_stats_and_can_look_them_up(ga
             assert not known
 
     update = click.edit_original_response.await_args.kwargs
-    assert update["view"] is None
+    assert update["view"].children[0].label == "Roll Again"
     assert update["attachments"] == []
     assert update["embed"].title.endswith(f"{view.draft.score:.1f}/100")
     assert "New traits discovered: **10**" in update["embed"].description
@@ -154,3 +156,26 @@ async def test_roll_gives_gameplay_hints_without_inventing_a_bio(game):
     description = view.embed().description
     assert "Good picks" in description
     assert "based on this card’s game ratings" in description
+
+
+async def test_roll_again_starts_a_fresh_draft_and_keeps_the_previous_result(game, monkeypatch):
+    cog, ctx, draft_view, _ = game
+    for index in range(10):
+        finished_pick = interaction()
+        await draft_view.children[index].callback(finished_pick)
+    result = finished_pick.edit_original_response.await_args.kwargs["view"]
+    assert not await result.interaction_check(interaction(player=99))
+
+    monkeypatch.setattr(cog.characterbuild, "can_run", AsyncMock(return_value=True))
+    cards = cog.bot.get_cog("CardCollect")
+    cards.character_build_cards.return_value = [card(i) for i in range(100, 110)]
+    click, duplicate = interaction(), interaction()
+    button = result.children[0]
+    await asyncio.gather(button.callback(click), button.callback(duplicate))
+    new_view = click.followup.send.await_args.kwargs["view"]
+    assert new_view.draft.current.card_id >= 100
+    assert not new_view.draft.picks
+    assert new_view.draft.rerolls == 0
+    assert cog.active[(ctx.guild.id, ctx.author.id)] is new_view
+    finished_pick.message.edit.assert_awaited_once_with(view=None)
+    assert duplicate.followup.send.await_count == 0

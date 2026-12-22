@@ -1,4 +1,4 @@
-COG_VERSION = "2.1.0"
+COG_VERSION = "2.2.0"
 CONFIG_ID = 0x43484255494C44
 TRAITS = (
     "Strength", "Speed", "Durability", "Intelligence", "Combat",

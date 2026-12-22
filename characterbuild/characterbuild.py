@@ -6,7 +6,10 @@ from redbot.core import Config, commands
 
 from .constants import CONFIG_ID, TRAITS
 from .engine import Draft, base_name, discover, make_roster
-from .views import DraftView, profile_embed
+from .views import DraftView, ResultsView, profile_embed
+
+
+CARDCOLLECT_REQUIRED = "Character Builder needs the current version of CardCollect loaded on this bot."
 
 
 class CharacterBuild(commands.Cog):
@@ -17,9 +20,12 @@ class CharacterBuild(commands.Cog):
         self.config = Config.get_conf(self, identifier=CONFIG_ID, force_registration=True)
         self.config.register_member(discoveries={})
         self.active: dict[tuple[int, int], DraftView] = {}
+        self.results: set[ResultsView] = set()
+        self._unloading = False
 
     def cog_unload(self):
-        for view in tuple(self.active.values()):
+        self._unloading = True
+        for view in (*self.active.values(), *self.results):
             view.close()
 
     async def red_delete_data_for_user(self, *, requester, user_id: int):
@@ -51,34 +57,49 @@ class CharacterBuild(commands.Cog):
     @commands.bot_has_permissions(embed_links=True)
     async def characterbuild(self, ctx: commands.Context, *, character: str = ""):
         """Draft from your CardCollect cards, or look up a character's discovered stats."""
-        cardcollect = self.bot.get_cog("CardCollect")
-        if not callable(getattr(cardcollect, "character_build_cards", None)):
-            await ctx.send("Character Builder needs the current version of CardCollect loaded on this bot.",
-                           ephemeral=True)
-            return
-
-        key = (ctx.guild.id, ctx.author.id)
         query = character.strip().removeprefix("#")
         query = query if query.isdecimal() else base_name(query)
-        if not query and key in self.active:
-            await ctx.send("You already have an open draft in this server.", ephemeral=True)
+        if not query:
+            await self._start_draft(ctx)
             return
 
-        await ctx.defer(ephemeral=bool(query))
+        cardcollect = self.bot.get_cog("CardCollect")
+        if not callable(getattr(cardcollect, "character_build_cards", None)):
+            await ctx.send(CARDCOLLECT_REQUIRED, ephemeral=True)
+            return
+        await ctx.defer(ephemeral=True)
         roster = make_roster(await cardcollect.character_build_cards(ctx.author))
-        member_config = self.config.member(ctx.author)
-        if query:
-            await self._show_profile(ctx, roster, query, await member_config.discoveries())
-            return
+        known = await self.config.member(ctx.author).discoveries()
+        await self._show_profile(ctx, roster, query, known)
 
-        if len(roster) < len(TRAITS):
-            await ctx.send(f"You need 10 unique characters from CardCollect to draft. You have {len(roster)}.")
-            return
+    async def _start_draft(self, ctx, *, interaction=None) -> bool:
+        send = ctx.send if interaction is None else partial(interaction.followup.send, wait=True)
+        cardcollect = self.bot.get_cog("CardCollect")
+        if not callable(getattr(cardcollect, "character_build_cards", None)):
+            await send(CARDCOLLECT_REQUIRED, ephemeral=True)
+            return False
 
-        known = await member_config.discoveries()
+        key = (ctx.guild.id, ctx.author.id)
         if key in self.active:
-            await ctx.send("You already have an open draft in this server.")
-            return
+            await send("You already have an open draft in this server.", ephemeral=True)
+            return False
+        if interaction is None:
+            await ctx.defer()
+
+        roster = make_roster(await cardcollect.character_build_cards(ctx.author))
+        if len(roster) < len(TRAITS):
+            await send(f"You need 10 unique characters from CardCollect to draft. You have {len(roster)}.",
+                       ephemeral=True)
+            return False
+
+        member_config = self.config.member(ctx.author)
+        known = await member_config.discoveries()
+        if self._unloading:
+            await send("Character Builder is reloading. Try again in a moment.", ephemeral=True)
+            return False
+        if key in self.active:
+            await send("You already have an open draft in this server.", ephemeral=True)
+            return False
 
         def on_close(closed):
             if self.active.get(key) is closed:
@@ -89,15 +110,32 @@ class CharacterBuild(commands.Cog):
             art = partial(cardcollect.character_build_art, ctx.guild)
         view = DraftView(
             Draft(roster), ctx.author, f"{ctx.clean_prefix}characterbuild", on_close, known,
-            partial(self._save_discoveries, member_config), art,
+            partial(self._save_discoveries, member_config), art, partial(self._results_view, ctx),
         )
         self.active[key] = view
         try:
-            message = await ctx.send(view=view, **view.initial_payload())
+            message = await send(view=view, **view.initial_payload())
             view.message = ctx.channel.get_partial_message(message.id)
         except BaseException:
             view.close()
             raise
+        return True
+
+    def _results_view(self, ctx, message):
+        view = ResultsView(ctx.author.id, message, partial(self._replay, ctx), self.results.discard)
+        self.results.add(view)
+        return view
+
+    async def _replay(self, ctx, interaction) -> bool:
+        try:
+            allowed = await self.characterbuild.can_run(ctx)
+        except commands.CommandError:
+            allowed = False
+        if not allowed:
+            await interaction.followup.send("Character Builder is unavailable to you in this channel.",
+                                            ephemeral=True)
+            return False
+        return await self._start_draft(ctx, interaction=interaction)
 
     @staticmethod
     async def _show_profile(ctx, roster, query, known):
