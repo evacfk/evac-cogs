@@ -12,12 +12,13 @@ import random
 import time
 import unicodedata
 import uuid
+from collections import Counter
 from datetime import date, datetime, timedelta
 from typing import Dict, List, Optional, Sequence, Tuple
 from zoneinfo import ZoneInfo
 
 from .constants import FINISHES, SCORE_POINTS, PITY_CAP, PITY_STEP, SET_BONUS_BASE, SET_BONUS_PER_CARD, SET_MIN_CARDS, TIERS
-from .models import ActiveDrop, Card, SellToken
+from .models import ActiveDrop, Card, MemberState, SellToken
 
 
 def _rng(rng: Optional[random.Random]) -> random.Random:
@@ -538,3 +539,21 @@ def gallery_sort_key(card: Card) -> Tuple[int, str, int]:
     two same-named cards never swap places between views."""
     tier_rank = TIERS.index(card.rarity) if card.rarity in TIERS else -1
     return (-tier_rank, _fold(card.name), card.card_id)
+
+
+
+def wishlist_trade_match(
+    mine: MemberState, theirs: MemberState, pool_ids: set[int]
+) -> Optional[Tuple[int, int]]:
+    """One mutual offer, ordered by each recipient's wishlist."""
+    def wanted_spare(owner: MemberState, recipient: MemberState) -> Optional[int]:
+        copies = Counter(owner.collection)
+        owned = set(recipient.collection)
+        return next((cid for cid in recipient.wishlist
+                     if cid in pool_ids and cid not in owned and copies[cid] > 1), None)
+
+    give = wanted_spare(mine, theirs)
+    get = wanted_spare(theirs, mine)
+    if give is None or get is None:
+        return None
+    return give, get

@@ -184,6 +184,7 @@ class CardCollect(winter.WinterActions, TradeUpActions, commands.Cog):
         self._claim_locks: Dict[int, asyncio.Lock] = {}  # guild_id -> lock
         self._persistent_views: List[discord.ui.View] = []
         self._pack_views = WeakSet()
+        self._collection_views = WeakSet()
         # AniList's public API rate-limits aggressively; without this, two imports or searches fired close
         # together multiply the request rate against the same limit and trip 429s. This lock is process-wide
         # (not per-guild) since it's AniList's own global limit being protected, not anything guild-scoped.
@@ -233,7 +234,7 @@ class CardCollect(winter.WinterActions, TradeUpActions, commands.Cog):
             log.exception("cardcollect: final activity flush failed")
         for view in self._persistent_views:
             view.stop()
-        for view in list(self._pack_views):
+        for view in list(self._pack_views) + list(self._collection_views):
             view.stop()
         if self._session is not None:
             await self._session.close()
@@ -1132,9 +1133,10 @@ class CardCollect(winter.WinterActions, TradeUpActions, commands.Cog):
     @commands.group(name="card", aliases=["cards"], invoke_without_command=True)
     @commands.guild_only()
     async def card(self, ctx: commands.Context, member: Optional[discord.Member] = None):
-        """Your card collection, or another member's with `.card @member`. Tabs: Collection, Sets and (yours only) Wishlist."""
+        """Your card collection, or another member's with `.card @member`. Browse your cards, packs, wishlist, trade matches, and Character Builder."""
         target = member or ctx.author
-        view = views.CollectionView(self, ctx.author.id, target, own=target.id == ctx.author.id)
+        view = views.CollectionView(self, ctx.author.id, target, own=target.id == ctx.author.id, ctx=ctx)
+        self._collection_views.add(view)
         payload = await view.render("collection")
         view.message = await ctx.send(view=view, **view.for_send(payload))
 
@@ -1425,34 +1427,10 @@ class CardCollect(winter.WinterActions, TradeUpActions, commands.Cog):
         very rarely a legendary. Every 7th day in a row is bumped up one rarity.
         The reply also has a button to buy today's pack."""
         result = await self.daily_pull(ctx.guild, ctx.author)
-        pack_price = await self.pack_offer(ctx.guild, ctx.author)  # after the pull: a streak bonus day halves it
-        # When another cog runs this command on someone's behalf (the Wondercasino hub's Daily Cards entry runs it
-        # in #bot-commands) it can hand us `ctx.reply_privately`: a way to answer just the person who clicked. A
-        # real pull is still posted publicly in ctx.channel, like a typed `.card daily`, but "already pulled" and
-        # the pack offer that follows it are private, and the pack reveal later goes to ctx.channel, not wherever
-        # the private message happens to be.
         private = getattr(ctx, "reply_privately", None)
-        extra_pack = await self.next_pack_is_extra(ctx.guild, ctx.author)
-        winter_price = await self.winter_pack_offer(ctx.guild, ctx.author)
-        today = engine.today_str(ACTIVITY_TIMEZONE)
-        seasonal = await self._winter_regular_pack_offer(ctx.guild, today)
-        regular_status = winter_status = None
-        conf = self.config.guild(ctx.guild)
-        if seasonal and await conf.packs_enabled():
-            if pack_price is None:
-                regular_status = "used today"
-            if winter_price is None:
-                state = await self._member_state(ctx.author)
-                if state.winter_pack_date == today:
-                    winter_status = "used today"
-                elif await conf.winter_published():
-                    winter_status = "unavailable"
-                else:
-                    winter_status = "opens at launch"
-        pack_view = (views.PackView(self, ctx.author, pack_price, reveal_channel=ctx.channel if private else None,
-                                    extra=extra_pack, winter_price=winter_price,
-                                    regular_status=regular_status, winter_status=winter_status)
-                     if pack_price is not None or winter_price is not None or regular_status or winter_status else None)
+        pack_view = await self.pack_menu(ctx.author, reveal_channel=ctx.channel if private else None)
+        pack_price = pack_view.price if pack_view else None
+        extra_pack = pack_view.extra if pack_view else False
         extra = {"view": pack_view} if pack_view is not None else {}
         if isinstance(result, str):
             if extra_pack and pack_price is not None:
@@ -1490,7 +1468,9 @@ class CardCollect(winter.WinterActions, TradeUpActions, commands.Cog):
         else:
             left = DAILY_STREAK_BONUS_EVERY - (streak % DAILY_STREAK_BONUS_EVERY)
             footer += f" · bonus in {left} day{'s' if left != 1 else ''}"
-        if bonus and pack_price and not (extra_pack or seasonal):
+        if bonus and pack_price and not extra_pack and not await self._winter_regular_pack_offer(
+            ctx.guild, engine.today_str(ACTIVITY_TIMEZONE)
+        ):
             footer += " · \U0001f381 pack half price"  # the button carries the price; this only flags the discount
         status.append(footer)
         rendered = None
@@ -1750,6 +1730,31 @@ class CardCollect(winter.WinterActions, TradeUpActions, commands.Cog):
                 await self.featured_series(guild)
             except Exception:
                 log.exception("cardcollect: picking the featured series failed")
+
+    async def pack_menu(self, member, *, reveal_channel=None):
+        guild = member.guild
+        price = await self.pack_offer(guild, member)
+        extra = await self.next_pack_is_extra(guild, member)
+        winter_price = await self.winter_pack_offer(guild, member)
+        today = engine.today_str(ACTIVITY_TIMEZONE)
+        conf = self.config.guild(guild)
+        regular_status = winter_status = None
+        if await self._winter_regular_pack_offer(guild, today) and await conf.packs_enabled():
+            if price is None:
+                regular_status = "used today"
+            if winter_price is None:
+                state = await self._member_state(member)
+                if state.winter_pack_date == today:
+                    winter_status = "used today"
+                elif await conf.winter_published():
+                    winter_status = "unavailable"
+                else:
+                    winter_status = "opens at launch"
+        if price is None and winter_price is None and not regular_status and not winter_status:
+            return None
+        return views.PackView(self, member, price, reveal_channel=reveal_channel, extra=extra,
+                              winter_price=winter_price, regular_status=regular_status,
+                              winter_status=winter_status)
 
     async def pack_offer(self, guild: discord.Guild, member: discord.Member) -> Optional[int]:
         """The price of the next pack this member can buy (today's pack, then
@@ -2186,13 +2191,39 @@ class CardCollect(winter.WinterActions, TradeUpActions, commands.Cog):
         if member.bot:
             await ctx.send("Bots don't collect cards.")
             return
-        view = views.TradeView(self, ctx.author, member)
-        view.message = await ctx.send(
-            content=f"{member.mention}, {ctx.author.mention} wants to trade cards with you.",
+        await self.send_trade(ctx.send, ctx.author, member)
+
+    async def send_trade(self, send, author, member, *, suggested=None):
+        view = views.TradeView(self, author, member)
+        if suggested is not None:
+            give, get = suggested
+            view.offers[author.id].update(cards=[give], spare_only=True)
+            view.offers[member.id].update(cards=[get], spare_only=True)
+        view.message = await send(
+            content=f"{member.mention}, {author.mention} wants to trade cards with you.",
             embed=await view.build_embed(),
             view=view,
             allowed_mentions=discord.AllowedMentions(users=[member], roles=False, everyone=False),
         )
+
+    async def trade_matches(self, member):
+        guild = member.guild
+        mine = await self._member_state(member)
+        if not mine.wishlist or len(set(mine.collection)) == len(mine.collection):
+            return []
+        cards = {card.card_id: card for card in await self._pool_cards(guild)}
+        pool_ids = set(cards)
+        matches = []
+        for member_id, data in (await self.config.all_members(guild)).items():
+            other = guild.get_member(member_id)
+            if other is None or other.id == member.id or other.bot:
+                continue
+            match = engine.wishlist_trade_match(mine, MemberState.from_dict(data), pool_ids)
+            if match is not None:
+                give, get = match
+                matches.append((other, cards[give], cards[get]))
+        matches.sort(key=lambda entry: (mine.wishlist.index(entry[2].card_id), entry[0].id))
+        return matches
 
     async def resolve_offer(self, guild: discord.Guild, member: discord.Member, text: str) -> Tuple[List[int], Optional[str]]:
         """Turn what a member typed into an offer ("12, Rem, #40") into card ids
@@ -2249,7 +2280,12 @@ class CardCollect(winter.WinterActions, TradeUpActions, commands.Cog):
         async with self._get_claim_lock(guild.id):
             states = {a.id: await self._member_state(a), b.id: await self._member_state(b)}
             cards = {}
-            for giver, offer, _ in sides:
+            for giver, offer, receiver in sides:
+                if offer.get("spare_only") and any(
+                    states[giver.id].collection.count(cid) < 2 or states[receiver.id].owns(cid)
+                    for cid in offer["cards"]
+                ):
+                    return "A suggested card is no longer a spare or its recipient already owns it. Set a new offer."
                 if engine.missing_for_offer(states[giver.id].collection, offer["cards"]):
                     return f"{giver.display_name} no longer has every card in their offer."
                 for cid in offer["cards"]:
@@ -2935,8 +2971,7 @@ class CardCollect(winter.WinterActions, TradeUpActions, commands.Cog):
     @commands.mod_or_permissions(manage_messages=True)
     async def card_diagnostics(self, ctx: commands.Context):
         """Admin report: drop sizing suggestions, how the features are used, wondercoin paid out and taken in,
-        card request counts, and the whole pool (attached as a text file: ID, rarity, name, series, favourites,
-        retired)."""
+        card request counts, and a pool report with aggregate owner, wishlist and showcase counts."""
         await self._flush_activity()  # include counts still buffered in memory
         tracking = await self.config.guild(ctx.guild).activity_tracking()
         buckets = tracking.get("hourly_buckets", {})
@@ -2965,9 +3000,18 @@ class CardCollect(winter.WinterActions, TradeUpActions, commands.Cog):
         retired = sum(1 for c in pool_cards if c.retired)
         pool_line = (f"**{len(pool_cards)}** characters ({', '.join(f'{n} {t}' for t, n in by_tier.items())}; "
                      f"{retired} retired). Full list attached.")
+        owners, wished, showcased = Counter(), Counter(), Counter()
+        for member_id, data in (await self.config.all_members(ctx.guild)).items():
+            member = ctx.guild.get_member(member_id)
+            if member is None or member.bot:
+                continue
+            owners.update(set(data.get("collection", ())))
+            wished.update(set(data.get("wishlist", ())))
+            showcased.update(set(data.get("showcase_card_ids", ())))
         pool_text = "\n".join(
             f"{c.card_id}\t{c.rarity}\t{c.name}" + (f" ({c.series})" if c.series else "")
-            + f"\tfavs={c.favourites}" + (" [retired]" if c.retired else "")
+            + f"\tfavs={c.favourites}\towners={owners[c.card_id]}\twishlists={wished[c.card_id]}"
+            + f"\tshowcases={showcased[c.card_id]}" + (" [retired]" if c.retired else "")
             for c in pool_cards
         )
         request_counts: Dict[str, int] = {}

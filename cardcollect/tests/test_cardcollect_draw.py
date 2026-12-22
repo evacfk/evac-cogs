@@ -634,7 +634,7 @@ async def test_card_with_nothing_owned_shows_an_embed_and_tabs(cog):
     await cog.card.callback(cog, ctx)
     msg = ctx.sent[-1]
     assert msg.embeds and "No cards yet" in msg.embeds[0].description
-    assert [c.label for c in msg.view.children if c.label] == ["Collection", "Sets", "★ Wishlist"]
+    assert [c.label for c in msg.view.children if c.label] == ["Collection", "Sets", "★ Wishlist", "Open Pack", "Trades"]
 
 
 @pytest.mark.asyncio

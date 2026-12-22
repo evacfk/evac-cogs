@@ -232,3 +232,41 @@ async def test_a_trade_that_fails_after_the_coins_move_refunds_them_and_keeps_bo
     assert (await cog._member_state(a)).collection == [ids["Rem"]]
     assert (await cog._member_state(b)).collection == [ids["Ram"]]
     assert bank.balances[(guild.id, a.id)] == 10_000 and bank.balances[(guild.id, b.id)] == 10_000
+
+
+def test_wishlist_matches_require_spares_and_missing_cards_on_both_sides():
+    from cardcollect.models import MemberState
+
+    mine = MemberState(collection=[10, 10, 11, 12, 12], wishlist=[20, 21, 12, 22])
+    theirs = MemberState(collection=[20, 20, 21, 12, 22, 22], wishlist=[11, 10, 12])
+    assert engine.wishlist_trade_match(mine, theirs, {10, 11, 12, 20, 21}) == (10, 20)
+    assert engine.wishlist_trade_match(mine, theirs, {10, 11, 12, 21}) is None
+    assert engine.wishlist_trade_match(theirs, mine, {10, 11, 12, 20, 21}) == (20, 10)
+
+
+async def test_suggested_trade_requires_both_accepts_and_cannot_take_last_copy(cog):
+    guild, a, b, channel, ids = await setup(cog, 620)
+    rem, ram = ids["Rem"], ids["Ram"]
+    await set_state(cog, a, collection=[rem, rem], wishlist=[ram])
+    await set_state(cog, b, collection=[ram, ram], wishlist=[rem])
+
+    [(other, give, get)] = await cog.trade_matches(a)
+    assert (other, give.card_id, get.card_id) == (b, rem, ram)
+    await cog.send_trade(channel.send, a, b, suggested=(rem, ram))
+    trade = channel.sent[-1].view
+
+    await trade.accept.callback(TradeInter(a, channel))
+    assert (await cog._member_state(a)).collection == [rem, rem]
+    await set_state(cog, b, collection=[ram])
+    refused = TradeInter(b, channel)
+    await trade.accept.callback(refused)
+    assert "no longer a spare" in refused.original_edit["embed"].description
+    assert trade.accepted == set()
+    assert (await cog._member_state(a)).collection == [rem, rem]
+    assert (await cog._member_state(b)).collection == [ram]
+
+    await set_state(cog, b, collection=[ram, ram])
+    await trade.accept.callback(TradeInter(a, channel))
+    await trade.accept.callback(TradeInter(b, channel))
+    assert (await cog._member_state(a)).collection == [rem, ram]
+    assert (await cog._member_state(b)).collection == [ram, rem]

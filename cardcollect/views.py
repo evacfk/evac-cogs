@@ -398,11 +398,12 @@ class CollectionView(_InvokerView):
 
     reject_text = "Only the person who ran `.card` can use these buttons."
 
-    def __init__(self, cog, invoker_id: int, target, own: bool):
+    def __init__(self, cog, invoker_id: int, target, own: bool, *, ctx=None):
         super().__init__(invoker_id, GALLERY_VIEW_TIMEOUT_SECONDS)
         self.cog = cog
         self.target = target
         self.own = own
+        self.ctx = ctx
         self.mode = "collection"
         self.page = 0
         self.pages = []
@@ -432,6 +433,20 @@ class CollectionView(_InvokerView):
             )
             button.callback = self._tab_callback(mode)
             self.add_item(button)
+        if self.own:
+            actions = [
+                ("Open Pack", "🎁", self._on_packs),
+                ("Trades", "🤝", self._on_trades),
+            ]
+            if self.ctx is not None and callable(getattr(self.cog.bot.get_cog("CharacterBuild"), "open_builder", None)):
+                actions.append(("My Character", "🎴", self._on_builder))
+            for label, emoji, callback in actions:
+                button = discord.ui.Button(
+                    label=label, emoji=emoji, row=4,
+                    style=discord.ButtonStyle.success if label == "Open Pack" else discord.ButtonStyle.secondary,
+                )
+                button.callback = callback
+                self.add_item(button)
         if self.mode == "wishlist":
             self.pings = discord.ui.Button(
                 label="Pings: OFF" if pings_off else "Pings: ON",
@@ -544,6 +559,37 @@ class CollectionView(_InvokerView):
         self.page = min(len(self.pages) - 1, self.page + 1)
         await self._show(interaction)
 
+    async def _on_packs(self, interaction: discord.Interaction):
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        menu = await self.cog.pack_menu(self.target, reveal_channel=interaction.channel)
+        if menu is None:
+            await interaction.edit_original_response(content="No packs available right now.")
+            return
+        menu.message = await interaction.edit_original_response(content="Choose a pack to open.", view=menu)
+
+    async def _on_trades(self, interaction: discord.Interaction):
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        matches = await self.cog.trade_matches(self.target)
+        if not matches:
+            await interaction.edit_original_response(
+                content="No mutual wishlist matches right now. Add cards you want from **.card find**. "
+                        "You can still start any trade with **.card trade @member**."
+            )
+            return
+        view = TradeMatchesView(self.cog, self.target, matches[:10])
+        self.cog._collection_views.add(view)
+        view.message = await interaction.edit_original_response(
+            content="Pick a match to post a trade with both cards suggested. You’ll both need to accept.",
+            view=view,
+        )
+
+    async def _on_builder(self, interaction: discord.Interaction):
+        builder = self.cog.bot.get_cog("CharacterBuild")
+        if not callable(getattr(builder, "open_builder", None)):
+            await interaction.response.send_message("Character Builder is unavailable right now.", ephemeral=True)
+            return
+        await builder.open_builder(self.ctx, interaction)
+
     async def _on_pings(self, interaction: discord.Interaction):
         state = await self.cog._member_state(self.target)
         await self.cog.set_wish_pings(self.target, not state.wish_pings_off)
@@ -552,6 +598,55 @@ class CollectionView(_InvokerView):
     async def _on_remove(self, interaction: discord.Interaction):
         await self.cog.remove_wishes(self.target, [int(v) for v in self.remover.values])
         await self._show(interaction)
+
+
+class TradeMatchesView(_InvokerView):
+    """Private matches that can open the existing two-member trade view."""
+
+    reject_text = "These matches belong to another collector."
+
+    def __init__(self, cog, member, matches):
+        super().__init__(member.id, GALLERY_VIEW_TIMEOUT_SECONDS)
+        self.cog = cog
+        self.member = member
+        self.matches = {str(other.id): (give.card_id, get.card_id) for other, give, get in matches}
+        self.used = False
+        select = discord.ui.Select(
+            placeholder="Propose a trade…",
+            options=[
+                discord.SelectOption(
+                    label=_clip(other.display_name, 100), value=str(other.id),
+                    description=_clip(f"Give {give.name} → Get {get.name}", 100),
+                )
+                for other, give, get in matches
+            ],
+        )
+        select.callback = self._propose
+        self.add_item(select)
+        self.select = select
+
+    async def _propose(self, interaction: discord.Interaction):
+        if self.used:
+            await interaction.response.send_message("This match picker was already used.", ephemeral=True)
+            return
+        self.used = True
+        other_id = self.select.values[0]
+        suggested = self.matches[other_id]
+        await interaction.response.defer()
+        try:
+            matches = await self.cog.trade_matches(self.member)
+            other = next((other for other, give, get in matches
+                          if str(other.id) == other_id and (give.card_id, get.card_id) == suggested), None)
+            if other is None:
+                note = "That match changed. Open **Trades** again to refresh your matches."
+            else:
+                await self.cog.send_trade(interaction.channel.send, self.member, other, suggested=suggested)
+                note = "Trade posted in this channel."
+            await interaction.edit_original_response(content=note, view=None)
+            self.stop()
+        except (discord.Forbidden, discord.NotFound):
+            await interaction.edit_original_response(content="I couldn’t post that trade here.", view=None)
+            self.stop()
 
 
 # ---------------------------------------------------------------------------
@@ -877,12 +972,15 @@ class FindView(_InvokerView):
     # -- opening ---------------------------------------------------------------
 
     async def start(self, ctx):
+        await self.open(ctx.send)
+
+    async def open(self, send):
         self.admin = await self.cog._is_pool_admin(self.member)
         self.cards = await self.cog.search_pool(self.member.guild, self.member, self.query, self.scope)
         if len(self.cards) == 1:
             self.card = self.cards[0]
         payload = await self.render()
-        self.message = await ctx.send(view=self, **self._for_send(payload))
+        self.message = await send(view=self, **self._for_send(payload))
 
     @staticmethod
     def _for_send(payload: dict) -> dict:
@@ -1399,7 +1497,9 @@ class TradeView(discord.ui.View):
                 inline=True,
             )
         embed.description = note or (
-            "Each of you: **Set my offer** with your cards (names or #numbers) and any wondercoin. "
+            ("Suggested wishlist trade. Review both offers before accepting. "
+             if any(offer.get("spare_only") for offer in self.offers.values()) else "")
+            + "Use **Set my offer** to enter cards by name or number and add any wondercoin. "
             "When you both press **Accept**, everything swaps at once. Changing an offer clears both accepts."
         )
         embed.set_footer(text=f"Up to {TRADE_MAX_CARDS} cards each · closes after {TRADE_TIMEOUT_SECONDS // 60} minutes")
@@ -1425,8 +1525,8 @@ class TradeView(discord.ui.View):
         if problem:
             await interaction.response.send_message(problem, ephemeral=True)
             return
-        if self.done:
-            await interaction.response.send_message("This trade is already over.", ephemeral=True)
+        if self._busy or self.done:
+            await interaction.response.send_message("The trade is going through (or over); offers are locked.", ephemeral=True)
             return
         self.offers[member.id] = {"cards": card_ids, "coins": coins}
         self.accepted.clear()
@@ -1673,10 +1773,49 @@ class GiftPackView(discord.ui.View):
         if file is not None:
             kwargs["file"] = file
         try:
-            await target.send(**kwargs)
+            await PackCardsView.post(cog, recipient, target, result["entries"], kwargs)
         except discord.HTTPException:
             log.exception("cardcollect: couldn't post a gifted pack")
         await cog.announce_pack_hits(buyer.guild, recipient, result, target.id)
+
+
+class PackCardsView(_InvokerView):
+    """Open a newly collected card and its existing showcase controls."""
+
+    reject_text = "Those cards belong to another collector."
+
+    def __init__(self, cog, member, cards):
+        super().__init__(member.id, GALLERY_VIEW_TIMEOUT_SECONDS)
+        self.cog = cog
+        self.member = member
+        select = discord.ui.Select(
+            placeholder="View a new card or add it to your showcase…",
+            options=[discord.SelectOption(label=_clip(card.name, 100), value=str(card.card_id)) for card in cards],
+        )
+        select.callback = self._open
+        self.add_item(select)
+        self.select = select
+
+    @classmethod
+    async def post(cls, cog, member, target, entries, kwargs):
+        cards = [card for card, outcome, _ in entries if outcome == "new"]
+        if not cards:
+            await target.send(**kwargs)
+            return
+        view = cls(cog, member, cards)
+        cog._collection_views.add(view)
+        view.message = await target.send(view=view, **kwargs)
+
+    async def _open(self, interaction: discord.Interaction):
+        card_id = self.select.values[0]
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        view = FindView(self.cog, self.member, card_id)
+        self.cog._collection_views.add(view)
+
+        async def send(*, view, embed, file=None):
+            return await interaction.edit_original_response(view=view, embed=embed, attachments=[file] if file else [])
+
+        await view.open(send)
 
 
 class PackConfirmView(discord.ui.View):
@@ -1719,7 +1858,7 @@ class PackConfirmView(discord.ui.View):
         if file is not None:
             kwargs["file"] = file
         try:
-            await target.send(**kwargs)
+            await PackCardsView.post(cog, member, target, result["entries"], kwargs)
         except discord.HTTPException:
             log.exception("cardcollect: couldn't post a pack reveal")
             await interaction.followup.send(text, ephemeral=True)

@@ -225,6 +225,7 @@ async def test_daily_reply_carries_the_pack_button_and_opening_posts_the_cards(c
     await confirm.confirm.callback(yes)
     reveal = channel.sent[-1]
     assert "opened today's pack" in reveal.content and reveal.files  # the three cards, as one image
+    assert isinstance(reveal.view, views.PackCardsView)
     assert pack_view.button.disabled
     assert bank.balances[(guild.id, member.id)] == 70000
 

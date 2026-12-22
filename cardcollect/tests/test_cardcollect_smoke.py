@@ -129,6 +129,10 @@ class FakeBot:
         self.user = FakeUser(999999999)
         self._channels = {}
         self.added_views = []
+        self.cogs = {}
+
+    def get_cog(self, name):
+        return self.cogs.get(name)
 
     def add_view(self, view):
         self.added_views.append(view)

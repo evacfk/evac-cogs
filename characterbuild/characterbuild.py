@@ -126,6 +126,11 @@ class CharacterBuild(commands.Cog):
         self.results.add(view)
         return view
 
+    async def open_builder(self, ctx, interaction):
+        """Start a draft from the member's CardCollect view."""
+        await interaction.response.defer(thinking=True)
+        await self._replay(ctx, interaction)
+
     async def _replay(self, ctx, interaction) -> bool:
         try:
             allowed = await self.characterbuild.can_run(ctx)
