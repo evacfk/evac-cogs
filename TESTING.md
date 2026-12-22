@@ -25,6 +25,7 @@ Checked on 2026-12-16. Some stub suites skip integration tests. Use C for full R
 | blackjacktable | C | Needs real `redbot.core.bank` |
 | cardcollect | B | Errors in A and C |
 | celebrations | A, B or C | |
+| characterbuild | C | Tests the Red hybrid command and Discord buttons |
 | dailyquests | C | Needs real `commands.Cog.listener` |
 | duel | C | Needs real `redbot.core.bank` |
 | gamble | C | Needs real `redbot.core.bank` |
