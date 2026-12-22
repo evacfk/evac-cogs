@@ -4,7 +4,7 @@ from io import BytesIO
 
 from PIL import Image, ImageDraw, ImageFont, ImageOps
 
-from .constants import DRAFT_COLLECTIONS, TRAITS
+from .constants import TRAITS
 
 
 def _font(size, *, bold=False):
@@ -36,7 +36,7 @@ def _portrait(card_id, read_art, size):
 
 def render_sheet(draft, player_name, read_art):
     """Return a PNG of the ranked draft, including one tile per trait."""
-    width, height = 1080, 1160
+    width, height = 1080, 1030
     image = Image.new("RGB", (width, height), "#120f20")
     draw = ImageDraw.Draw(image)
     for y in range(height):
@@ -53,37 +53,35 @@ def render_sheet(draft, player_name, read_art):
     draw.rectangle((40, 40, 127, 45), fill=gold)
     draw.text((40, 65), "WONDERLAND  /  CHARACTER BUILDER", font=label, fill=lavender)
     draw.text((40, 104), _fit_text(draw, player_name, heading, 710), font=heading, fill=white)
-    draw.text((40, 177), " + ".join(DRAFT_COLLECTIONS), font=small, fill=muted)
     draw.rounded_rectangle((785, 56, 1040, 204), radius=20, fill="#2e2242", outline="#745d80", width=2)
     draw.text((912, 92), draft.rank, font=label, fill=gold, anchor="mm")
     draw.text((912, 148), f"{draft.score:.1f}/100", font=score, fill=white, anchor="mm")
 
     for index, trait in enumerate(TRAITS):
         row, column = divmod(index, 2)
-        x, y = 40 + column * 511, 234 + row * 169
+        x, y = 40 + column * 511, 228 + row * 144
         card = draft.picks[trait]
         accent = {"legendary": gold, "epic": lavender, "rare": "#8bd4fb"}.get(card.rarity, "#b7aec7")
-        draw.rounded_rectangle((x, y, x + 489, y + 151), radius=18, fill="#211a32", outline="#4d405d", width=2)
+        draw.rounded_rectangle((x, y, x + 489, y + 126), radius=18, fill="#211a32", outline="#4d405d", width=2)
         art_position = (x + 10, y + 10)
-        portrait = _portrait(card.card_id, read_art, (117, 131))
+        portrait = _portrait(card.card_id, read_art, (117, 106))
         if portrait is None:
-            draw.rounded_rectangle((x + 10, y + 10, x + 127, y + 141), radius=10, fill="#312744")
-            draw.text((x + 68, y + 75), f"#{card.card_id}", font=small, fill=muted, anchor="mm")
+            draw.rounded_rectangle((x + 10, y + 10, x + 127, y + 116), radius=10, fill="#312744")
+            draw.text((x + 68, y + 63), f"#{card.card_id}", font=small, fill=muted, anchor="mm")
         else:
             mask = Image.new("L", portrait.size)
-            ImageDraw.Draw(mask).rounded_rectangle((0, 0, 116, 130), radius=10, fill=255)
+            ImageDraw.Draw(mask).rounded_rectangle((0, 0, 116, 105), radius=10, fill=255)
             image.paste(portrait, art_position, mask)
 
         tx = x + 146
         draw.text((tx, y + 20), trait.upper(), font=label, fill=accent)
-        draw.text((tx, y + 60), _fit_text(draw, card.name, name, 325), font=name, fill=white)
+        draw.text((tx, y + 69), _fit_text(draw, card.name, name, 248), font=name, fill=white)
         value = card.draft_score(trait)
-        draw.text((tx, y + 105), _fit_text(draw, card.series, small, 229), font=small, fill=muted)
-        draw.text((x + 471, y + 100), str(value), font=name, fill=accent, anchor="ra")
+        draw.text((x + 471, y + 68), str(value), font=name, fill=accent, anchor="ra")
 
-    draw.line((40, 1080, 1040, 1080), fill="#574469", width=2)
-    draw.text((40, 1100), "TEST PREVIEW", font=label, fill=gold)
-    draw.text((237, 1100), "Builds and new trait discoveries aren’t saved.", font=small, fill=muted)
+    draw.line((40, 958, 1040, 958), fill="#574469", width=2)
+    draw.text((40, 978), "TEST PREVIEW", font=label, fill=gold)
+    draw.text((237, 978), "Builds and new trait discoveries aren’t saved.", font=small, fill=muted)
     output = BytesIO()
     image.save(output, format="PNG")
     output.seek(0)

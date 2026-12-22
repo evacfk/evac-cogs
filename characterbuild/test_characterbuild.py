@@ -3,6 +3,7 @@ import io
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
+import discord
 import pytest
 from PIL import Image
 
@@ -75,7 +76,9 @@ async def test_completed_preview_renders_a_sheet_without_saving_new_progress(gam
     cog, ctx, view, known = game
     first = view.draft.current
     assert ctx.send.await_args.kwargs["embed"].title == first.name
-    assert "Test preview" in ctx.send.await_args.kwargs["embed"].description
+    initial = ctx.send.await_args.kwargs["embed"]
+    assert "Test preview" in initial.description
+    assert "Marvel Rivals" not in str(initial.to_dict())
     known[first.key] = ["Speed"]
     assert ctx.send.await_args.kwargs["file"].filename == "card.png"
     assert not await view.interaction_check(interaction(player=99))
@@ -96,28 +99,44 @@ async def test_completed_preview_renders_a_sheet_without_saving_new_progress(gam
     with Image.open(sheet.fp) as preview:
         assert preview.format == "PNG"
         assert preview.width >= 1000 and preview.height >= 1000
-    assert update["embed"].title.endswith(f"{view.draft.score:.1f}/100")
+    assert update["embed"].fields == []
+    assert update["embed"].footer.text is None
+    text_click = interaction(player=99)
+    text_button = next(button for button in update["view"].children if button.label == "View Text")
+    await text_button.callback(text_click)
+    response = text_click.response.send_message.await_args.kwargs
+    assert response["ephemeral"] is True
+    assert response["embed"].title.endswith(f"{view.draft.score:.1f}/100")
+    assert all(trait in str(response["embed"].to_dict()) for trait in view.draft.picks)
     assert "aren’t saved" in update["embed"].description
     assert known == {first.key: ["Speed"]}
     assert not cog.active
 
     await cog.characterbuild.callback(cog, ctx, character=first.name)
     profile = ctx.send.await_args.kwargs["embed"]
+    assert "Marvel Rivals" not in str(profile.to_dict())
     assert "**Strength**  ???" in profile.fields[0].value
     assert f"**Speed**  {first.scores['Speed']}" in profile.fields[0].value
 
 
-async def test_preview_without_attachments_keeps_rank_and_replay(game):
+@pytest.mark.parametrize("reject_upload", [False, True])
+async def test_preview_without_attachments_keeps_rank_and_replay(game, reject_upload):
     _, _, view, known = game
-    view.art = None
+    if not reject_upload:
+        view.art = None
     for index in range(10):
         click = interaction()
+        if reject_upload and index == 9:
+            response = SimpleNamespace(status=403, reason="Forbidden")
+            click.edit_original_response.side_effect = [discord.Forbidden(response, "Upload denied"), None]
         await view.children[index].callback(click)
+    assert click.edit_original_response.await_count == (2 if reject_upload else 1)
     result = click.edit_original_response.await_args.kwargs
     assert result["attachments"] == []
     assert result["embed"].title.endswith(f"{view.draft.score:.1f}/100")
     assert "Test preview" in result["embed"].description
-    assert result["view"].children[0].label == "Roll Again"
+    assert [button.label for button in result["view"].children] == ["Roll Again"]
+    assert len(result["embed"].fields) == 2
     assert not known
 
 
@@ -183,7 +202,7 @@ async def test_roll_gives_gameplay_hints_without_inventing_a_bio(game):
     _, _, view, _ = game
     description = view.embed().description
     assert "Top traits" in description
-    assert "From this card’s game ratings" in description
+    assert "provisional draft ratings" in description
 
 
 async def test_roll_again_starts_a_fresh_draft_and_keeps_the_previous_result(game, monkeypatch):
@@ -192,7 +211,10 @@ async def test_roll_again_starts_a_fresh_draft_and_keeps_the_previous_result(gam
         finished_pick = interaction()
         await draft_view.children[index].callback(finished_pick)
     result = finished_pick.edit_original_response.await_args.kwargs["view"]
-    assert not await result.interaction_check(interaction(player=99))
+    outsider = interaction(player=99)
+    await result.children[0].callback(outsider)
+    outsider.response.send_message.assert_awaited_once()
+    outsider.followup.send.assert_not_awaited()
 
     monkeypatch.setattr(cog.characterbuild, "can_run", AsyncMock(return_value=True))
     cards = cog.bot.get_cog("CardCollect")
@@ -205,7 +227,8 @@ async def test_roll_again_starts_a_fresh_draft_and_keeps_the_previous_result(gam
     assert not new_view.draft.picks
     assert new_view.draft.rerolls == 0
     assert cog.active[(ctx.guild.id, ctx.author.id)] is new_view
-    finished_pick.message.edit.assert_awaited_once_with(view=None)
+    finished_pick.message.edit.assert_awaited_once_with(view=result)
+    assert [item.label for item in result.children] == ["View Text"]
     assert duplicate.followup.send.await_count == 0
 
 
@@ -238,6 +261,7 @@ async def test_insufficient_pool_counts_only_eligible_unique_characters(game):
     cog.bot.get_cog.return_value.character_build_cards.return_value = owned
     await cog.characterbuild.callback(cog, ctx)
     feedback = ctx.send.await_args.args[0]
-    assert "Marvel Rivals, World of Warcraft, Overwatch, and Genshin Impact" in feedback
+    assert "10 eligible characters" in feedback
+    assert "Marvel Rivals" not in feedback
     assert feedback.endswith("You have 1.")
     assert not cog.active

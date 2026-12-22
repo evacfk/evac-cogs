@@ -5,7 +5,7 @@ from functools import partial
 
 import discord
 
-from .constants import DRAFT_COLLECTIONS, IDLE_TIMEOUT, TRAITS
+from .constants import IDLE_TIMEOUT, TRAITS
 from .engine import Draft
 from .sheet import render_sheet
 
@@ -22,7 +22,7 @@ def discovered_lines(hero, known, *, show_unknown=False):
 
 
 def profile_embed(hero, known):
-    description = "\n\n".join(filter(None, (hero.series, hero.introduction)))
+    description = hero.introduction or None
     embed = discord.Embed(title=hero.name, description=description, color=discord.Color.blurple(),
                           url=hero.profile_url)
     embed.add_field(name="Discovered base scores", value=discovered_lines(hero, known, show_unknown=True))
@@ -31,30 +31,41 @@ def profile_embed(hero, known):
 
 
 class ResultsView(discord.ui.View):
-    def __init__(self, author_id, message, restart, on_close):
+    def __init__(self, author_id, message, restart, on_close, text_embed=None):
         super().__init__(timeout=IDLE_TIMEOUT)
         self.author_id = author_id
         self.message = message
         self.restart = restart
         self.on_close = on_close
         self.lock = asyncio.Lock()
-
-    async def interaction_check(self, interaction: discord.Interaction) -> bool:
-        if interaction.user.id == self.author_id:
-            return True
-        await interaction.response.send_message("Only the player who finished this build can roll again here.",
-                                                ephemeral=True)
-        return False
+        self.text_embed = text_embed
+        if text_embed is None:
+            self.remove_item(self.view_text)
 
     @discord.ui.button(label="Roll Again", style=discord.ButtonStyle.primary)
     async def roll_again(self, interaction: discord.Interaction, _button: discord.ui.Button):
+        if interaction.user.id != self.author_id:
+            await interaction.response.send_message("Only the player who finished this build can roll again here.",
+                                                    ephemeral=True)
+            return
         async with self.lock:
-            if self.is_finished():
+            if self.is_finished() or self.roll_again not in self.children:
                 await interaction.response.send_message("This replay button has already closed.", ephemeral=True)
                 return
             await interaction.response.defer()
             if await self.restart(interaction):
-                await self.remove_button()
+                if self.text_embed is None:
+                    await self.remove_button()
+                else:
+                    self.remove_item(self.roll_again)
+                    try:
+                        await self.message.edit(view=self)
+                    except discord.HTTPException:
+                        pass
+
+    @discord.ui.button(label="View Text", style=discord.ButtonStyle.secondary)
+    async def view_text(self, interaction: discord.Interaction, _button: discord.ui.Button):
+        await interaction.response.send_message(embed=self.text_embed, ephemeral=True)
 
     def close(self):
         self.stop()
@@ -131,21 +142,30 @@ class DraftView(discord.ui.View):
     async def finish(self, interaction):
         try:
             await interaction.response.defer()
-            embed = self.embed()
+            text_embed = self.embed()
+            embed = text_embed
             attachments = []
             if self.art is not None:
                 try:
                     sheet = await asyncio.to_thread(render_sheet, self.draft, self.author.display_name, self.art)
                     attachments.append(discord.File(sheet, filename="character-build.png",
-                                                    description="Character Builder test preview with all ten traits"))
+                                                    description=f"{text_embed.title}. Use View Text for all ten traits."))
+                    embed = discord.Embed(description=PREVIEW_NOTICE, color=discord.Color.gold())
                     embed.set_image(url="attachment://character-build.png")
                 except Exception:
                     log.exception("Could not render the Character Build result sheet")
             if self.is_finished():
                 return
-            results = self.results(interaction.message)
+            results = self.results(interaction.message, text_embed if attachments else None)
             try:
-                await interaction.edit_original_response(embed=embed, view=results, attachments=attachments)
+                try:
+                    await interaction.edit_original_response(embed=embed, view=results, attachments=attachments)
+                except discord.HTTPException as exc:
+                    if not attachments or exc.status not in (400, 403, 413):
+                        raise
+                    results.close()
+                    results = self.results(interaction.message, None)
+                    await interaction.edit_original_response(embed=text_embed, view=results, attachments=[])
             except BaseException:
                 results.close()
                 raise
@@ -205,8 +225,6 @@ class DraftView(discord.ui.View):
             title = hero.name
             color = discord.Color.gold() if hero.legendary else discord.Color.blurple()
             description = f"**{hero.rarity.title()} roll**"
-            if hero.series:
-                description += f" · {hero.series}"
             url = hero.profile_url
             if hero.introduction:
                 description += f"\n\n{hero.introduction}"
@@ -217,7 +235,7 @@ class DraftView(discord.ui.View):
             )
             description += f"\n\n**Top traits:** {top_traits}"
             if not hero.introduction:
-                description += "\nFrom this card’s game ratings."
+                description += "\nBased on provisional draft ratings."
             open_traits = [trait for trait in TRAITS if trait not in draft.picks]
             if len(open_traits) == 1:
                 description += f"\n\n**Last slot: {open_traits[0]}.**"
@@ -242,6 +260,6 @@ class DraftView(discord.ui.View):
                 embed.add_field(name="Previously discovered base scores", value=discovered_lines(draft.current, known),
                                 inline=False)
         embed.set_author(name=self.author.display_name)
-        collections = " + ".join(DRAFT_COLLECTIONS)
-        embed.set_footer(text=f"{collections} · {len(draft.picks)}/{len(TRAITS)} traits filled")
+        if not draft.complete:
+            embed.set_footer(text=f"{len(draft.picks)}/{len(TRAITS)} traits filled")
         return embed

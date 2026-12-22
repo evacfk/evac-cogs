@@ -3,9 +3,8 @@ import json
 from functools import partial
 
 from redbot.core import Config, commands
-from redbot.core.utils.chat_formatting import humanize_list
 
-from .constants import CONFIG_ID, DRAFT_COLLECTIONS, TRAITS
+from .constants import CONFIG_ID, TRAITS
 from .engine import Draft, base_name, make_draft_roster, make_roster
 from .views import DraftView, ResultsView, profile_embed
 
@@ -84,9 +83,8 @@ class CharacterBuild(commands.Cog):
 
         roster = make_draft_roster(await cardcollect.character_build_cards(ctx.author))
         if len(roster) < len(TRAITS):
-            collections = humanize_list(DRAFT_COLLECTIONS)
             await send(
-                f"The test draft needs {len(TRAITS)} unique characters across {collections}. "
+                f"The test draft needs {len(TRAITS)} eligible characters in your collection. "
                 f"You have {len(roster)}.",
                 ephemeral=True,
             )
@@ -121,8 +119,8 @@ class CharacterBuild(commands.Cog):
             raise
         return True
 
-    def _results_view(self, ctx, message):
-        view = ResultsView(ctx.author.id, message, partial(self._replay, ctx), self.results.discard)
+    def _results_view(self, ctx, message, text_embed):
+        view = ResultsView(ctx.author.id, message, partial(self._replay, ctx), self.results.discard, text_embed)
         self.results.add(view)
         return view
 
@@ -155,5 +153,5 @@ class CharacterBuild(commands.Cog):
             hero = matches[0]
             await ctx.send(embed=profile_embed(hero, hero.known_traits(known)), ephemeral=True)
         else:
-            options = ", ".join(f"{hero.name} ({hero.series}, #{hero.card_id})" for hero in matches[:5])
+            options = ", ".join(f"{hero.name} (#{hero.card_id})" for hero in matches[:5])
             await ctx.send(f"Several cards match. Use a card number to choose one.\n{options}", ephemeral=True)

@@ -99,3 +99,16 @@ def test_early_choices_change_the_score_without_changing_the_rolls():
     saved_slot, left_open = final_drafts
     assert left_open.picks["Combat"].draft_score("Combat") == 25
     assert saved_slot.score - left_open.score == pytest.approx(9.5)
+
+
+
+def test_scarlet_witch_specializes_in_magic_even_on_legendary_printings():
+    roster = make_roster([
+        card(1, "Scarlet Witch", "Marvel Rivals"),
+        card(2, "Wanda Maximoff", "Marvel Rivals", rarity="legendary"),
+    ])
+    witch, = roster
+    assert witch.top_traits() == ["Abilities", "Power"]
+    assert witch.signature == "Abilities"
+    assert witch.scores["Power"] > witch.scores["Endurance"]
+    assert "chaos magic" in witch.introduction

@@ -5,7 +5,7 @@
     "min_bot_version": "3.5.0",
     "description": "Try a ten-trait draft with an illustrated result. Test builds and new discoveries are not saved.",
     "short": "A ten-trait draft powered by your card collection",
-    "install_msg": "Load the latest CardCollect and run .characterbuild to draft from your Marvel Rivals, World of Warcraft, Overwatch, and Genshin Impact cards.",
+    "install_msg": "Load the latest CardCollect and run .characterbuild to preview a draft from eligible characters you own.",
     "end_user_data_statement": "Retains character traits discovered before the test preview. Preview drafts are held in memory and results are posted in Discord.",
     "requirements": ["Pillow>=10.1"],
     "tags": [

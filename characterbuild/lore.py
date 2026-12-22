@@ -5,6 +5,9 @@ traits use the engine's stable fallback. Seasonal finishes use the base name.
 """
 
 LORE = {
+    ("marvel rivals",): {
+        ("scarlet witch", "wanda maximoff"): dict(Abilities=100, Power=99, Endurance=76),
+    },
     ("one piece",): {
         ("monkey d luffy", "luffy"): dict(Strength=96, Durability=96, Power=97, Abilities=99, Endurance=99, Leadership=95),
         ("roronoa zoro", "zoro"): dict(Strength=94, Combat=99, Endurance=98, Power=92),
@@ -65,6 +68,9 @@ LORE = {
 
 
 INTRODUCTIONS = {
+    "marvel rivals": {
+        "scarlet witch": "Wanda wields chaos magic that can distort reality and overwhelm opponents.",
+    },
     "one piece": {
         "monkey d luffy": "A pirate captain with a rubbery body who stretches to punch, grab and bounce back from hits.",
         "roronoa zoro": "A pirate swordsman who fights with three blades and can stay on his feet through punishing fights.",

@@ -1,4 +1,4 @@
-COG_VERSION = "2.4.1"
+COG_VERSION = "2.5.0"
 CONFIG_ID = 0x43484255494C44
 DRAFT_COLLECTIONS = ("Marvel Rivals", "World of Warcraft", "Overwatch", "Genshin Impact")
 DRAFT_COLLECTION_ALIASES = ("Overwatch 2", "Genshin")
