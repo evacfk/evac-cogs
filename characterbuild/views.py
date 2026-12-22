@@ -20,7 +20,9 @@ def discovered_lines(hero, known, *, show_unknown=False):
 
 
 def profile_embed(hero, known):
-    embed = discord.Embed(title=hero.name, description=hero.series, color=discord.Color.blurple())
+    description = "\n\n".join(filter(None, (hero.series, hero.introduction)))
+    embed = discord.Embed(title=hero.name, description=description, color=discord.Color.blurple(),
+                          url=hero.profile_url)
     embed.add_field(name="Discovered base scores", value=discovered_lines(hero, known, show_unknown=True))
     embed.set_footer(text="Assign this card to a trait and finish the draft to reveal its score.")
     return embed
@@ -135,6 +137,7 @@ class DraftView(discord.ui.View):
 
     def embed(self, ended=None, *, status=""):
         draft = self.draft
+        url = None
         if draft.complete:
             title = f"{draft.rank} · {draft.score:.1f}/100"
             color = discord.Color.gold()
@@ -149,10 +152,17 @@ class DraftView(discord.ui.View):
             description = f"**{hero.rarity.title()} roll**"
             if hero.series:
                 description += f" · {hero.series}"
+            url = hero.profile_url
+            if hero.introduction:
+                description += f"\n\n{hero.introduction}"
             if hero.signature:
                 description += f"\n**Legendary specialty: {hero.signature}**"
-            description += "\n\nChoose an open trait to lock it in."
-        embed = discord.Embed(title=title, description=description, color=color)
+            open_traits = [trait for trait in TRAITS if trait not in draft.picks]
+            tips = ", ".join(hero.suggested_traits(open_traits))
+            description += f"\n\n**Good picks: {tips}**"
+            if not hero.introduction:
+                description += "\nSuggestions are based on this card’s game ratings."
+        embed = discord.Embed(title=title, description=description, color=color, url=url)
         slots = []
         for trait in TRAITS:
             hero = draft.picks.get(trait)

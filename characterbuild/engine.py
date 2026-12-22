@@ -3,7 +3,7 @@ import random
 import re
 
 from .constants import LEGENDARY_CHANCE, RANKS, REROLLS, TRAITS
-from .lore import LORE
+from .lore import INTRODUCTIONS, LORE
 from .models import Character
 
 
@@ -21,6 +21,12 @@ LORE_BY_NAME = {
     for series_name in (*series_names, "winter 2026")
     for names, scores in profiles.items()
     for name in names
+}
+
+INTRODUCTIONS_BY_KEY = {
+    f"lore:{series}|{name}": introduction
+    for series, characters in INTRODUCTIONS.items()
+    for name, introduction in characters.items()
 }
 
 
@@ -57,16 +63,18 @@ def make_roster(cards: list[dict]) -> list[Character]:
     for key, versions in groups.items():
         card, lore = max(versions, key=lambda entry: entry[0]["rarity"] == "legendary")
         discovery_keys = {key}
+        anilist_id = card["anilist_id"]
         for version, _ in versions:
             discovery_keys.add(f"card:{version['card_id']}")
             if version["anilist_id"] is not None:
                 discovery_keys.add(f"anilist:{version['anilist_id']}")
+                anilist_id = anilist_id or version["anilist_id"]
         rng = random.Random(key)
         scores = {trait: rng.randint(52, 83) for trait in TRAITS}
         scores.update(lore)
         roster.append(Character(key, card["card_id"], card["name"],
                                 card["series_alt"] or card["series"], card["rarity"], scores,
-                                tuple(sorted(discovery_keys))))
+                                tuple(sorted(discovery_keys)), INTRODUCTIONS_BY_KEY.get(key, ""), anilist_id))
     return roster
 
 

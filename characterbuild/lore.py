@@ -62,3 +62,63 @@ LORE = {
         ("kurapika",): dict(Intelligence=95, Abilities=96, **{"Battle IQ": 96}),
     },
 }
+
+
+INTRODUCTIONS = {
+    "one piece": {
+        "monkey d luffy": "A pirate captain with a rubbery body who stretches to punch, grab and bounce back from hits.",
+        "roronoa zoro": "A pirate swordsman who fights with three blades and can stay on his feet through punishing fights.",
+        "nami": "The crew’s navigator. She reads the weather and uses a staff to create gusts and lightning.",
+        "sanji": "A ship’s cook who fights with fast, powerful kicks and can set his legs ablaze.",
+        "nico robin": "An archaeologist who can sprout extra limbs on nearby surfaces to grab or restrain people.",
+        "usopp": "A sharpshooter who uses a slingshot, unusual ammunition and misdirection to outwit stronger opponents.",
+        "tony tony chopper": "A reindeer doctor who can transform into different forms for speed, strength or defense.",
+        "trafalgar law": "A pirate surgeon who creates a zone where he can move people and objects as if operating on them.",
+    },
+    "naruto": {
+        "naruto uzumaki": "A ninja who makes copies of himself and keeps fighting long after most opponents run out of energy.",
+        "sasuke uchiha": "A fast ninja who fights with a sword, lightning techniques and eyes that help him read attacks.",
+        "sakura haruno": "A medical ninja who heals injuries and concentrates energy into extremely powerful punches.",
+        "kakashi hatake": "A veteran ninja and teacher who studies his opponent’s moves and adapts his tactics mid-fight.",
+        "shikamaru nara": "A strategist who predicts opponents’ moves and uses shadows to immobilize them.",
+        "itachi uchiha": "A ninja best known for illusions that fool the senses and tactics that draw opponents into traps.",
+    },
+    "jujutsu kaisen": {
+        "satoru gojo": "A sorcerer and teacher who manipulates space, making him extremely hard to touch.",
+        "ryoumen sukuna": "A powerful curse who uses invisible slashing attacks and quickly figures out unfamiliar techniques.",
+        "yuuji itadori": "A student and close-range fighter with exceptional physical strength and stamina.",
+        "megumi fushiguro": "A sorcerer who summons creatures from shadows and uses their different abilities to set traps.",
+        "maki zenin": "A weapons specialist who relies on exceptional physical ability and fighting technique.",
+    },
+    "frieren": {
+        "frieren": "A long-lived elf mage with centuries of practice and a vast collection of spells.",
+        "fern": "A mage who specializes in casting precise attack and defense spells in quick succession.",
+        "stark": "A front-line warrior who swings a heavy axe and can stand his ground against much larger opponents.",
+        "himmel": "A swordsman who leads an adventuring party and inspires others through his actions.",
+    },
+    "death note": {
+        "light yagami": "A top student who uses a supernatural notebook and elaborate plans to stay ahead of investigators.",
+        "l": "A detective who pieces together tiny clues to track suspects and predict their next move.",
+    },
+    "haikyuu": {
+        "shouyou hinata": "A volleyball player who makes up for his height with quick movement, high jumps and stamina.",
+        "tobio kageyama": "A volleyball setter who reads the court and places the ball exactly where a teammate needs it.",
+        "daichi sawamura": "A volleyball captain who steadies his team under pressure and leads its defense.",
+    },
+    "dragon ball": {
+        "son gokuu": "A martial artist who adapts quickly in a fight and channels his energy into blasts and transformations.",
+        "vegeta": "A highly trained fighter who flies, transforms and concentrates energy into devastating attacks.",
+        "son gohan": "A scholar and martial artist with enormous reserves of power when he goes all out.",
+        "bulma": "An inventor who solves problems with gadgets, vehicles and engineering.",
+    },
+    "bleach": {
+        "ichigo kurosaki": "A fast swordsman who protects people from spirits and fires waves of energy from his blade.",
+        "sousuke aizen": "A master planner who can use his sword to put opponents’ senses under hypnosis.",
+        "rukia kuchiki": "A disciplined swordswoman whose blade uses ice and extreme cold.",
+    },
+    "hunter x hunter": {
+        "gon freecss": "An adventurous young Hunter who channels his energy into powerful charged attacks.",
+        "killua zoldyck": "A fast, highly trained fighter who channels electricity and uses it to speed up his reactions.",
+        "kurapika": "A tactical fighter who conjures chains with different abilities and sets strict rules to strengthen them.",
+    },
+}

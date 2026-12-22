@@ -127,3 +127,30 @@ async def test_unavailable_or_small_collection_gets_an_explanation(game):
     cards.character_build_cards.return_value = [card(1)]
     await cog.characterbuild.callback(cog, ctx)
     assert ctx.send.await_args.args[0].endswith("You have 1.")
+
+
+async def test_roll_explains_lore_and_suggests_only_open_traits(game):
+    from .engine import Draft, make_roster
+    from .test_engine import card
+
+    _, _, view, _ = game
+    roster = make_roster([card(50, "Nami", "One Piece", anilist_id=723)] + [card(i) for i in range(10)])
+    view.draft = Draft(roster)
+    nami = next(hero for hero in roster if hero.name == "Nami")
+    view.draft.current = nami
+    embed = view.embed()
+    assert "navigator" in embed.description
+    assert "weather" in embed.description
+    assert "Good picks: Intelligence" in embed.description
+    assert "98" not in embed.description
+    assert embed.url == "https://anilist.co/character/723"
+    view.draft.picks["Intelligence"] = roster[-1]
+    tips = next(line for line in view.embed().description.splitlines() if "Good picks" in line)
+    assert "Intelligence" not in tips
+
+
+async def test_roll_gives_gameplay_hints_without_inventing_a_bio(game):
+    _, _, view, _ = game
+    description = view.embed().description
+    assert "Good picks" in description
+    assert "based on this card’s game ratings" in description
