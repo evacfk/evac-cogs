@@ -1,8 +1,10 @@
 import asyncio
+import io
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
+from PIL import Image
 
 from . import setup
 from .characterbuild import Config
@@ -35,8 +37,10 @@ async def game(monkeypatch):
     config = SimpleNamespace(register_member=Mock(),
                              member=Mock(return_value=SimpleNamespace(discoveries=FakeDiscoveries(known))))
     monkeypatch.setattr(Config, "get_conf", lambda *_, **__: config)
+    art = io.BytesIO()
+    Image.new("RGB", (128, 168), "#8f708f").save(art, format="PNG")
     cards = SimpleNamespace(character_build_cards=AsyncMock(return_value=[card(i, series="Marvel Rivals") for i in range(12)]),
-                            character_build_art=Mock(return_value=b"test image"))
+                            character_build_art=Mock(return_value=art.getvalue()))
     bot = SimpleNamespace(add_cog=AsyncMock(), get_cog=Mock(return_value=cards))
     await setup(bot)
     cog = bot.add_cog.await_args.args[0]
@@ -67,10 +71,12 @@ def interaction(player=20):
     )
 
 
-async def test_completed_draft_saves_only_assigned_stats_and_can_look_them_up(game):
+async def test_completed_preview_renders_a_sheet_without_saving_new_progress(game):
     cog, ctx, view, known = game
     first = view.draft.current
     assert ctx.send.await_args.kwargs["embed"].title == first.name
+    assert "Test preview" in ctx.send.await_args.kwargs["embed"].description
+    known[first.key] = ["Speed"]
     assert ctx.send.await_args.kwargs["file"].filename == "card.png"
     assert not await view.interaction_check(interaction(player=99))
     for button_index in range(10):
@@ -80,20 +86,39 @@ async def test_completed_draft_saves_only_assigned_stats_and_can_look_them_up(ga
             update = click.response.edit_message.await_args.kwargs
             assert update["view"] is view
             assert view.children[button_index].disabled
-            assert not known
+            assert known == {first.key: ["Speed"]}
 
     update = click.edit_original_response.await_args.kwargs
     assert update["view"].children[0].label == "Roll Again"
-    assert update["attachments"] == []
+    sheet, = update["attachments"]
+    assert sheet.filename == "character-build.png"
+    assert update["embed"].image.url == "attachment://character-build.png"
+    with Image.open(sheet.fp) as preview:
+        assert preview.format == "PNG"
+        assert preview.width >= 1000 and preview.height >= 1000
     assert update["embed"].title.endswith(f"{view.draft.score:.1f}/100")
-    assert "New traits discovered: **10**" in update["embed"].description
-    assert known[first.key] == ["Strength"]
+    assert "aren’t saved" in update["embed"].description
+    assert known == {first.key: ["Speed"]}
     assert not cog.active
 
     await cog.characterbuild.callback(cog, ctx, character=first.name)
     profile = ctx.send.await_args.kwargs["embed"]
-    assert f"**Strength**  {first.scores['Strength']}" in profile.fields[0].value
-    assert "**Speed**  ???" in profile.fields[0].value
+    assert "**Strength**  ???" in profile.fields[0].value
+    assert f"**Speed**  {first.scores['Speed']}" in profile.fields[0].value
+
+
+async def test_preview_without_attachments_keeps_rank_and_replay(game):
+    _, _, view, known = game
+    view.art = None
+    for index in range(10):
+        click = interaction()
+        await view.children[index].callback(click)
+    result = click.edit_original_response.await_args.kwargs
+    assert result["attachments"] == []
+    assert result["embed"].title.endswith(f"{view.draft.score:.1f}/100")
+    assert "Test preview" in result["embed"].description
+    assert result["view"].children[0].label == "Roll Again"
+    assert not known
 
 
 async def test_stale_click_does_not_lock_the_next_hero(game):

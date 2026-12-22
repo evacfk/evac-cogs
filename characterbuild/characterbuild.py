@@ -6,7 +6,7 @@ from redbot.core import Config, commands
 from redbot.core.utils.chat_formatting import humanize_list
 
 from .constants import CONFIG_ID, DRAFT_COLLECTIONS, TRAITS
-from .engine import Draft, base_name, discover, make_draft_roster, make_roster
+from .engine import Draft, base_name, make_draft_roster, make_roster
 from .views import DraftView, ResultsView, profile_embed
 
 
@@ -48,16 +48,11 @@ class CharacterBuild(commands.Cog):
             return {}
         return {"characterbuild.json": io.BytesIO(json.dumps(discoveries).encode("utf-8"))}
 
-    @staticmethod
-    async def _save_discoveries(member_config, draft):
-        async with member_config.discoveries() as known:
-            return discover(known, draft)
-
     @commands.hybrid_command(name="characterbuild")
     @commands.guild_only()
     @commands.bot_has_permissions(embed_links=True)
     async def characterbuild(self, ctx: commands.Context, *, character: str = ""):
-        """Draft from your eligible CardCollect cards, or look up discovered stats."""
+        """Preview a draft from eligible cards or look up previously discovered stats."""
         query = character.strip().removeprefix("#")
         query = query if query.isdecimal() else base_name(query)
         if not query:
@@ -115,7 +110,7 @@ class CharacterBuild(commands.Cog):
             art = partial(cardcollect.character_build_art, ctx.guild)
         view = DraftView(
             Draft(roster), ctx.author, f"{ctx.clean_prefix}characterbuild", on_close, known,
-            partial(self._save_discoveries, member_config), art, partial(self._results_view, ctx),
+            art, partial(self._results_view, ctx),
         )
         self.active[key] = view
         try:

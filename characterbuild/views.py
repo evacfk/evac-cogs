@@ -7,9 +7,11 @@ import discord
 
 from .constants import DRAFT_COLLECTIONS, IDLE_TIMEOUT, TRAITS
 from .engine import Draft
+from .sheet import render_sheet
 
 
 log = logging.getLogger("red.evac-cogs.characterbuild")
+PREVIEW_NOTICE = "**Test preview** · Builds and new trait discoveries aren’t saved."
 
 
 def discovered_lines(hero, known, *, show_unknown=False):
@@ -24,7 +26,7 @@ def profile_embed(hero, known):
     embed = discord.Embed(title=hero.name, description=description, color=discord.Color.blurple(),
                           url=hero.profile_url)
     embed.add_field(name="Discovered base scores", value=discovered_lines(hero, known, show_unknown=True))
-    embed.set_footer(text="Assign this card to a trait and finish the draft to reveal its score.")
+    embed.set_footer(text="Test preview · Draft results show scores without saving discoveries.")
     return embed
 
 
@@ -71,14 +73,13 @@ class ResultsView(discord.ui.View):
 
 
 class DraftView(discord.ui.View):
-    def __init__(self, draft: Draft, author: discord.Member, command: str, on_close, known, save, art, results):
+    def __init__(self, draft: Draft, author: discord.Member, command: str, on_close, known, art, results):
         super().__init__(timeout=IDLE_TIMEOUT)
         self.draft = draft
         self.author = author
         self.command = command
         self.on_close = on_close
         self.known = known
-        self.save = save
         self.art = art
         self.results = results
         self.message = None
@@ -130,21 +131,26 @@ class DraftView(discord.ui.View):
     async def finish(self, interaction):
         try:
             await interaction.response.defer()
+            embed = self.embed()
+            attachments = []
+            if self.art is not None:
+                try:
+                    sheet = await asyncio.to_thread(render_sheet, self.draft, self.author.display_name, self.art)
+                    attachments.append(discord.File(sheet, filename="character-build.png",
+                                                    description="Character Builder test preview with all ten traits"))
+                    embed.set_image(url="attachment://character-build.png")
+                except Exception:
+                    log.exception("Could not render the Character Build result sheet")
+            if self.is_finished():
+                return
+            results = self.results(interaction.message)
             try:
-                added = await self.save(self.draft)
-                status = f"New traits discovered: **{added}**"
-            except Exception:
-                log.exception("Could not save Character Build discoveries")
-                status = "The draft finished, but your discoveries could not be saved."
+                await interaction.edit_original_response(embed=embed, view=results, attachments=attachments)
+            except BaseException:
+                results.close()
+                raise
         finally:
             self.close()
-
-        results = self.results(interaction.message)
-        try:
-            await interaction.edit_original_response(embed=self.embed(status=status), view=results, attachments=[])
-        except BaseException:
-            results.close()
-            raise
 
     async def update(self, interaction):
         self._add_buttons()
@@ -184,13 +190,13 @@ class DraftView(discord.ui.View):
                 except discord.HTTPException:
                     pass
 
-    def embed(self, ended=None, *, status=""):
+    def embed(self, ended=None):
         draft = self.draft
         url = None
         if draft.complete:
             title = f"{draft.rank} · {draft.score:.1f}/100"
             color = discord.Color.gold()
-            description = f"Your build is complete.\n{status}"
+            description = "Your draft is complete."
         elif ended:
             title, color = ended, discord.Color.dark_grey()
             description = f"Run `{self.command}` to start a new draft."
@@ -211,7 +217,7 @@ class DraftView(discord.ui.View):
             description += f"\n\n**Good picks: {tips}**"
             if not hero.introduction:
                 description += "\nSuggestions are based on this card’s game ratings."
-        embed = discord.Embed(title=title, description=description, color=color, url=url)
+        embed = discord.Embed(title=title, description=f"{PREVIEW_NOTICE}\n\n{description}", color=color, url=url)
         slots = []
         for trait in TRAITS:
             hero = draft.picks.get(trait)
