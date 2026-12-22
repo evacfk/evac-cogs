@@ -13,7 +13,7 @@ Use it to answer "does a cog already cover this?" and "what depends on this cog?
 - **bumpreward** 1.1.0: Currency rewards, streaks, auto reminders and a daily board for Disboard bumps.
 - **cardcollect** 2.29.0: Ambient anime-character card collecting: pick the card you want from each drop and the draw decides.
 - **celebrations** 1.2.1: Birthdays (hoisted role, wondercoin gift, posts), join-anniversary shout-outs and year club roles.
-- **characterbuild** 2.2.1: A ten-trait draft powered by your card collection
+- **characterbuild** 2.3.0: A ten-trait draft powered by your card collection
 - **dailyquests** 1.4.1: Daily quests with streak badges, XP and weekly prizes
 - **duel** 2.2.0: 1v1 best-of-3 wagered duels with moves, side bets and a ladder
 - **gamble** 1.12.2: Per-user gambling threads plus the Wondercasino hub menu.
@@ -29,7 +29,7 @@ Use it to answer "does a cog already cover this?" and "what depends on this cog?
 - **tgfeed** tg-v4: Telegram forum group photos/videos -> Discord channels, media only, read-only and throttled.
 - **verdict** 1.7.3: A daily crowd question (pick, then guess the crowd) and Acrophobia, a quick acronym game once a day.
 - **wonderevents** 1.4.2: Movie and game nights: RSVP buttons, Discord scheduled events, votes, reminders and attendance.
-- **wonderland** 1.14.5: The Wonderland guidebook: .wld command guide, server map and mod cheat sheet, plus the intro form and member stats.
+- **wonderland** 1.14.6: The Wonderland guidebook: .wld command guide, server map and mod cheat sheet, plus the intro form and member stats.
 - **wonderpet** 1.3.3: One server pet raised together in #cuddle: daily free care, coin treats, weekly top carers, evolution.
 
 ## Cogs
@@ -78,7 +78,7 @@ Needs: no extra pip packages · Config scopes: guild, member
 Data: This cog stores each member's birthday (month, day and, only if they provide it, year) and the date they were last celebrated.
 
 ### characterbuild
-v2.2.1 · CharacterBuild · 715 lines · 11 tests
+v2.3.0 · CharacterBuild · 730 lines · 13 tests
 Commands:
 - Standalone: `.characterbuild`
 Links: calls cardcollect; called by cardcollect
@@ -210,7 +210,7 @@ Needs: no extra pip packages · Config scopes: guild, member
 Data: This cog stores, per event, the user IDs of members who RSVP'd and how many minutes each member spent in voice while the event ran, plus a staff member's chosen timezone…
 
 ### wonderland
-v1.14.5 · IntroCleanup, IntroForm, MyStats, Wonderland · 4731 lines · 308 tests
+v1.14.6 · IntroCleanup, IntroForm, MyStats, Wonderland · 4731 lines · 308 tests
 Commands:
 - `.introcleanup|ic`: settings, sweep
 - `.introform`: panel, prune, settings

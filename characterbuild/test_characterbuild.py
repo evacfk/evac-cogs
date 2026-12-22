@@ -35,7 +35,7 @@ async def game(monkeypatch):
     config = SimpleNamespace(register_member=Mock(),
                              member=Mock(return_value=SimpleNamespace(discoveries=FakeDiscoveries(known))))
     monkeypatch.setattr(Config, "get_conf", lambda *_, **__: config)
-    cards = SimpleNamespace(character_build_cards=AsyncMock(return_value=[card(i) for i in range(12)]),
+    cards = SimpleNamespace(character_build_cards=AsyncMock(return_value=[card(i, series="Marvel Rivals") for i in range(12)]),
                             character_build_art=Mock(return_value=b"test image"))
     bot = SimpleNamespace(add_cog=AsyncMock(), get_cog=Mock(return_value=cards))
     await setup(bot)
@@ -126,7 +126,7 @@ async def test_unavailable_or_small_collection_gets_an_explanation(game):
     await cog.characterbuild.callback(cog, ctx)
     assert "CardCollect loaded" in ctx.send.await_args.args[0]
     cog.bot.get_cog.return_value = cards
-    cards.character_build_cards.return_value = [card(1)]
+    cards.character_build_cards.return_value = [card(1, series="Marvel Rivals")]
     await cog.characterbuild.callback(cog, ctx)
     assert ctx.send.await_args.args[0].endswith("You have 1.")
 
@@ -168,7 +168,7 @@ async def test_roll_again_starts_a_fresh_draft_and_keeps_the_previous_result(gam
 
     monkeypatch.setattr(cog.characterbuild, "can_run", AsyncMock(return_value=True))
     cards = cog.bot.get_cog("CardCollect")
-    cards.character_build_cards.return_value = [card(i) for i in range(100, 110)]
+    cards.character_build_cards.return_value = [card(i, series="World of Warcraft") for i in range(100, 110)] + [card(99, series="One Piece")]
     click, duplicate = interaction(), interaction()
     button = result.children[0]
     await asyncio.gather(button.callback(click), button.callback(duplicate))
@@ -179,3 +179,35 @@ async def test_roll_again_starts_a_fresh_draft_and_keeps_the_previous_result(gam
     assert cog.active[(ctx.guild.id, ctx.author.id)] is new_view
     finished_pick.message.edit.assert_awaited_once_with(view=None)
     assert duplicate.followup.send.await_count == 0
+
+
+async def test_draft_filters_owned_cards_by_either_collection_title(game):
+    cog, ctx, view, _ = game
+    view.close()
+    cards = cog.bot.get_cog.return_value
+    marvel = [card(i, series="  MARVEL   Rivals ") for i in range(5)]
+    warcraft = [{**card(i, series="Alternate catalog title"), "series_alt": "World of Warcraft"}
+                for i in range(5, 10)]
+    excluded = [card(i, series="One Piece", rarity="legendary") for i in range(10, 30)]
+    cards.character_build_cards.return_value = marvel + warcraft + excluded
+    await cog.characterbuild.callback(cog, ctx)
+    draft = ctx.send.await_args.kwargs["view"].draft
+    assert draft.rerolls == 0
+    rolled = set()
+    for trait in draft.current.scores:
+        rolled.add(draft.current.card_id)
+        draft.pick(trait)
+    assert rolled == set(range(10))
+
+
+async def test_insufficient_pool_counts_only_eligible_unique_characters(game):
+    cog, ctx, view, _ = game
+    view.close()
+    owned = [card(1, "Storm", "Marvel Rivals"), card(2, "Storm", "Marvel Rivals")]
+    owned += [card(i, series="Marvel Comics") for i in range(3, 15)]
+    cog.bot.get_cog.return_value.character_build_cards.return_value = owned
+    await cog.characterbuild.callback(cog, ctx)
+    feedback = ctx.send.await_args.args[0]
+    assert "Marvel Rivals and World of Warcraft" in feedback
+    assert feedback.endswith("You have 1.")
+    assert not cog.active

@@ -5,7 +5,7 @@ from functools import partial
 
 import discord
 
-from .constants import IDLE_TIMEOUT, TRAITS
+from .constants import DRAFT_COLLECTIONS, IDLE_TIMEOUT, TRAITS
 from .engine import Draft
 
 
@@ -230,5 +230,6 @@ class DraftView(discord.ui.View):
                 embed.add_field(name="Previously discovered base scores", value=discovered_lines(draft.current, known),
                                 inline=False)
         embed.set_author(name=self.author.display_name)
-        embed.set_footer(text=f"CardCollect Classic · {len(draft.picks)}/{len(TRAITS)} traits filled")
+        collections = " + ".join(DRAFT_COLLECTIONS)
+        embed.set_footer(text=f"{collections} · {len(draft.picks)}/{len(TRAITS)} traits filled")
         return embed

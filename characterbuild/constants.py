@@ -1,5 +1,6 @@
-COG_VERSION = "2.2.1"
+COG_VERSION = "2.3.0"
 CONFIG_ID = 0x43484255494C44
+DRAFT_COLLECTIONS = ("Marvel Rivals", "World of Warcraft")
 TRAITS = (
     "Strength", "Speed", "Durability", "Intelligence", "Combat",
     "Power", "Abilities", "Battle IQ", "Endurance", "Leadership",

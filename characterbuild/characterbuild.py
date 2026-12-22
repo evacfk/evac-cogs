@@ -4,8 +4,8 @@ from functools import partial
 
 from redbot.core import Config, commands
 
-from .constants import CONFIG_ID, TRAITS
-from .engine import Draft, base_name, discover, make_roster
+from .constants import CONFIG_ID, DRAFT_COLLECTIONS, TRAITS
+from .engine import Draft, base_name, discover, make_draft_roster, make_roster
 from .views import DraftView, ResultsView, profile_embed
 
 
@@ -56,7 +56,7 @@ class CharacterBuild(commands.Cog):
     @commands.guild_only()
     @commands.bot_has_permissions(embed_links=True)
     async def characterbuild(self, ctx: commands.Context, *, character: str = ""):
-        """Draft from your CardCollect cards, or look up a character's discovered stats."""
+        """Draft from Marvel Rivals and Warcraft cards, or look up discovered stats."""
         query = character.strip().removeprefix("#")
         query = query if query.isdecimal() else base_name(query)
         if not query:
@@ -86,10 +86,14 @@ class CharacterBuild(commands.Cog):
         if interaction is None:
             await ctx.defer()
 
-        roster = make_roster(await cardcollect.character_build_cards(ctx.author))
+        roster = make_draft_roster(await cardcollect.character_build_cards(ctx.author))
         if len(roster) < len(TRAITS):
-            await send(f"You need 10 unique characters from CardCollect to draft. You have {len(roster)}.",
-                       ephemeral=True)
+            collections = " and ".join(DRAFT_COLLECTIONS)
+            await send(
+                f"The test draft needs {len(TRAITS)} unique characters across {collections}. "
+                f"You have {len(roster)}.",
+                ephemeral=True,
+            )
             return False
 
         member_config = self.config.member(ctx.author)
