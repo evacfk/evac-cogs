@@ -1,10 +1,10 @@
 """Read-only review of the regular card pool."""
 
-from collections import Counter
+from collections import Counter, defaultdict
 from dataclasses import replace
 
 from .constants import SET_MIN_CARDS, TIERS
-from .engine import build_sets, gallery_sort_key
+from .engine import build_sets, fold_text, gallery_sort_key
 
 
 def review_report(cards, owners, wished, showcased, *, limit=12):
@@ -56,3 +56,48 @@ def review_report(cards, owners, wished, showcased, *, limit=12):
                if len(members) != len(sets_after.get(series, ()))]
     lines.extend(changes or ["None."])
     return "\n".join(lines)
+
+
+def _name_series_keys(card):
+    name = fold_text(card.name)
+    return {(name, series) for title in (card.series, card.series_alt) if name and (series := fold_text(title))}
+
+
+def duplicate_groups(cards):
+    """Group pool entries by AniList ID or a shared normalized name and series."""
+    linked = defaultdict(list)
+    source_ids = defaultdict(set)
+    unlinked = {}
+    unlinked_by_key = defaultdict(list)
+    for card in cards:
+        keys = _name_series_keys(card)
+        if card.anilist_id is not None:
+            linked[card.anilist_id].append(card)
+            for key in keys:
+                source_ids[key].add(card.anilist_id)
+        elif keys:
+            unlinked[card.card_id] = card
+            for key in keys:
+                unlinked_by_key[key].append(card.card_id)
+
+    groups = []
+    while unlinked:
+        _, seed = unlinked.popitem()
+        pending = [seed]
+        group = []
+        matches = set()
+        while pending:
+            card = pending.pop()
+            group.append(card)
+            for key in _name_series_keys(card):
+                matches.update(source_ids.get(key, ()))
+                for card_id in unlinked_by_key.pop(key, ()):
+                    if card_id in unlinked:
+                        pending.append(unlinked.pop(card_id))
+        # An alias may match multiple distinct AniList identities. Keep those
+        # identities separate and avoid assigning ambiguous unlinked cards.
+        if len(matches) == 1:
+            linked[matches.pop()].extend(group)
+        elif not matches and len(group) > 1:
+            groups.append(group)
+    return groups + [group for group in linked.values() if len(group) > 1]

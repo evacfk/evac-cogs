@@ -21,3 +21,23 @@ def test_review_filters_interest_and_seasons_and_previews_pack_and_set_sizes():
 def test_review_needs_a_collector_activity_signal():
     cards = [Card(i, f"Card {i}", "", "common", "") for i in (1, 2)]
     assert "No current collector activity" in curation.review_report(cards, Counter(), Counter(), Counter())
+
+
+def test_duplicate_groups_match_verified_ids_and_normalized_names_with_series_aliases():
+    cards = [
+        Card(1, "Alyn", "First Series", "rare", "", anilist_id=12),
+        Card(2, "Alternate Name", "Second Series", "common", "", anilist_id=12),
+        Card(3, "ÁLYN", " First Series ", "common", ""),
+        Card(4, "Alyn", "Unrelated Series", "common", ""),
+        Card(5, "Bea", "Romaji Series", "common", "", series_alt="Translated Series"),
+        Card(6, "BEA", "Translated Series", "rare", ""),
+        Card(7, "Casey", "Shared Series", "common", "", anilist_id=8),
+        Card(8, "Casey", "Shared Series", "common", "", anilist_id=9),
+        Card(9, "Casey", "Shared Series", "common", ""),
+        Card(10, "Dani", "", "common", ""),
+        Card(11, "Dani", "", "common", ""),
+    ]
+    groups = curation.duplicate_groups(cards)
+    assert {frozenset(card.card_id for card in group) for group in groups} == {
+        frozenset({1, 2, 3}), frozenset({5, 6}),
+    }

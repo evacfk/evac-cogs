@@ -7,7 +7,7 @@ from collections import Counter, defaultdict
 
 import discord
 
-from . import deletion, embeds
+from . import curation, deletion, embeds
 from .constants import TIERS
 from .settings_panel import PanelError
 from .views import _InvokerView, _clip
@@ -36,7 +36,8 @@ class PoolCleanupView(_InvokerView):
         super().__init__(member.id, 600)
         self.cog = cog
         self.guild = member.guild
-        self.cards = []
+        self.pages = []
+        self.only_duplicates = False
         self.owned_copies = Counter()
         self.hide_flagged = False
         self.hidden_count = 0
@@ -54,12 +55,19 @@ class PoolCleanupView(_InvokerView):
     async def reload_pool(self):
         cards = await self.cog._pool_cards(self.guild)
         self.owned_copies, flagged = await deletion.pool_usage(self.cog, self.guild)
-        self.cards = sorted(
-            (card for card in cards if not self.hide_flagged or card.card_id not in flagged),
-            key=self._sort_key,
-        )
-        self.hidden_count = len(cards) - len(self.cards)
-        self.selected.intersection_update(card.card_id for card in self.cards)
+        groups = curation.duplicate_groups(cards) if self.only_duplicates else [cards]
+        visible_groups = [
+            sorted((card for card in group if not self.hide_flagged or card.card_id not in flagged), key=self._sort_key)
+            for group in groups
+        ]
+        visible_groups = sorted((group for group in visible_groups if group), key=lambda group: self._sort_key(group[0]))
+        self.pages = [
+            group[start : start + PAGE_SIZE]
+            for group in visible_groups
+            for start in range(0, len(group), PAGE_SIZE)
+        ]
+        self.hidden_count = sum(map(len, groups)) - sum(map(len, visible_groups))
+        self.selected.intersection_update(card.card_id for group in visible_groups for card in group)
         self.page = min(self.page, self.page_count - 1)
         self._grid = None
 
@@ -73,17 +81,18 @@ class PoolCleanupView(_InvokerView):
 
     @property
     def page_count(self):
-        return max(1, (len(self.cards) + PAGE_SIZE - 1) // PAGE_SIZE)
+        return max(1, len(self.pages))
 
     async def render(self, *, edit=False):
-        start = self.page * PAGE_SIZE
-        cards = self.cards[start : start + PAGE_SIZE]
-        embed = discord.Embed(title=f"Card pool · {SORT_LABELS[self.order]}", color=embeds.EMBED_COLOR)
+        cards = self.pages[self.page] if self.pages else []
+        title = "Duplicate cards" if self.only_duplicates else "Card pool"
+        embed = discord.Embed(title=f"{title} · {SORT_LABELS[self.order]}", color=embeds.EMBED_COLOR)
         self.sort_menu.options = [
             discord.SelectOption(label=label, value=order, default=order == self.order)
             for order, label in SORT_LABELS.items()
         ]
         self.toggle_flagged.label = "Show flagged cards" if self.hide_flagged else "Hide flagged cards"
+        self.toggle_duplicates.label = "Show all cards" if self.only_duplicates else "Duplicates only"
         if self.select is not None:
             self.remove_item(self.select)
             self.select = None
@@ -113,8 +122,9 @@ class PoolCleanupView(_InvokerView):
                 )
                 for position, card in enumerate(cards, 1)
             ]
+            placeholder = "Select versions to delete" if self.only_duplicates else "Select cards on this page"
             select = discord.ui.Select(
-                placeholder="Select cards on this page", options=options, min_values=0, max_values=len(options), row=0,
+                placeholder=placeholder, options=options, min_values=0, max_values=len(options), row=0,
             )
 
             async def select_cards(interaction):
@@ -141,10 +151,12 @@ class PoolCleanupView(_InvokerView):
                 self._grid = (self.page, data)
             file = discord.File(io.BytesIO(self._grid[1]), filename="pool.png")
             embed.set_image(url="attachment://pool.png")
+        elif self.hidden_count:
+            embed.description = "All matching cards are hidden. Choose **Show flagged cards** to see them."
+        elif self.only_duplicates:
+            embed.description = "No duplicate cards found."
         else:
-            embed.description = (
-                "Every card is wishlisted, showcased, or upgraded." if self.hidden_count else "The card pool is empty."
-            )
+            embed.description = "The card pool is empty."
         if edit:
             return {"embed": embed, "attachments": [file] if file else []}
         return {"embed": embed, **({"file": file} if file else {})}
@@ -172,6 +184,15 @@ class PoolCleanupView(_InvokerView):
             await self.reload_pool()
             await interaction.edit_original_response(view=self, **await self.render(edit=True))
 
+    @discord.ui.button(label="Duplicates only", style=discord.ButtonStyle.secondary, row=1)
+    async def toggle_duplicates(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await interaction.response.defer()
+        async with self.lock:
+            self.only_duplicates = not self.only_duplicates
+            self.page = 0
+            await self.reload_pool()
+            await interaction.edit_original_response(view=self, **await self.render(edit=True))
+
     @discord.ui.select(placeholder="Sort cards…", row=2)
     async def sort_menu(self, interaction: discord.Interaction, select: discord.ui.Select):
         order = select.values[0]
@@ -182,7 +203,7 @@ class PoolCleanupView(_InvokerView):
             await self.reload_pool()
             await interaction.edit_original_response(view=self, **await self.render(edit=True))
 
-    @discord.ui.button(label="Review deletion", style=discord.ButtonStyle.danger, row=1)
+    @discord.ui.button(label="Review deletion", style=discord.ButtonStyle.danger, row=3)
     async def review(self, interaction: discord.Interaction, button: discord.ui.Button):
         await interaction.response.defer()
         try:

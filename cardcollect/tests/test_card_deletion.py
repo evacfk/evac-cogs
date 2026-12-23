@@ -222,3 +222,60 @@ async def test_browse_sorts_by_copy_count_and_rarity_and_preserves_selection(cog
         assert [int(option.value) for option in view.select.options] == expected
         assert [int(option.value) for option in view.select.options if option.default] == [rare_old]
         assert "2 owned" in inter.original_edits[-1]["embed"].description
+
+
+@pytest.mark.asyncio
+async def test_duplicate_browser_compares_one_group_and_can_delete_just_one_version(cog):
+    guild, admin, member, channel, single, _ = await setup_card(cog, 818)
+    older, other_first = await add_cards(cog, guild, admin, channel, ["Nami", "Vivi"], series="One Piece")
+    newer, other_second = await add_cards(cog, guild, admin, channel, ["Nami", "Vivi"], series="One Piece")
+    await cog._save_member_state(member, MemberState(wishlist=[older]))
+    message = await open_cleanup(cog, guild, admin, channel)
+    view = message.view
+    select = view.select
+    select._values = [str(single)]
+    await select.callback(AdminInteraction(admin, guild, message))
+
+    inter = AdminInteraction(admin, guild, message)
+    await view.toggle_duplicates.callback(inter)
+    assert view.selected == set()
+    assert view.page_count == 2
+    assert [int(option.value) for option in view.select.options] == [older, newer]
+    assert inter.original_edits[-1]["embed"].image.url == "attachment://pool.png"
+    await view.next_page.callback(AdminInteraction(admin, guild, message))
+    assert [int(option.value) for option in view.select.options] == [other_first, other_second]
+
+    await view.toggle_flagged.callback(AdminInteraction(admin, guild, message))
+    await view.next_page.callback(AdminInteraction(admin, guild, message))
+    assert [int(option.value) for option in view.select.options] == [newer]
+    await view.toggle_flagged.callback(AdminInteraction(admin, guild, message))
+    assert [int(option.value) for option in view.select.options] == [older, newer]
+    select = view.select
+    select._values = [str(newer)]
+    await select.callback(AdminInteraction(admin, guild, message))
+    inter = AdminInteraction(admin, guild, message)
+    await view.review.callback(inter)
+    prompt = inter.followups[-1][1]["view"]
+    await prompt.confirm.callback(AdminInteraction(admin, guild))
+    assert await cog._card_by_id(guild, newer) is None
+    assert await cog._card_by_id(guild, older) is not None
+    assert [int(option.value) for option in view.select.options] == [other_first, other_second]
+
+
+@pytest.mark.asyncio
+async def test_duplicate_groups_over_twenty_span_pages_without_mixing(cog):
+    from cardcollect.models import Card
+
+    guild, admin, _, channel, _, _ = await setup_card(cog, 819)
+    pool = {str(cid): Card(cid, "Large group" if cid < 22 else "Other group", "Series", "common", "").to_dict()
+            for cid in range(1, 24)}
+    await cog.config.guild(guild).pool.set(pool)
+    message = await open_cleanup(cog, guild, admin, channel)
+    view = message.view
+    await view.toggle_duplicates.callback(AdminInteraction(admin, guild, message))
+    assert view.page_count == 3
+    assert [int(option.value) for option in view.select.options] == list(range(1, 21))
+    await view.next_page.callback(AdminInteraction(admin, guild, message))
+    assert [int(option.value) for option in view.select.options] == [21]
+    await view.next_page.callback(AdminInteraction(admin, guild, message))
+    assert [int(option.value) for option in view.select.options] == [22, 23]
