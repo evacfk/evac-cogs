@@ -36,8 +36,9 @@ import discord
 from redbot.core import Config, bank, commands
 from redbot.core.data_manager import cog_data_path
 
-from . import curation, embeds, engine, imagegen, import_characters, sources, storage, views, whosthat_art, winter
+from . import curation, deletion, embeds, engine, imagegen, import_characters, sources, storage, views, whosthat_art, winter
 from . import panel as panel_specs
+from .pool_cleanup import PoolCleanupView
 from .settings_panel import PanelError, open_panel
 from .tradeup_ui import TradeUpActions
 from .constants import (
@@ -185,6 +186,7 @@ class CardCollect(winter.WinterActions, TradeUpActions, commands.Cog):
         self._persistent_views: List[discord.ui.View] = []
         self._pack_views = WeakSet()
         self._collection_views = WeakSet()
+        self._pending_deletion_guilds: set[int] = set()
         # AniList's public API rate-limits aggressively; without this, two imports or searches fired close
         # together multiply the request rate against the same limit and trip 429s. This lock is process-wide
         # (not per-guild) since it's AniList's own global limit being protected, not anything guild-scoped.
@@ -205,6 +207,7 @@ class CardCollect(winter.WinterActions, TradeUpActions, commands.Cog):
         self._featured_week: Dict[int, str] = {}  # guild_id -> week already checked (skip Config per message)
 
     async def cog_load(self):
+        await deletion.resume(self, discover=True)
         # Shared, persistent views: a press of a button on a drop (or a request)
         # that predates a restart still lands here, and is answered ("this drop
         # is over") instead of Discord showing "This interaction failed".
@@ -253,7 +256,7 @@ class CardCollect(winter.WinterActions, TradeUpActions, commands.Cog):
     async def _pool_cards(self, guild: discord.Guild) -> List[Card]:
         pool = await self.config.guild(guild).pool()
         today = engine.today_str(ACTIVITY_TIMEZONE)
-        return [self._pool_card(int(cid), data, today) for cid, data in pool.items()]
+        return [self._pool_card(int(cid), data, today) for cid, data in pool.items() if not data.get(deletion.PENDING)]
 
     async def _rollable_pool_cards(self, guild: discord.Guild) -> List[Card]:
         """Cards eligible to actually drop: everything except retired characters. Retired cards stay in the
@@ -264,7 +267,7 @@ class CardCollect(winter.WinterActions, TradeUpActions, commands.Cog):
     async def _card_by_id(self, guild: discord.Guild, card_id: int) -> Optional[Card]:
         pool = await self.config.guild(guild).pool()
         data = pool.get(str(card_id))
-        if data is None:
+        if data is None or data.get(deletion.PENDING):
             return None
         return self._pool_card(card_id, data, engine.today_str(ACTIVITY_TIMEZONE))
 
@@ -283,7 +286,7 @@ class CardCollect(winter.WinterActions, TradeUpActions, commands.Cog):
              "series": data.get("series") or "", "series_alt": data.get("series_alt") or "",
              "anilist_id": data.get("anilist_id")}
             for card_id in dict.fromkeys(collection)
-            if (data := pool.get(str(card_id))) is not None
+            if (data := pool.get(str(card_id))) is not None and not data.get(deletion.PENDING)
         ]
 
     def character_build_art(self, guild: discord.Guild, card_id: int) -> Optional[bytes]:
@@ -432,6 +435,7 @@ class CardCollect(winter.WinterActions, TradeUpActions, commands.Cog):
     async def _activity_flush_loop(self):
         while True:
             await asyncio.sleep(self.ACTIVITY_FLUSH_SECONDS)
+            await deletion.resume(self)
             try:
                 await self._flush_activity()
             except Exception:
@@ -1096,6 +1100,8 @@ class CardCollect(winter.WinterActions, TradeUpActions, commands.Cog):
         if member is None:
             return
         async with self._get_claim_lock(guild.id):
+            if await self._card_by_id(guild, card_id) is None:
+                return
             state = await self._member_state(member)
             if not state.owns(card_id) and card_id not in state.wishlist and len(state.wishlist) < WISHLIST_MAX:
                 state.wishlist.append(card_id)
@@ -1177,10 +1183,10 @@ class CardCollect(winter.WinterActions, TradeUpActions, commands.Cog):
 
     async def toggle_wish(self, guild: discord.Guild, member: discord.Member, card_id: int) -> str:
         """Add a card to (or take it off) a member's wishlist. Returns the reply."""
-        card = await self._card_by_id(guild, card_id)
-        if card is None:
-            return "That card is no longer in the pool."
         async with self._get_claim_lock(guild.id):
+            card = await self._card_by_id(guild, card_id)
+            if card is None:
+                return "That card is no longer in the pool."
             state = await self._member_state(member)
             if card_id in state.wishlist:
                 state.wishlist.remove(card_id)
@@ -1208,10 +1214,10 @@ class CardCollect(winter.WinterActions, TradeUpActions, commands.Cog):
             await self._save_member_state(member, state)
 
     async def toggle_showcase(self, guild: discord.Guild, member: discord.Member, card_id: int) -> str:
-        card = await self._card_by_id(guild, card_id)
-        if card is None:
-            return "That card is no longer in the pool."
         async with self._get_claim_lock(guild.id):
+            card = await self._card_by_id(guild, card_id)
+            if card is None:
+                return "That card is no longer in the pool."
             state = await self._member_state(member)
             if card_id in state.showcase_card_ids:
                 state.showcase_card_ids.remove(card_id)
@@ -1406,8 +1412,20 @@ class CardCollect(winter.WinterActions, TradeUpActions, commands.Cog):
 
     @card.command(name="find", aliases=["search", "info", "show", "pool", "poolsearch"])
     @commands.guild_only()
-    async def card_find(self, ctx: commands.Context, *, query: str):
-        """Search the pool by name, series or ID. Open a card to see its art, rarity, owners and who wishlisted it. You can wishlist or showcase it, or request a card missing from the pool. Use the button to switch between the whole pool and your cards."""
+    async def card_find(self, ctx: commands.Context, *, query: str = ""):
+        """Search the pool by name, series or ID to see art, rarity, owners and wishlists.
+
+        Open a card to wishlist or showcase it, or request a card missing from the pool.
+        Staff can run this without a query to review and delete cards.
+        """
+        if not query.strip():
+            if not await deletion.can_delete(self, ctx.author):
+                await ctx.send("Search by name, series or ID with `.card find <query>`.")
+                return
+            view = PoolCleanupView(self, ctx.author)
+            self._collection_views.add(view)
+            await view.start(ctx.send)
+            return
         await self._bump_stats(ctx.guild, find_searches=1)
         view = views.FindView(self, ctx.author, query.strip())
         await view.start(ctx)
@@ -1608,7 +1626,8 @@ class CardCollect(winter.WinterActions, TradeUpActions, commands.Cog):
             buf = await asyncio.to_thread(imagegen.render_single, card, image_bytes, quantity, finish, True)
             data = buf.getvalue()
             try:
-                storage.write_render_cache(self.data_path, guild.id, card.card_id, art_key, variant, data)
+                if storage.card_image_exists(self.data_path, guild.id, card.card_id):
+                    storage.write_render_cache(self.data_path, guild.id, card.card_id, art_key, variant, data)
             except OSError:
                 log.warning("cardcollect: couldn't cache an animated card render", exc_info=True)
         return discord.File(io.BytesIO(data), filename=f"{name}.gif")
@@ -1623,10 +1642,10 @@ class CardCollect(winter.WinterActions, TradeUpActions, commands.Cog):
         """Upgrade a member's copy of a card to the next finish, spending the
         duplicates and wondercoin it costs. Returns an error string, or the plan
         that was carried out (see engine.upgrade_plan)."""
-        card = await self._card_by_id(guild, card_id)
-        if card is None:
-            return "That card is no longer in the pool."
         async with self._get_claim_lock(guild.id):
+            card = await self._card_by_id(guild, card_id)
+            if card is None:
+                return "That card is no longer in the pool."
             state = await self._member_state(member)
             costs = await self.config.guild(guild).upgrade_costs()
             plan = engine.upgrade_plan(state.collection, state.sell_tokens, card_id, state.finish_of(card_id), costs)
@@ -2055,6 +2074,10 @@ class CardCollect(winter.WinterActions, TradeUpActions, commands.Cog):
             return
 
         async with self._get_claim_lock(ctx.guild.id):
+            card = await self._card_by_id(ctx.guild, card.card_id)
+            if card is None:
+                await ctx.send("That card is no longer in the pool.")
+                return
             giver_state = await self._member_state(ctx.author)
             if not giver_state.owns(card.card_id):
                 await ctx.send("You don't own that card.")
@@ -2098,13 +2121,14 @@ class CardCollect(winter.WinterActions, TradeUpActions, commands.Cog):
             if missing:
                 await ctx.send(f"You don't have enough copies of #{missing[0]}. Nothing was given.")
                 return
+            cards = [await self._card_by_id(ctx.guild, cid) for cid in ids]
+            if any(card is None for card in cards):
+                await ctx.send("A card is no longer in the pool. Nothing was given.")
+                return
             receiver_state = await self._member_state(member)
             sell_prices = await self.config.guild(ctx.guild).sell_prices()
             rows, set_lines, nudge = [], [], None
-            for cid in ids:
-                card = await self._card_by_id(ctx.guild, cid)
-                if card is None:
-                    continue
+            for card in cards:
                 outcome, _finish = self._move_copy(giver_state, receiver_state, card, sell_prices)
                 rows.append((card, outcome))
                 set_done = await self._complete_set(ctx.guild, member, receiver_state, card, outcome)
@@ -2153,6 +2177,10 @@ class CardCollect(winter.WinterActions, TradeUpActions, commands.Cog):
                 cards.append(found)
 
         async with self._get_claim_lock(ctx.guild.id):
+            pool = await self.config.guild(ctx.guild).pool()
+            if any(not pool.get(str(card.card_id)) or pool[str(card.card_id)].get(deletion.PENDING) for card in cards):
+                await ctx.send("A card is no longer in the pool. Nothing was granted.")
+                return
             state = await self._member_state(member)
             sell_prices = await self.config.guild(ctx.guild).sell_prices()
             rows, skipped, set_lines = [], [], []
@@ -2746,7 +2774,10 @@ class CardCollect(winter.WinterActions, TradeUpActions, commands.Cog):
                 added.append(entry)
             for link in links or []:
                 data = guild_data["pool"].get(str(link["card_id"]))
-                if data is not None and data.get("anilist_id") is None and link.get("anilist_id") is not None:
+                if (
+                    data is not None and not data.get(deletion.PENDING)
+                    and data.get("anilist_id") is None and link.get("anilist_id") is not None
+                ):
                     data["anilist_id"] = link["anilist_id"]
                     if not data.get("series_alt") and link.get("series_alt"):
                         data["series_alt"] = link["series_alt"]
@@ -2761,7 +2792,7 @@ class CardCollect(winter.WinterActions, TradeUpActions, commands.Cog):
             raise ValueError(f"Rarity must be one of: {', '.join(TIERS)}.")
         async with self.config.guild(guild).pool() as pool:
             entry = pool.get(str(card_id))
-            if entry is None:
+            if entry is None or entry.get(deletion.PENDING):
                 raise KeyError(card_id)
             entry["rarity"] = tier
         return await self._card_by_id(guild, card_id)
@@ -2772,7 +2803,7 @@ class CardCollect(winter.WinterActions, TradeUpActions, commands.Cog):
         KeyError if the card isn't in the pool."""
         async with self.config.guild(guild).pool() as pool:
             entry = pool.get(str(card_id))
-            if entry is None:
+            if entry is None or entry.get(deletion.PENDING):
                 raise KeyError(card_id)
             if Card.from_dict(card_id, entry).season_ended(engine.today_str(ACTIVITY_TIMEZONE)):
                 raise PanelError("This card retired when the season ended.")
@@ -2903,13 +2934,14 @@ class CardCollect(winter.WinterActions, TradeUpActions, commands.Cog):
         """Swap one pool card's art (the Replace art button on `.card info`).
         Same effect as `.card setimage`. KeyError if the card is gone,
         ValueError if the bytes aren't an image."""
-        card = await self._card_by_id(guild, card_id)
-        if card is None:
-            raise KeyError(card_id)
-        if not imagegen.valid_art(image_bytes):
-            raise ValueError("not an image")
-        storage.save_card_image(self.data_path, guild.id, card_id, image_bytes)
-        return card
+        async with self._get_claim_lock(guild.id):
+            card = await self._card_by_id(guild, card_id)
+            if card is None:
+                raise KeyError(card_id)
+            if not imagegen.valid_art(image_bytes):
+                raise ValueError("not an image")
+            storage.save_card_image(self.data_path, guild.id, card_id, image_bytes)
+            return card
 
     async def commit_series(self, guild: discord.Guild, preview: SeriesPreview, limit: int) -> discord.Embed:
         """Do the import the admin confirmed: the top `limit` characters, with

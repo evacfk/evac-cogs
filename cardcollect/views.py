@@ -1177,7 +1177,10 @@ class FindView(_InvokerView):
         if self.card is not None:  # pick up the card's latest rarity / retired state
             self._grid_cache.clear()  # its art or rarity may have changed
             fresh = await self.cog._card_by_id(self.member.guild, self.card.card_id)
-            if fresh is not None:
+            if fresh is None:
+                self.cards = [card for card in self.cards if card.card_id != self.card.card_id]
+                self.card = None
+            else:
                 self.card = fresh
         payload = await self.render()
         if interaction.response.is_done():

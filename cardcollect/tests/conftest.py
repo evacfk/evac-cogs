@@ -151,6 +151,9 @@ class FakeConfig:
     def member(self, member_obj):
         return self.member_from_ids(member_obj.guild.id, member_obj.id)
 
+    async def all_guilds(self):
+        return {gid: await self.guild_from_id(gid).all() for gid in self._guild_data}
+
     async def all_members(self, guild_obj):
         result = {}
         for (gid, mid), store in self._member_data.items():

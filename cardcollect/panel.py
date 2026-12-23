@@ -8,6 +8,7 @@ from .settings_panel import Field, ItemAction, PanelError, Pick, Spec
 
 INTRO = ("Pick a setting. Changes save as soon as you choose. Pool tools (`.card addcard`, `importseries`) stay "
          "commands; open any card with `.card find` to change its rarity, swap its art or retire it. "
+         "Staff can run `.card find` without a search to review and delete cards in batches. "
          "Members who aren't admins see a read-only summary.")
 
 

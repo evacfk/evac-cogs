@@ -51,9 +51,10 @@ def card_image_exists(base_data_path: Path, guild_id: int, card_id: int) -> bool
 
 def read_card_image(base_data_path: Path, guild_id: int, card_id: int) -> Optional[bytes]:
     path = card_image_path(base_data_path, guild_id, card_id)
-    if not path.exists():
+    try:
+        return path.read_bytes()
+    except FileNotFoundError:
         return None
-    return path.read_bytes()
 
 
 # --- rendered animations --------------------------------------------------------
