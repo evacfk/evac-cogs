@@ -279,3 +279,72 @@ async def test_duplicate_groups_over_twenty_span_pages_without_mixing(cog):
     assert [int(option.value) for option in view.select.options] == [21]
     await view.next_page.callback(AdminInteraction(admin, guild, message))
     assert [int(option.value) for option in view.select.options] == [22, 23]
+
+
+async def run_duplicate_preview(cog, guild, staff, channel):
+    ctx = FakeCtx(staff, guild, channel)
+    await cog.card.commands["duplicates"].callback(cog, ctx)
+    return ctx.sent[-1]
+
+
+async def run_duplicate_confirm(cog, guild, staff, channel, code):
+    ctx = FakeCtx(staff, guild, channel)
+    command = cog.card.commands["duplicates"].commands["confirm"]
+    await command.callback(cog, ctx, code)
+    return ctx.sent[-1].content
+
+
+def preview_code(message):
+    import re
+
+    return re.search(r"`\.card duplicates confirm ([a-f0-9]+)`", message.content)[1]
+
+
+@pytest.mark.asyncio
+async def test_unowned_duplicate_command_previews_and_confirms_more_than_twenty_five(cog):
+    from cardcollect.models import Card
+
+    guild, admin, member, channel, _, _ = await setup_card(cog, 820)
+    cards = [Card(cid, "Batch", "Series", "common", "") for cid in range(1, 30)]
+    cards.extend([
+        Card(30, "Other duplicate", "Series", "common", ""),
+        Card(31, "Other duplicate", "Series", "common", ""),
+        Card(32, "Unique", "Series", "common", ""),
+        Card(33, "Wanted duplicate", "Series", "common", ""),
+        Card(34, "Wanted duplicate", "Series", "common", ""),
+    ])
+    await cog.config.guild(guild).pool.set({str(card.card_id): card.to_dict() for card in cards})
+    await cog._save_member_state(member, MemberState(collection=[30], wishlist=[33]))
+
+    denied = await run_duplicate_preview(cog, guild, member, channel)
+    assert "permission" in denied.content
+    message = await run_duplicate_preview(cog, guild, admin, channel)
+    code = preview_code(message)
+    assert "30" in message.content
+    report = message.files[0].fp.getvalue().decode()
+    assert "KEEP\t#29\tBatch" in report
+    assert "KEEP\t#30\tOther duplicate" in report
+    assert "KEEP\t#33\tWanted duplicate" in report
+    assert "DELETE\t#31\tOther duplicate" in report
+    assert len(await cog._pool_cards(guild)) == 34
+
+    assert "Deleted 30" in await run_duplicate_confirm(cog, guild, admin, channel, code)
+    assert {card.card_id for card in await cog._pool_cards(guild)} == {29, 30, 32, 33}
+    assert await state_of(cog, guild, member) == MemberState(collection=[30], wishlist=[33])
+    assert "No valid" in await run_duplicate_confirm(cog, guild, admin, channel, code)
+
+
+@pytest.mark.asyncio
+async def test_unowned_duplicate_command_requires_a_new_plan_if_a_card_gains_an_owner(cog):
+    guild, admin, member, channel, _, _ = await setup_card(cog, 821)
+    first, = await add_cards(cog, guild, admin, channel, ["Version"])
+    second, = await add_cards(cog, guild, admin, channel, ["Version"])
+    message = await run_duplicate_preview(cog, guild, admin, channel)
+    code = preview_code(message)
+    await cog._save_member_state(member, MemberState(collection=[first]))
+
+    result = await run_duplicate_confirm(cog, guild, admin, channel, code)
+    assert "changed" in result
+    assert await cog._card_by_id(guild, first) is not None
+    assert await cog._card_by_id(guild, second) is not None
+    assert (await state_of(cog, guild, member)).collection == [first]

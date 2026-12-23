@@ -6,7 +6,7 @@ from dataclasses import dataclass
 
 import discord
 
-from . import engine, storage
+from . import curation, engine, storage
 from .constants import ACTIVITY_TIMEZONE
 from .models import Card
 from .settings_panel import PanelError
@@ -33,6 +33,32 @@ class Preview:
     @property
     def impacts(self):
         return (impact for entries in self.members.values() for impact in entries)
+
+
+@dataclass(frozen=True)
+class DuplicateGroup:
+    keep: tuple[Card, ...]
+    remove: tuple[Card, ...]
+
+
+@dataclass(frozen=True)
+class DuplicatePlan:
+    groups: tuple[DuplicateGroup, ...]
+
+    @property
+    def cards(self):
+        return tuple(card for group in self.groups for card in group.remove)
+
+    def report(self):
+        lines = ["Action\tCard ID\tCharacter\tSeries\tRarity"]
+        for group in self.groups:
+            for action, cards in (("KEEP", group.keep), ("DELETE", group.remove)):
+                for card in cards:
+                    name = " ".join(card.name.split())
+                    series = " ".join(card.display_series.split())
+                    lines.append(f"{action}\t#{card.card_id}\t{name}\t{series}\t{card.rarity}")
+            lines.append("")
+        return "\n".join(lines)
 
 
 async def can_delete(cog, member):
@@ -95,6 +121,33 @@ async def preview(cog, guild, member, card_ids):
         return await _preview(cog, guild, pool, card_ids)
 
 
+async def _unowned_duplicate_plan(cog, guild, pool):
+    today = engine.today_str(ACTIVITY_TIMEZONE)
+    cards = [cog._pool_card(int(cid), entry, today) for cid, entry in pool.items() if not entry.get(PENDING)]
+    owned, flagged = await pool_usage(cog, guild)
+    groups = []
+    for group in curation.duplicate_groups(cards):
+        group.sort(key=lambda card: card.card_id)
+        keep_ids = {card.card_id for card in group if owned[card.card_id] or card.card_id in flagged}
+        if not keep_ids:
+            # The old imports are the cleanup target. Prefer the newest card
+            # still in circulation when nobody owns or has flagged a version.
+            keep_ids.add(min(group, key=lambda card: (card.retired, -card.card_id)).card_id)
+        keep = tuple(card for card in group if card.card_id in keep_ids)
+        remove = tuple(card for card in group if card.card_id not in keep_ids)
+        if remove:
+            groups.append(DuplicateGroup(keep, remove))
+    return DuplicatePlan(tuple(sorted(groups, key=lambda group: group.remove[0].card_id)))
+
+
+async def preview_unowned_duplicates(cog, guild, member):
+    async with cog._get_claim_lock(guild.id):
+        if not await can_delete(cog, member):
+            raise PanelError("You don't have permission to delete cards.")
+        pool = await cog.config.guild(guild).pool()
+        return await _unowned_duplicate_plan(cog, guild, pool)
+
+
 async def confirm(cog, guild, member, expected):
     card_ids = {card.card_id for card in expected.cards}
     conf = cog.config.guild(guild)
@@ -104,9 +157,14 @@ async def confirm(cog, guild, member, expected):
         # Imports and season launches write the whole guild group. Share their
         # lock and commit only the pool field to avoid overwriting other settings.
         async with conf.all(), conf.pool() as pool:
-            current = await _preview(cog, guild, pool, card_ids)
-            if current != expected:
-                raise PanelError("These cards or their member records changed. Review your selection again.")
+            if isinstance(expected, DuplicatePlan):
+                current = await _unowned_duplicate_plan(cog, guild, pool)
+                if current != expected:
+                    raise PanelError("The duplicate cleanup plan changed. Run the preview again.")
+            else:
+                current = await _preview(cog, guild, pool, card_ids)
+                if current != expected:
+                    raise PanelError("These cards or their member records changed. Review your selection again.")
             cog._pending_deletion_guilds.add(guild.id)
             for cid in card_ids:
                 pool[str(cid)] = {PENDING: True}

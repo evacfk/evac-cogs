@@ -11,7 +11,7 @@ Use it to answer "does a cog already cover this?" and "what depends on this cog?
 - **afterdark** 1.9.1: Gated Rabbit Hole access: permanent rabbit button + invitations, interest opt-ins, inactivity cleanup, exclude list.
 - **blackjacktable** 1.2.0: Multiplayer blackjack table (.wonderjack)
 - **bumpreward** 1.1.0: Currency rewards, streaks, auto reminders and a daily board for Disboard bumps.
-- **cardcollect** 2.33.0: Ambient anime-character card collecting: pick the card you want from each drop and the draw decides.
+- **cardcollect** 2.34.0: Ambient anime-character card collecting: pick the card you want from each drop and the draw decides.
 - **celebrations** 1.2.1: Birthdays (hoisted role, wondercoin gift, posts), join-anniversary shout-outs and year club roles.
 - **characterbuild** 2.5.1: A ten-trait draft powered by your card collection
 - **dailyquests** 1.4.1: Daily quests with streak badges, XP and weekly prizes
@@ -60,9 +60,9 @@ Needs: no extra pip packages · Config scopes: guild, member
 Data: Stores per-member bump counts, streak and last bump date.
 
 ### cardcollect
-v2.33.0 · CardCollect · 9860 lines · 422 tests
+v2.34.0 · CardCollect · 9976 lines · 424 tests
 Commands:
-- `.card|cards`: addcard, daily, diagnostics, find, give, grant, importseries, leaderboard, sell, settings, showcase{add, remove}, trade
+- `.card|cards`: addcard, daily, diagnostics, duplicates{confirm}, find, give, grant, importseries, leaderboard, sell, settings, showcase{add, remove}, trade
 Links: calls characterbuild; called by characterbuild, dailyquests, duel, minigamehub, wonderland
 Needs: Pillow · Config scopes: guild, member
 Data: This cog stores, per member, their card collection, showcase cards, wishlist, completed series sets, pending sell tokens and daily-pull streak.

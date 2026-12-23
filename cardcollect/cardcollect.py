@@ -23,6 +23,7 @@ import json
 import logging
 import random
 import re
+import secrets
 import time
 from collections import Counter
 from datetime import datetime
@@ -187,6 +188,7 @@ class CardCollect(winter.WinterActions, TradeUpActions, commands.Cog):
         self._pack_views = WeakSet()
         self._collection_views = WeakSet()
         self._pending_deletion_guilds: set[int] = set()
+        self._duplicate_previews: dict[tuple[int, int, int], tuple[float, str, deletion.DuplicatePlan]] = {}
         # AniList's public API rate-limits aggressively; without this, two imports or searches fired close
         # together multiply the request rate against the same limit and trip 429s. This lock is process-wide
         # (not per-guild) since it's AniList's own global limit being protected, not anything guild-scoped.
@@ -1429,6 +1431,61 @@ class CardCollect(winter.WinterActions, TradeUpActions, commands.Cog):
         await self._bump_stats(ctx.guild, find_searches=1)
         view = views.FindView(self, ctx.author, query.strip())
         await view.start(ctx)
+
+    @card.group(name="duplicates", invoke_without_command=True)
+    @commands.guild_only()
+    async def card_duplicates(self, ctx: commands.Context):
+        """Staff only. Preview all zero-owned duplicate cards eligible for bulk deletion."""
+        try:
+            plan = await deletion.preview_unowned_duplicates(self, ctx.guild, ctx.author)
+        except PanelError as exc:
+            await ctx.send(str(exc))
+            return
+
+        now = time.monotonic()
+        self._duplicate_previews = {key: pending for key, pending in self._duplicate_previews.items() if pending[0] > now}
+        key = (ctx.guild.id, ctx.channel.id, ctx.author.id)
+        self._duplicate_previews.pop(key, None)
+        count = len(plan.cards)
+        if not count:
+            await ctx.send("No zero-owned duplicates are eligible for deletion.")
+            return
+
+        code = secrets.token_hex(4)
+        self._duplicate_previews[key] = (now + 300, code, plan)
+        prefix = getattr(ctx, "clean_prefix", ".")
+        report = discord.File(io.BytesIO(plan.report().encode()), filename="duplicate-card-cleanup.txt")
+        await ctx.send(
+            f"Preview: **{count}** zero-owned duplicate card{'s' if count != 1 else ''} can be deleted. "
+            "Owned, wishlisted, showcased and upgraded versions stay. If there are none, the newest active "
+            "version stays, or the newest retired version if the whole group is retired.\n"
+            f"Review the attached list, then run `{prefix}card duplicates confirm {code}` here within 5 minutes "
+            "to delete these cards permanently.",
+            file=report,
+        )
+
+    @card_duplicates.command(name="confirm")
+    @commands.guild_only()
+    async def card_duplicates_confirm(self, ctx: commands.Context, code: str):
+        """Confirm the exact bulk deletion preview you generated in this channel."""
+        key = (ctx.guild.id, ctx.channel.id, ctx.author.id)
+        pending = self._duplicate_previews.get(key)
+        if pending is None or pending[0] <= time.monotonic() or pending[1] != code.casefold():
+            prefix = getattr(ctx, "clean_prefix", ".")
+            await ctx.send(f"No valid preview for that code. Run `{prefix}card duplicates` first.")
+            return
+        del self._duplicate_previews[key]
+        plan = pending[2]
+        try:
+            done = await deletion.confirm(self, ctx.guild, ctx.author, plan)
+        except PanelError as exc:
+            await ctx.send(str(exc))
+            return
+        count = len(plan.cards)
+        reply = f"Deleted {count} zero-owned duplicate card{'s' if count != 1 else ''} from the pool."
+        if not done:
+            reply += " Some cleanup is pending and will retry automatically."
+        await ctx.send(reply)
 
     async def pool_grid_png(self, guild: discord.Guild, cards: List[Card], owned_ids) -> bytes:
         """The picture view of a page of `.card find` results: a numbered grid of the cards' art, as PNG bytes."""
