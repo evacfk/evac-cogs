@@ -50,6 +50,7 @@ PAGES = (
     Page("start", "🌱", "Start here", "New here? Do these first. Nothing is required.", (
         Entry(".birthday set <date>", "add your birthday", requires=("birthday set",)),
         Entry("Daily Cards", "a free card, once a day: tap the Daily Cards button in #wondercasino", requires=("card daily",)),
+        Entry("/daily", "privately check what you still have left to do today", requires=("/daily",)),
         Entry(".wld search <word>", "find any command by what it does"),
     ), body="**1.** Introduce yourself in {#intro}\n**2.** Pick your roles in {#role-select}\n**3.** Say hi in {#cuddle}\n\n"
             "**Your daily loop** (buttons in {#wondercasino}, new every midnight Pacific)\n"

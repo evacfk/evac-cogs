@@ -11,6 +11,7 @@ import logging
 from typing import Literal, Optional
 
 import discord
+from discord import app_commands
 from redbot.core import Config, commands
 
 from . import embeds, engine
@@ -191,6 +192,9 @@ class Wonderland(PlayMixin, EconomyMixin, LedgerMixin, RoomPermsMixin, commands.
     # ------------------------------------------------------------------ helpers
 
     def _exists(self, name: str) -> bool:
+        if name == "/daily":
+            tree = getattr(self.bot, "tree", None)
+            return tree is not None and tree.get_command("daily") is not None
         if name == "@play":        # a feature switch, not a command: the Play card is on
             return self._play_live
         if name.startswith("@"):   # likewise "@quests" = daily quests are on
@@ -295,6 +299,11 @@ class Wonderland(PlayMixin, EconomyMixin, LedgerMixin, RoomPermsMixin, commands.
         await self._deliver(ctx, self._guide_maker(ctx, key))
 
     # ------------------------------------------------------------------ commands
+
+    @app_commands.command(name="daily", description="See what you still have left to do today.")
+    @app_commands.guild_only()
+    async def daily(self, interaction: discord.Interaction):
+        await self._play_your_day(interaction)
 
     @commands.hybrid_group(name="wonderland", aliases=["wld"], fallback="menu", invoke_without_command=True)
     @commands.guild_only()

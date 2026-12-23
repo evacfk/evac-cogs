@@ -47,6 +47,12 @@ if _commands is not None and not hasattr(_commands, "hybrid_group"):
                 setattr(_commands.BucketType, _attr, _val)
 
 _discord = sys.modules.get("discord")
+if _discord is not None and not hasattr(_discord, "app_commands"):
+    _discord.app_commands = types.SimpleNamespace(
+        command=lambda **kw: lambda func: func,
+        guild_only=lambda: lambda func: func,
+    )
+
 if _discord is not None and not hasattr(_discord.ui, "Select"):
     class _Select:
         """Mirrors the real Select closely enough that tests can drive it: `view` and `values`

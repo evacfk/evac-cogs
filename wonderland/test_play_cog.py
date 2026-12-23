@@ -268,6 +268,33 @@ async def test_changing_the_times_saves_them_without_posting(w):
 
 # ------------------------------------------------------------------ taps
 
+async def test_daily_opens_the_members_private_checklist_without_a_play_card(w):
+    from wonderland.guide import Wonderland
+
+    command, = [command for command in Wonderland.__cog_app_commands__ if command.name == "daily"]
+    assert command.guild_only
+    assert not (await w.cog._play_conf(w.guild))["enabled"]
+    seen = []
+
+    async def status(member):
+        seen.append(member)
+        return [{"key": "payday", "done": False, "channel": None}]
+
+    w.quests.day_status = status
+    click = Click(w.guild, OTHER)
+    await command.callback(w.cog, click)
+
+    assert seen == [click.user]
+    assert click.sent[0].title == "☀️ Your day"
+    assert "**Payday** · ready" in click.sent[0].description
+    assert not await w.cog.config.guild(w.guild).play_taps()
+
+    del w.cogs["DailyQuests"]
+    unavailable = Click(w.guild, OTHER)
+    await command.callback(w.cog, unavailable)
+    assert unavailable.sent == ["Your daily checklist is unavailable right now."]
+
+
 async def test_each_button_reaches_its_feature_and_is_counted(w):
     for key in ("day", "quests", "cards", "payday"):
         click = Click(w.guild, GUIDE if key == "day" else CUDDLE)

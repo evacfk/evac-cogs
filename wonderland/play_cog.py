@@ -361,6 +361,9 @@ class PlayMixin:
             await interaction.response.send_message(note, ephemeral=True)
 
     async def _play_your_day(self, interaction: discord.Interaction) -> None:
+        if not hasattr(self.bot.get_cog("DailyQuests"), "day_status"):
+            await interaction.response.send_message("Your daily checklist is unavailable right now.", ephemeral=True)
+            return
         await interaction.response.defer(ephemeral=True, thinking=True)
         embed, view = await self._play_day_parts(interaction.user)
         await interaction.followup.send(embed=embed, ephemeral=True, **({"view": view} if view is not None else {}))
