@@ -19,7 +19,7 @@ from .settings_panel import PanelError, open_panel
 
 log = logging.getLogger("red.evac-cogs.gamble")
 
-COG_VERSION = "1.12.2"
+COG_VERSION = "1.12.3"
 DUEL_COUNT_GAP = 30                 # seconds between hub edits that only change the duel "waiting" number
 
 # The pixel canvas (canvas_*.py) is built into this cog: no commands of its own. Members open it from the

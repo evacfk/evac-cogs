@@ -16,7 +16,7 @@ Use it to answer "does a cog already cover this?" and "what depends on this cog?
 - **characterbuild** 2.5.1: A ten-trait draft powered by your card collection
 - **dailyquests** 1.4.1: Daily quests with streak badges, XP and weekly prizes
 - **duel** 2.2.0: 1v1 best-of-3 wagered duels with moves, side bets and a ladder
-- **gamble** 1.12.2: Per-user gambling threads plus the Wondercasino hub menu.
+- **gamble** 1.12.3: Per-user gambling threads plus the Wondercasino hub menu.
 - **hungergames** 1.8.0: A weekly Hunger Games: Reaping, training challenges, live arena broadcasts and Wondercoin sponsorship.
 - **lumi** 1.4.1: Lumi in voice for Wonderland.
 - **lurker** 2.7.0: Auto-hide inactive members behind a Lurker role.
@@ -103,7 +103,7 @@ Needs: no extra pip packages · Config scopes: guild, member
 Data: Stores duel statistics, ratings, cooldowns and participation IDs.
 
 ### gamble
-v1.12.2 · GambleThreads · 3984 lines · 168 tests
+v1.12.3 · GambleThreads · 3984 lines · 168 tests
 Commands:
 - `.gamblehub`: addgame, addmodalgame, banners, canvas, listgames, lockdown, notifyrecipient, removegame, setup
 - `.gambleset`: settings, version

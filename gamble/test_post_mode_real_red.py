@@ -249,7 +249,7 @@ async def test_real_daily_cards_posts_the_pull_and_private_pack_offer(world, mon
             assert channel_id == REPLY_ID and "pulled **Example**" in content
             assert ("file" in post_kwargs) is (art_problem is None)
         assert "streak" in text
-        assert kwargs["view"].button.label == "Regular Pack · 50,000"
+        assert kwargs["view"].button.label == "Regular Pack · 10,000"
         assert kwargs["view"].winter_button.label == "Winter Pack · 100,000"
 
         second_click = Click(guild, member, hub_message)
