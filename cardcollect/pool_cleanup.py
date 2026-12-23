@@ -8,11 +8,18 @@ from collections import Counter, defaultdict
 import discord
 
 from . import deletion, embeds
+from .constants import TIERS
 from .settings_panel import PanelError
 from .views import _InvokerView, _clip
 
 log = logging.getLogger("red.evac-cogs.cardcollect")
-PAGE_SIZE = 12
+PAGE_SIZE = 20
+SORT_LABELS = {
+    "oldest": "Oldest first",
+    "owned": "Least owned first",
+    "common": "Rarity · Common first",
+    "legendary": "Rarity · Legendary first",
+}
 USAGE_LABELS = ("Wishlist", "Showcase", "Holo", "Prismatic")
 
 
@@ -30,6 +37,10 @@ class PoolCleanupView(_InvokerView):
         self.cog = cog
         self.guild = member.guild
         self.cards = []
+        self.owned_copies = Counter()
+        self.hide_flagged = False
+        self.hidden_count = 0
+        self.order = "oldest"
         self.selected = set()
         self.page = 0
         self.select = None
@@ -41,10 +52,24 @@ class PoolCleanupView(_InvokerView):
         self.message = await send(view=self, **await self.render())
 
     async def reload_pool(self):
-        self.cards = sorted(await self.cog._pool_cards(self.guild), key=lambda card: card.card_id)
+        cards = await self.cog._pool_cards(self.guild)
+        self.owned_copies, flagged = await deletion.pool_usage(self.cog, self.guild)
+        self.cards = sorted(
+            (card for card in cards if not self.hide_flagged or card.card_id not in flagged),
+            key=self._sort_key,
+        )
+        self.hidden_count = len(cards) - len(self.cards)
         self.selected.intersection_update(card.card_id for card in self.cards)
         self.page = min(self.page, self.page_count - 1)
         self._grid = None
+
+    def _sort_key(self, card):
+        if self.order == "owned":
+            return self.owned_copies[card.card_id], card.card_id
+        if self.order in ("common", "legendary"):
+            rarity = TIERS.index(card.rarity)
+            return (rarity if self.order == "common" else -rarity), card.card_id
+        return 0, card.card_id
 
     @property
     def page_count(self):
@@ -53,18 +78,27 @@ class PoolCleanupView(_InvokerView):
     async def render(self, *, edit=False):
         start = self.page * PAGE_SIZE
         cards = self.cards[start : start + PAGE_SIZE]
-        embed = discord.Embed(title="Card pool · oldest first", color=embeds.EMBED_COLOR)
+        embed = discord.Embed(title=f"Card pool · {SORT_LABELS[self.order]}", color=embeds.EMBED_COLOR)
+        self.sort_menu.options = [
+            discord.SelectOption(label=label, value=order, default=order == self.order)
+            for order, label in SORT_LABELS.items()
+        ]
+        self.toggle_flagged.label = "Show flagged cards" if self.hide_flagged else "Hide flagged cards"
         if self.select is not None:
             self.remove_item(self.select)
             self.select = None
         self.prev_page.disabled = self.page == 0
         self.next_page.disabled = self.page + 1 == self.page_count
         self.review.disabled = not self.selected
-        embed.set_footer(text=f"Page {self.page + 1}/{self.page_count} · {len(self.selected)}/{deletion.BATCH_LIMIT} selected")
+        footer = f"Page {self.page + 1}/{self.page_count} · {len(self.selected)}/{deletion.BATCH_LIMIT} selected"
+        if self.hide_flagged:
+            footer += f" · {self.hidden_count} hidden (wishlisted, showcased, or upgraded)"
+        embed.set_footer(text=footer)
         file = None
         if cards:
             lines = [
                 f"`{position:>2}` {'☑' if card.card_id in self.selected else '☐'} {_label(card)}"
+                f" · {self.owned_copies[card.card_id]} owned"
                 for position, card in enumerate(cards, 1)
             ]
             embed.description = "\n".join(lines)
@@ -73,7 +107,8 @@ class PoolCleanupView(_InvokerView):
                 discord.SelectOption(
                     label=_clip(f"{position}. {card.name} (#{card.card_id})", 100),
                     value=str(card.card_id),
-                    description=_clip(card.display_series or card.rarity.title(), 100),
+                    description=f"{self.owned_copies[card.card_id]} owned · "
+                    f"{_clip(card.display_series or card.rarity.title(), 70)}",
                     default=card.card_id in self.selected,
                 )
                 for position, card in enumerate(cards, 1)
@@ -83,9 +118,13 @@ class PoolCleanupView(_InvokerView):
             )
 
             async def select_cards(interaction):
+                checked = {int(cid) for cid in select.values}
                 await interaction.response.defer()
                 async with self.lock:
-                    selected = (self.selected - shown) | {int(cid) for cid in select.values}
+                    if select is not self.select:
+                        await interaction.followup.send("The page changed. Select cards on the current page.", ephemeral=True)
+                        return
+                    selected = (self.selected - shown) | checked
                     if len(selected) > deletion.BATCH_LIMIT:
                         await interaction.followup.send(
                             f"Select up to {deletion.BATCH_LIMIT} cards per batch.", ephemeral=True,
@@ -103,7 +142,9 @@ class PoolCleanupView(_InvokerView):
             file = discord.File(io.BytesIO(self._grid[1]), filename="pool.png")
             embed.set_image(url="attachment://pool.png")
         else:
-            embed.description = "The card pool is empty."
+            embed.description = (
+                "Every card is wishlisted, showcased, or upgraded." if self.hidden_count else "The card pool is empty."
+            )
         if edit:
             return {"embed": embed, "attachments": [file] if file else []}
         return {"embed": embed, **({"file": file} if file else {})}
@@ -121,6 +162,25 @@ class PoolCleanupView(_InvokerView):
     @discord.ui.button(label="Next", style=discord.ButtonStyle.secondary, row=1)
     async def next_page(self, interaction: discord.Interaction, button: discord.ui.Button):
         await self._turn(interaction, 1)
+
+    @discord.ui.button(label="Hide flagged cards", style=discord.ButtonStyle.secondary, row=1)
+    async def toggle_flagged(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await interaction.response.defer()
+        async with self.lock:
+            self.hide_flagged = not self.hide_flagged
+            self.page = 0
+            await self.reload_pool()
+            await interaction.edit_original_response(view=self, **await self.render(edit=True))
+
+    @discord.ui.select(placeholder="Sort cards…", row=2)
+    async def sort_menu(self, interaction: discord.Interaction, select: discord.ui.Select):
+        order = select.values[0]
+        await interaction.response.defer()
+        async with self.lock:
+            self.order = order
+            self.page = 0
+            await self.reload_pool()
+            await interaction.edit_original_response(view=self, **await self.render(edit=True))
 
     @discord.ui.button(label="Review deletion", style=discord.ButtonStyle.danger, row=1)
     async def review(self, interaction: discord.Interaction, button: discord.ui.Button):

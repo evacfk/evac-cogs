@@ -42,13 +42,29 @@ async def can_delete(cog, member):
     return bool(is_mod is not None and await is_mod(member))
 
 
-def _member_impact(data, card_ids):
+def _member_references(data):
     copies = Counter(data.get("collection", ()))
     wishes = set(data.get("wishlist", ()))
     showcase = set(data.get("showcase_card_ids") or ())
     if data.get("favorite_card_id") is not None:
         showcase.add(data["favorite_card_id"])
     finishes = {int(cid): level for cid, level in (data.get("finishes") or {}).items() if level}
+    return copies, wishes, showcase, finishes
+
+
+async def pool_usage(cog, guild):
+    """Snapshot of owned copies and cards with a wishlist, showcase, or finish."""
+    owned = Counter()
+    flagged = set()
+    for data in (await cog.config.all_members(guild)).values():
+        copies, wishes, showcase, finishes = _member_references(data)
+        owned.update(copies)
+        flagged.update(wishes, showcase, finishes)
+    return owned, flagged
+
+
+def _member_impact(data, card_ids):
+    copies, wishes, showcase, finishes = _member_references(data)
     affected = card_ids & (copies.keys() | wishes | showcase | finishes.keys())
     return tuple(
         MemberImpact(cid, copies[cid], cid in wishes, cid in showcase, finishes.get(cid, 0))

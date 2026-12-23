@@ -126,10 +126,11 @@ async def test_delete_recovers_after_a_cleanup_failure(cog, monkeypatch):
 @pytest.mark.asyncio
 async def test_select_many_across_pages_and_delete_only_those_cards(cog):
     guild, admin, member, channel, cid, other = await setup_card(cog, 814)
-    extra = await add_cards(cog, guild, admin, channel, [f"Import {n}" for n in range(12)])
+    extra = await add_cards(cog, guild, admin, channel, [f"Import {n}" for n in range(20)])
     message = await open_cleanup(cog, guild, admin, channel)
     view = message.view
     select = view.select
+    assert len(select.options) == 20
     assert [int(option.value) for option in select.options][:2] == [cid, other]
     select._values = [str(cid), str(extra[0])]
     await select.callback(AdminInteraction(admin, guild, message))
@@ -170,3 +171,54 @@ async def test_review_flags_wishlist_showcase_and_both_finishes_and_can_keep_the
     fresh_prompt = inter.followups[-1][1]["view"]
     await fresh_prompt.confirm.callback(AdminInteraction(admin, guild))
     assert {card.card_id for card in await cog._pool_cards(guild)} == {cid, wanted, prismatic}
+
+
+@pytest.mark.asyncio
+async def test_browse_hides_wishlists_showcases_and_upgrades_without_hiding_ordinary_copies(cog):
+    guild, admin, member, channel, wanted, ordinary = await setup_card(cog, 816)
+    showcased, holo, prismatic, legacy = await add_cards(
+        cog, guild, admin, channel, ["Showcased", "Holo", "Prismatic", "Legacy showcase"],
+    )
+    await cog._save_member_state(
+        member, MemberState(collection=[ordinary, showcased, holo, prismatic], wishlist=[wanted],
+                            showcase_card_ids=[showcased], finishes={holo: 1, prismatic: 2}),
+    )
+    await cog.config.member_from_ids(guild.id, 123).all.set({"collection": [legacy], "favorite_card_id": legacy})
+    message = await open_cleanup(cog, guild, admin, channel)
+    view = message.view
+    old_select = view.select
+    old_select._values = [str(wanted), str(ordinary)]
+    await old_select.callback(AdminInteraction(admin, guild, message))
+    await view.toggle_flagged.callback(AdminInteraction(admin, guild, message))
+    assert [option.value for option in view.select.options] == [str(ordinary)]
+    assert view.selected == {ordinary}
+    await old_select.callback(AdminInteraction(admin, guild, message))
+    assert view.selected == {ordinary}
+    await view.toggle_flagged.callback(AdminInteraction(admin, guild, message))
+    assert {int(option.value) for option in view.select.options} == {wanted, ordinary, showcased, holo, prismatic, legacy}
+    assert view.selected == {ordinary}
+
+
+@pytest.mark.asyncio
+async def test_browse_sorts_by_copy_count_and_rarity_and_preserves_selection(cog):
+    guild, admin, member, channel, older, newer = await setup_card(cog, 817)
+    rare_old, rare_new = await add_cards(cog, guild, admin, channel, ["Old Rare", "New Rare"], rarity="rare")
+    legendary, = await add_cards(cog, guild, admin, channel, ["Legendary"], rarity="legendary")
+    await cog._save_member_state(member, MemberState(collection=[older, older, newer, rare_old, legendary]))
+    message = await open_cleanup(cog, guild, admin, channel)
+    view = message.view
+    select = view.select
+    select._values = [str(rare_old)]
+    await select.callback(AdminInteraction(admin, guild, message))
+    for order, expected in (
+        ("owned", [rare_new, newer, rare_old, legendary, older]),
+        ("common", [older, newer, rare_old, rare_new, legendary]),
+        ("legendary", [legendary, rare_old, rare_new, older, newer]),
+        ("oldest", [older, newer, rare_old, rare_new, legendary]),
+    ):
+        view.sort_menu._values = [order]
+        inter = AdminInteraction(admin, guild, message)
+        await view.sort_menu.callback(inter)
+        assert [int(option.value) for option in view.select.options] == expected
+        assert [int(option.value) for option in view.select.options if option.default] == [rare_old]
+        assert "2 owned" in inter.original_edits[-1]["embed"].description
