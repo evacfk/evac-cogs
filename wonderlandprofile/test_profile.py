@@ -303,3 +303,38 @@ def test_xp_bar_label_matches_current_level_progress():
     data = p.level(NS(db=NS(configs={2: conf})), member)
     assert data["Progress"] == pytest.approx(3417 / 6700)
     assert r.xp_label(data) == "3,417 / 6,700 XP · 112,317 total"
+
+
+def test_levelup_banner_uses_rank_and_correct_badge():
+
+    assert e.banner_lines(34, 6) == ("Server Rank #6", "Next badge · Knight at Level 50")
+    assert e.banner_lines(50, 6) == ("Server Rank #6", "Badge unlocked · Knight")
+    assert e.banner_lines(101, None) == (None, None)
+    raw = r.draw_levelup({}, "evac", 34, 6, None, None)
+    assert Image.open(BytesIO(raw)).size == (1080, 390)
+
+
+@pytest.mark.asyncio
+async def test_levelup_event_routes_and_respects_opt_out(monkeypatch):
+    from unittest.mock import AsyncMock
+    from .wonderlandprofile import WonderlandProfile
+
+    target = NS(send=AsyncMock(), permissions_for=lambda member: NS(attach_files=True))
+    guild = NS(id=11, me=NS(), get_channel=lambda key: target if key == 9 else None)
+    member = NS(id=7, bot=False)
+    settings = NS(levelup_channel=AsyncMock(return_value=9))
+    profile = NS(ignore_level_up_notification=True)
+    monkeypatch.setattr(p, "existing", lambda cog, member: (NS(), profile))
+    cog = NS(config=NS(guild=lambda value: settings), bot=NS(get_cog=lambda name: NS()),
+             levelup_banner=AsyncMock(return_value=("evac reached Level 34 · Server Rank #6", None)))
+
+    await WonderlandProfile.on_member_levelup(cog, guild=guild, member=member, new_level=34)
+    cog.levelup_banner.assert_not_awaited()
+    profile.ignore_level_up_notification = False
+    await WonderlandProfile.on_member_levelup(cog, guild=guild, member=member, new_level=34)
+    cog.levelup_banner.assert_awaited_once_with(member, 34)
+    assert target.send.call_args.args == ("evac reached Level 34 · Server Rank #6",)
+    assert target.send.call_args.kwargs["allowed_mentions"].to_dict() == {"parse": []}
+    settings.levelup_channel.return_value = None
+    await WonderlandProfile.on_member_levelup(cog, guild=guild, member=member, new_level=35)
+    assert target.send.await_count == 1

@@ -12,7 +12,7 @@ from redbot.core.data_manager import cog_data_path
 from . import engine,providers,renderer,views
 
 log=logging.getLogger("red.wonderlandprofile")
-COG_VERSION="1.2.1"
+COG_VERSION="1.3.0"
 
 
 class WonderlandProfile(commands.Cog):
@@ -21,7 +21,7 @@ class WonderlandProfile(commands.Cog):
         self.bot=bot
         self.config=Config.get_conf(self,identifier=0x575046313030,force_registration=True)
         self.config.register_member(profile={}, achievements=[])
-        self.config.register_guild(uploads=True,custom_text=True)
+        self.config.register_guild(uploads=True, custom_text=True, levelup_channel=None)
         self.live=weakref.WeakSet()
         self.locks=weakref.WeakValueDictionary()
         self.workers=asyncio.Semaphore(3)
@@ -68,6 +68,34 @@ class WonderlandProfile(commands.Cog):
                 if f.stem not in keep:
                     f.unlink(missing_ok=True)
 
+    async def appearance_art(self, m, style, images, uploads):
+        """Load the avatar and permitted background for either card format."""
+        async def read(asset):
+            try:
+                return await asyncio.wait_for(asset.with_static_format("png").with_size(512).read(),4)
+            except Exception:
+                return None
+        av=await read(m.avatar or m.default_avatar if style.get("global") else m.display_avatar)
+        bg=style.get("background")
+        raw=None
+        if bg=="upload" and uploads:
+            digest=style.get("file","")
+            raw=images.get(digest)
+            if raw is None and len(digest)==64 and digest.isalnum():
+                path=self.folder(m.guild.id,m.id)/(digest+".png")
+                if path.is_file():
+                    raw=await asyncio.to_thread(path.read_bytes)
+        if bg=="banner":
+            try:
+                banner=(await asyncio.wait_for(self.bot.fetch_user(m.id),4)).banner
+                if banner:
+                    raw=await read(banner)
+            except Exception:
+                pass
+        if bg=="random":
+            style["background"]=random.randrange(40)
+        return av, raw
+
     async def card(self,m,style,data,images):
         async with self.workers:
             settings=await self.config.guild(m.guild).all()
@@ -75,30 +103,7 @@ class WonderlandProfile(commands.Cog):
             if not settings["custom_text"]:
                 for key in ("title","bio"):
                     style.pop(key,None)
-            async def read(asset):
-                try:
-                    return await asyncio.wait_for(asset.with_static_format("png").with_size(512).read(),4)
-                except Exception:
-                    return None
-            av=await read(m.avatar or m.default_avatar if style.get("global") else m.display_avatar)
-            bg=style.get("background")
-            raw=None
-            if bg=="upload" and settings["uploads"]:
-                digest=style.get("file","")
-                raw=images.get(digest)
-                if raw is None and len(digest)==64 and digest.isalnum():
-                    path=self.folder(m.guild.id,m.id)/(digest+".png")
-                    if path.is_file():
-                        raw=await asyncio.to_thread(path.read_bytes)
-            if bg=="banner":
-                try:
-                    banner=(await asyncio.wait_for(self.bot.fetch_user(m.id),4)).banner
-                    if banner:
-                        raw=await read(banner)
-                except Exception:
-                    pass
-            if bg=="random":
-                style["background"]=random.randrange(40)
+            av, raw = await self.appearance_art(m, style, images, settings["uploads"])
             pins=[n for n in style.get("pins",data["_owned"][:3]) if n in data["_owned"]]
             if engine.FRAMES.get(style.get("frame")) not in data["_owned"]:
                 style.pop("frame",None)
@@ -150,4 +155,100 @@ class WonderlandProfile(commands.Cog):
     @commands.admin_or_permissions(manage_guild=True)
     async def settings(self,ctx):
         """Manage custom images and text in this server."""
-        await ctx.send("Wonderland Profile settings",view=views.Admin(self,ctx.author.id,await self.config.guild(ctx.guild).all()))
+        state = await self.config.guild(ctx.guild).all()
+        controls = {key: state[key] for key in ("uploads", "custom_text")}
+        await ctx.send("Wonderland Profile settings", view=views.Admin(self, ctx.author.id, controls))
+
+    async def levelup_banner(self, member, level, *, preview=False):
+        state = await self.config.member(member).profile()
+        style = state.get("style", {}).copy()
+        rank = None
+        if "LevelUp" not in state.get("hidden", []):
+            stats = providers.level(self.bot.get_cog("LevelUp"), member)
+            rank = stats.get("Rank")
+        if not preview and "LevelUp" in state.get("hidden", []):
+            return None, None
+
+        name = member.name if style.get("username") else member.display_name
+        rank_line, badge = engine.banner_lines(level, rank)
+        description = f"{name} reached Level {level:,}"
+        description += "".join(f" · {line}" for line in (rank_line, badge) if line)
+        async with self.workers:
+            try:
+                uploads = await self.config.guild(member.guild).uploads()
+                avatar, art = await self.appearance_art(member, style, {}, uploads)
+                raw = await asyncio.to_thread(renderer.draw_levelup, style, name, level, rank, avatar, art)
+            except (OSError, ValueError, discord.HTTPException):
+                log.warning("Could not render a Wonderland level-up banner", exc_info=True)
+                return description, None
+        return description, discord.File(BytesIO(raw), filename="wonderland-level-up.png",
+                                         description=description[:1024])
+
+    @commands.Cog.listener()
+    async def on_member_levelup(self, *, guild, member, new_level, channel=None, message=None):
+        """Consume Vrt-Cogs LevelUp's public level-up event."""
+        if member.bot or not isinstance(new_level, int) or new_level < 1:
+            return
+        channel_id = await self.config.guild(guild).levelup_channel()
+        if channel_id is None:
+            return
+        target = guild.get_channel(channel_id)
+        if target is None:
+            return
+        conf, profile = providers.existing(self.bot.get_cog("LevelUp"), member)
+        if profile is None or getattr(profile, "ignore_level_up_notification", False):
+            return
+        try:
+            description, banner = await self.levelup_banner(member, new_level)
+            if description is None:
+                return
+            mentions = discord.AllowedMentions.none()
+            if banner and target.permissions_for(guild.me).attach_files:
+                await target.send(file=banner, allowed_mentions=mentions)
+            else:
+                if banner:
+                    banner.close()
+                await target.send(discord.utils.escape_markdown(description), allowed_mentions=mentions)
+        except discord.HTTPException:
+            log.warning("Could not post a Wonderland level-up in guild %s", guild.id, exc_info=True)
+
+    @wprofile.group(name="levelups", invoke_without_command=True)
+    @commands.guild_only()
+    @commands.admin_or_permissions(manage_guild=True)
+    async def levelups(self, ctx, destination: discord.TextChannel | str | None = None):
+        """Set the banner channel, use off to disable, or omit it to check."""
+        setting = self.config.guild(ctx.guild).levelup_channel
+        if destination is None:
+            channel_id = await setting()
+            await ctx.send(f"Wonderland level-up banners post in <#{channel_id}>."
+                           if channel_id else "Wonderland level-up banners are off.",
+                           allowed_mentions=discord.AllowedMentions.none())
+            return
+        if isinstance(destination, str):
+            if destination.lower() != "off":
+                raise commands.BadArgument("Mention a text channel or use off.")
+            await setting.clear()
+            await ctx.send("Wonderland level-up banners are off.")
+            return
+        permissions = destination.permissions_for(ctx.me)
+        if not permissions.send_messages or not permissions.attach_files:
+            await ctx.send("Hana needs Send Messages and Attach Files in that channel.")
+            return
+        await setting.set(destination.id)
+        await ctx.send(f"Wonderland level-up banners will post in {destination.mention}.",
+                       allowed_mentions=discord.AllowedMentions.none())
+
+    @levelups.command(name="preview")
+    @commands.guild_only()
+    @commands.admin_or_permissions(manage_guild=True)
+    async def levelup_preview(self, ctx, member: discord.Member | None = None):
+        """Preview a banner in this channel without awarding any XP."""
+        member = member or ctx.author
+        _, profile = providers.existing(self.bot.get_cog("LevelUp"), member)
+        level = getattr(profile, "level", 0) + 1
+        description, banner = await self.levelup_banner(member, level, preview=True)
+        if banner:
+            await ctx.send("Level-up preview. No XP awarded.", file=banner)
+        else:
+            await ctx.send("Level-up preview · " + discord.utils.escape_markdown(description),
+                           allowed_mentions=discord.AllowedMentions.none())

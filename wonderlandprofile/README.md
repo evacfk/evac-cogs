@@ -20,3 +20,9 @@ Providers in providers.py return detached dictionaries. Add a metric to the appr
 The LevelUp adapter reads existing profiles in db.configs and conf.users. It never calls get_conf, get_profile or LevelUp's profile renderer. Test the installed version against one known member with prestige, one without and a new account. Missing integrations should be absent or display a dash. Seasons use the history retained by Puzzle.
 
 Local validation uses the real Red environment in TESTING.md. Keep distribution assets with the cog, including assets/LICENSE.txt for DejaVu fonts.
+
+## Level-up announcements
+
+Use `.wprofile levelups preview [@member]` in a staff channel to preview the next level with current rank. This leaves XP and announcements alone. Use `.wprofile levelups #channel` to choose where the custom announcements go, or `.wprofile levelups off` to disable them. Banners require a LevelUp version that dispatches `member_levelup`. They respect the member's LevelUp notification opt-out and Wonderland LevelUp privacy setting. They do not ping the member.
+
+If the old LevelUp announcement also posts to that channel, remove its fixed notification channel with `.levelset levelchannel` once the new banner is ready. If normal LevelUp announcements are enabled in the source channel, exclude the banner channel using `.levelset ignore notify #channel` if it is not already excluded.

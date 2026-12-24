@@ -206,3 +206,15 @@ def tenure_label(joined, today):
     if years <= 0:
         return "New member"
     return "1 year" if years == 1 else f"{years} years"
+
+
+def banner_lines(level, rank):
+    rank_line = f"Server Rank #{rank:,}" if rank is not None else None
+    for name, rule in RULES.items():
+        if rule.metric != "Level":
+            continue
+        if rule.target == level:
+            return rank_line, f"Badge unlocked · {name}"
+        if rule.target > level:
+            return rank_line, f"Next badge · {name} at Level {rule.target}"
+    return rank_line, None

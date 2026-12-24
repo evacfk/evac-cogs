@@ -271,3 +271,59 @@ def showcase_sheet(cards):
             image.paste(badge, (left+108, 150), badge)
         draw.text((left+150, 397), name[:22], font=font("Bold", 20), fill="white", anchor="mm")
     return pack(image)
+
+
+def draw_levelup(style, name, level, rank, avatar, custom):
+    width, height = 1080, 390
+    av = decode(avatar)
+    look = e.resolve(av, style)
+    accent = look["accent"]
+    background = look["background"]
+    if custom:
+        art = decode(custom)
+    elif background == "gradient":
+        art = ImageOps.colorize(Image.linear_gradient("L"), look.get("top", "#071026"),
+                                look.get("bottom", accent))
+    else:
+        art = scene(background if isinstance(background, int) else e.match(av)[0])
+    backdrop = ImageOps.fit(art.convert("RGB"), (width, height))
+    canvas = Image.blend(backdrop, Image.new("RGB", backdrop.size, "#080f20"), 0.68)
+    draw = ImageDraw.Draw(canvas)
+    draw.rectangle((11, 11, width-12, height-12), outline=accent, width=3)
+    for x in (24, width-25):
+        for y in (24, height-25):
+            draw.regular_polygon((x, y, 12), 4, fill=accent)
+
+    disk_size = 205
+    disk = Image.new("L", (disk_size, disk_size))
+    ImageDraw.Draw(disk).ellipse((0, 0, disk_size-1, disk_size-1), fill=255)
+    draw.ellipse((44, 86, 259, 301), fill=accent)
+    if av:
+        canvas.paste(ImageOps.fit(av.convert("RGB"), disk.size), (49, 91), disk)
+    else:
+        draw.text((151, 195), name[:1], font=font("Royal", 90), fill="#0a1427", anchor="mm")
+
+    def label(y, text, size, color, face="Bold", x=292, max_width=735):
+        face_font = font(face, size)
+        length = draw.textlength(text, font=face_font)
+        if length > max_width:
+            face_font = font(face, max(22, int(size * max_width / length)))
+        if draw.textlength(text, font=face_font) > max_width:
+            while text and draw.textlength(text + "…", font=face_font) > max_width:
+                text = text[:-1]
+            text += "…"
+        draw.text((x, y), text, font=face_font, fill=color, anchor="lm",
+                  stroke_width=1, stroke_fill="#080f20")
+
+    rank_line, badge = e.banner_lines(level, rank)
+    label(66, "W O N D E R L A N D", 24, "#f3f6ff")
+    label(119, name.replace("\n", " ")[:40], 46, "#ffffff", "Royal")
+    label(192, f"Reached Level {level:,}", 64, "#ffffff", "Royal")
+    if rank_line:
+        label(254, rank_line, 32, "#e5edff")
+    if badge:
+        draw.line((292, 288, 1025, 288), fill=accent, width=2)
+        icon = medal(5).resize((42, 42), Image.Resampling.LANCZOS)
+        canvas.paste(icon, (292, 307), icon)
+        label(328, badge, 29, "#f3f6ff", x=349, max_width=675)
+    return pack(canvas)
