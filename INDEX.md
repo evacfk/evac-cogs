@@ -14,14 +14,14 @@ Use it to answer "does a cog already cover this?" and "what depends on this cog?
 - **cardcollect** 2.34.0: Ambient anime-character card collecting: pick the card you want from each drop and the draw decides.
 - **celebrations** 1.2.1: Birthdays (hoisted role, wondercoin gift, posts), join-anniversary shout-outs and year club roles.
 - **characterbuild** 2.5.1: A ten-trait draft powered by your card collection
-- **dailyquests** 1.4.1: Daily quests with streak badges, XP and weekly prizes
+- **dailyquests** 1.4.2: Daily quests with streak badges, XP and weekly prizes
 - **duel** 2.2.0: 1v1 best-of-3 wagered duels with moves, side bets and a ladder
 - **gamble** 1.12.3: Per-user gambling threads plus the Wondercasino hub menu.
 - **hungergames** 1.8.0: A weekly Hunger Games: Reaping, training challenges, live arena broadcasts and Wondercoin sponsorship.
 - **lumi** 1.4.1: Lumi in voice for Wonderland.
 - **lurker** 2.7.0: Auto-hide inactive members behind a Lurker role.
 - **minigamehub** 1.7.0: Unified, config-driven minigame spawner (pet/mathdrop/hunt/lootdrop).
-- **puzzle** 2.0.0: Image-reveal puzzle game with an auto-rotating image pool.
+- **puzzle** 2.1.0: Image-reveal puzzle game with an auto-rotating image pool.
 - **redditfeed** source-v10: Config-driven subreddit-to-channel image feed (Arctic Shift-backed, swappable source).
 - **rejoinwatch** 1.1.0: Tracks voluntary leaves; warns rejoiners and flags repeat leavers to mods with a ban button.
 - **secrethunt** 1.16.0: Retired Secret Hunt: a one-time command that unpins everything the hunt pinned.
@@ -86,7 +86,7 @@ Needs: Pillow>=10.1 · Config scopes: member
 Data: Retains character traits discovered before the test preview.
 
 ### dailyquests
-v1.4.1 · DailyQuests · 2105 lines · 86 tests
+v1.4.2 · DailyQuests · 2105 lines · 86 tests
 Commands:
 - `.dailyquests`: version
 Links: calls cardcollect, gamble, lurker, verdict; optional/external Economy, ExtendedEconomy, Heist, LevelUp; called by gamble, wonderland
@@ -147,7 +147,7 @@ Needs: no extra pip packages · Config scopes: guild, member
 Data: This cog stores per-user game statistics (wins, streaks, daily payout totals) and per-guild configuration.
 
 ### puzzle
-v2.0.0 · Puzzle · 2912 lines · 31 tests
+v2.1.0 · Puzzle · 3007 lines · 44 tests
 Commands:
 - `.puzzle`: addimage, delimage, gallery, images, leaderboard, migratepool, mypieces, next, retire, settings, skip, start, status, stop, testrun, teststop, unretire, version
 Links: called by wonderland

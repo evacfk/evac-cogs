@@ -529,7 +529,7 @@ class QuestsMixin:
                 return OFF, None, "Puzzle not loaded"
             if not await cog.config.guild(guild).active():
                 return OFF, None, "no puzzle running"
-            return ok(guild.get_channel(await cog.config.guild(guild).channel_id() or 0), react=True)
+            return ok(guild.get_channel(await cog.config.guild(guild).channel_id() or 0))
         if key == "minigame":
             cog = get("MinigameHub")
             if cog is None or not await cog.config.guild(guild).enabled():

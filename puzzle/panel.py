@@ -76,8 +76,6 @@ def build_specs():
                 help="The round ends once this many people have every distinct piece."),
         Spec("reward_role", "Winner role", "Round", "role", get=_conf("reward_role_id"), apply=_apply("_apply_reward_role"),
              fmt=_role_fmt, clearable=True, help="Given to the latest winners and taken from the previous ones."),
-        _single("emoji", "Claim emoji", "Round", "claim_emoji", "emoji", "The emoji members react with", "_apply_emoji",
-                lambda c: c, max_length=64),
         Spec("pieces", "Default piece count", "Round", "modal", get=_pieces_get, apply=_apply("_apply_default_pieces"),
              fmt=lambda v, g: f"{v['count']} pieces" if v else "?", button="Edit…",
              fields=(Field("count", "Pieces for images added without a size (2 to 25)", value=lambda v: str(v["count"]), max_length=2),),
@@ -85,7 +83,7 @@ def build_specs():
         # -- Sharing & status ----------------------------------------------------------------------
         Spec("shared_mode", "Shared-credit mode", "Sharing & status", "toggle", get=_conf("shared_mode"),
              apply=_apply("_apply_shared_mode"),
-             help="On: everyone who reacts within the window gets credit. Off: first reaction wins. Affects new pieces only."),
+             help="On: everyone who claims within the window gets credit. Off: first claim wins. Affects new pieces only."),
         _single("shared_window", "Shared window", "Sharing & status", "shared_window_minutes", "minutes",
                 "Minutes a piece stays open (up to 60)", "_apply_shared_window", lambda m: f"{m:g} minute(s)", max_length=6,
                 help="Only matters while shared mode is on."),

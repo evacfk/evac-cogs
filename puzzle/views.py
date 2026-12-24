@@ -30,9 +30,9 @@ class Controls(discord.ui.View):
             cog._controls = weakref.WeakSet()
         cog._controls.add(self)
 
-    def add(self, label, callback, *args, key=None, row=None, primary=False):
-        style = discord.ButtonStyle.primary if primary else discord.ButtonStyle.secondary
-        b = discord.ui.Button(label=label[:80], custom_id=key, row=row, style=style)
+    def add(self, label, callback, *args, key=None, row=None, style="secondary", emoji=None):
+        b = discord.ui.Button(label=label[:80], custom_id=key, row=row, emoji=emoji,
+                              style=getattr(discord.ButtonStyle, style))
 
         async def clicked(i):
             await invoke(i, callback, *args)
@@ -66,16 +66,51 @@ class Form(discord.ui.Modal):
         await invoke(i, self.submit_action, *args)
 
 
+# action: (label, emoji, style, row). The alerts button matches the one under card drops.
+FRONT = {
+    "Claim": ("Claim", "\N{JIGSAW PUZZLE PIECE}", "success", 0),
+    "My Puzzle": ("My Puzzle", "\N{FRAME WITH PICTURE}", "primary", 0),
+    "Trades": ("Trades", "\N{HANDSHAKE}", "secondary", 0),
+    "More": ("More", "\N{HEAVY PLUS SIGN}", "secondary", 0),
+    "Alerts": ("Puzzle alerts: opt in / out", "\N{BELL}", "primary", 1),
+}
+MORE = {
+    "Guess": ("Guess the image", "\N{LEFT-POINTING MAGNIFYING GLASS}", "primary", 0),
+    "Reveal": ("Reveal so far", "\N{EYES}", "secondary", 0),
+    "Catch up": ("Catch up", "\N{RUNNER}", "secondary", 0),
+    "Standings": ("Standings", "\N{BAR CHART}", "secondary", 1),
+    "Season": ("Season", "\N{TROPHY}", "secondary", 1),
+    "Submit image": ("Submit image", "\N{OUTBOX TRAY}", "secondary", 1),
+}
+SPARE = ("Take spare", "\N{BLACK UNIVERSAL RECYCLING SYMBOL}\N{VARIATION SELECTOR-16}", "success", 0)
+
+
+def _put(view, cog, action, spec, row=None):
+    label, emoji, style, own_row = spec
+    return view.add(label, cog.board_action, action, style=style, emoji=emoji,
+                    key="puzzle2:" + ("spare" if action == "Take spare" else action),
+                    row=own_row if row is None else row)
+
+
 def board(cog, closed=False, spare=True, registry=True):
+    """Buttons under a drop. The registry copy also answers for drops posted before MORE existed."""
     view = Controls(cog, persistent=True)
-    for row, labels in enumerate((("Claim", "My Puzzle", "Standings", "Trades", "Guess"),
-                                  ("Reveal", "Catch up", "Alerts", "Season", "Submit image"))):
-        for label in labels:
-            if closed and label == "Claim":
-                continue
-            view.add(label, cog.board_action, label, key="puzzle2:" + label, row=row, primary=label == "Claim")
     if registry or closed and spare:
-        view.add("Take spare", cog.board_action, "Take spare", key="puzzle2:spare", row=2 if registry else 0)
+        _put(view, cog, "Take spare", SPARE, 4 if registry else 0)
+    for action, spec in FRONT.items():
+        if not (closed and action == "Claim"):
+            _put(view, cog, action, spec)
+    if registry:
+        for action, spec in MORE.items():
+            _put(view, cog, action, spec, spec[3] + 2)
+    return view
+
+
+def more(cog):
+    """The private menu behind More."""
+    view = Controls(cog)
+    for action, (label, emoji, style, row) in MORE.items():
+        view.add(label, cog.board_action, action, style=style, emoji=emoji, row=row)
     return view
 
 

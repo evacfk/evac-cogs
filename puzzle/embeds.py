@@ -7,7 +7,60 @@ def positions(values):
     return ", ".join(str(n+1) for n in sorted(values)) or "none"
 
 
-def drop(a, item, emoji):
+def _chunks(names, limit=1000, most=2):
+    """Comma lists that fit Discord's embed fields, ending in "+N more" if they can't all fit."""
+    fields, line, shown = [], "", 0
+    for label in names:
+        joined = f"{line}, {label}" if line else label
+        if len(joined) > limit:
+            fields.append(line)
+            if len(fields) == most:
+                fields[-1] += f" +{len(names) - shown} more"
+                return fields
+            joined = label
+        line, shown = joined, shown + 1
+    return fields + [line]
+
+
+def add_roster(embed, guild, entry):
+    """List everyone who claimed a drop, split by whether they got a new piece or a duplicate."""
+    roster = entry.get("roster", {})
+    several = len(entry.get("pieces") or []) != 1  # Double, Golden, Mystery: say which positions
+    new, dupes = [], []
+    for uid, (gained, owned) in roster.items():
+        label = name(guild, uid)
+        if gained:
+            detail = f"#{positions(gained)}" if several else ""
+            if owned:
+                detail += f", duplicate #{positions(owned)}"
+            new.append(f"{label} ({detail})" if detail else label)
+        else:
+            dupes.append(label)
+    unknown = [name(guild, uid) for uid in entry.get("claimants", []) if str(uid) not in roster]
+    for title, names in (("\N{JIGSAW PUZZLE PIECE} New piece", new),
+                         ("\N{BLACK UNIVERSAL RECYCLING SYMBOL}\N{VARIATION SELECTOR-16} Duplicate", dupes),
+                         ("Claimed", unknown)):
+        if names:
+            for n, value in enumerate(_chunks(names)):
+                embed.add_field(name=f"{title} ({len(names)})" if not n else f"{title}, continued",
+                                value=value, inline=False)
+    return embed
+
+
+def closed_drop(guild, image_id, entry):
+    everyone = set(entry.get("roster", {})) | {str(u) for u in entry.get("claimants", [])}
+    desc = f"{len(everyone)} claimed" if everyone else "Nobody claimed it"
+    pieces = entry.get("pieces", [entry["piece_index"]])
+    if pieces:
+        desc += " | Positions: " + positions(pieces)
+    embed = discord.Embed(title=f"Puzzle #{image_id} | {entry.get('kind', 'Standard')} closed",
+                          description=desc, color=discord.Color.dark_grey())
+    if pieces:
+        embed.set_image(url="attachment://piece.png")
+    return add_roster(embed, guild, entry)
+
+
+def drop(a, item):
     kind = item["kind"]
     count = e.total(a)
     close = f" | Closes <t:{int(item['opened_ts'] + 60*item['window_minutes'])}:R>" if item["shared"] else ""
@@ -20,7 +73,7 @@ def drop(a, item, emoji):
         "Community": "Everyone can collect this piece during the extended window.",
         "Standard": "First eligible claim wins." if not item["shared"] else "Everyone can collect this piece.",
     }[kind]
-    prompt = "Use Claim to choose." if kind == "Golden" else f"Press Claim or react with {emoji}."
+    prompt = "Press Claim to choose." if kind == "Golden" else "Press Claim to collect it."
     progress = (f"Team {len(a.get('team', []))}/{count}" if a.get("coop")
                 else f"{len(a['inventories'])} collectors | {near} one away")
     title = f"Puzzle #{a['image_id']} | {kind} drop"

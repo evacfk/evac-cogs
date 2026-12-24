@@ -7,9 +7,10 @@ from collections import Counter
 import discord
 
 from . import engine as e, embeds
-from .views import Controls, Form, markup, reply
+from .views import Controls, Form, markup, more, reply
 
 log = logging.getLogger("red.puzzle")
+ROSTER_DELAY = 2  # seconds; keeps a burst of claims to one message edit
 
 
 class Gameplay:
@@ -52,6 +53,35 @@ class Gameplay:
         self._notifications.add(task)
         task.add_done_callback(self._notifications.discard)
 
+    def refresh_roster(self, guild, mid):
+        """Repaint an open shared drop with its claim list. Claims arrive in bursts, so one edit
+        covers everything that lands within a couple of seconds."""
+        self._roster_dirty.add(mid)
+        if mid not in self._roster_tasks:
+            self._roster_tasks[mid] = asyncio.create_task(self._refresh_roster(guild, mid))
+
+    async def _refresh_roster(self, guild, mid):
+        conf = self.config.guild(guild)
+        try:
+            while mid in self._roster_dirty:
+                await asyncio.sleep(ROSTER_DELAY)
+                self._roster_dirty.discard(mid)  # a claim from here on asks for another pass
+                a = await self._get_active(guild)
+                item = a and a["open_messages"].get(str(mid))
+                channel = guild.get_channel(await conf.channel_id() or 0)
+                if not channel or not item or e.expired(item, time.time()):
+                    return
+                embed = embeds.drop(a, item)
+                await channel.get_partial_message(mid).edit(embed=embeds.add_roster(embed, guild, item))
+        except discord.HTTPException:
+            log.warning("Could not update the claim list on %s", mid)
+        except Exception:
+            log.exception("Claim list update failed on %s", mid)
+        finally:
+            if self._roster_tasks.get(mid) is asyncio.current_task():
+                del self._roster_tasks[mid]
+                self._roster_dirty.discard(mid)
+
     async def change(self, guild, member, action, *args, token=None):
         uid = str(member.id)
         conf = self.config.guild(guild)
@@ -84,7 +114,7 @@ class Gameplay:
                     events.append((member, fresh))
                 text = f"Collected {fresh} new position(s)." if fresh else "Spare collected for trades."
             elif action == "Take spare":
-                e.spare(a, uid, mid)
+                item = e.spare(a, uid, mid)
                 e.challenge(a, uid, "Collect a spare", now)
                 text = "Spare collected for trades."
             elif action == "Catch up":
@@ -143,16 +173,20 @@ class Gameplay:
             finish = a.get("finalize_after_ts") is not None and a["finalize_after_ts"] <= now
         channel = guild.get_channel(await conf.channel_id())
         if channel:
-            if item and not item["shared"]:
+            if item and item["shared"]:
+                self.refresh_roster(guild, int(mid))
+            elif item:
                 try:
                     msg = channel.get_partial_message(int(mid))
                     label = "Team contribution" if a.get("coop") else "Claimed"
-                    closed = discord.Embed(title=f"{label} by {member.display_name}",
+                    first = embeds.name(guild, next(iter(item["roster"])))
+                    closed = discord.Embed(title=f"{label} by {first}",
                                    description="Positions: " + embeds.positions(item.get("pieces", [item["piece_index"]]))
                                    if item.get("kind") not in ("Mystery", "Golden") else "Bonus collected.",
                                    color=discord.Color.green())
                     if item.get("kind") not in ("Mystery","Golden"):
                         closed.set_image(url="attachment://piece.png")
+                    embeds.add_roster(closed, guild, item)
                     await msg.edit(embed=closed, view=markup(self, closed=True, spare=mid in a.get("spares", {})))
                 except discord.HTTPException:
                     log.exception("Cannot mark claim closed")
@@ -182,6 +216,8 @@ class Gameplay:
             return await self.alerts(i)
         if action == "Season":
             return await self.show_season(i)
+        if action == "More":
+            return await reply(i, "More puzzle options", view=more(self))
         a = await self._get_active(i.guild)
         if not a:
             raise ValueError("No active puzzle.")
@@ -246,7 +282,7 @@ class Gameplay:
             await j.response.send_modal(Form(self, "Confirm open offer (replaces old)", confirm,
                                         [("Spare to give",3,True), ("Missing position to receive",3,True)]))
 
-        view.add("Post offer", publish, primary=True).add("Withdraw", self.play, token, "Cancel")
+        view.add("Post offer", publish, style="success").add("Withdraw", self.play, token, "Cancel")
         offers = [(u, v) for u,v in a.get("offers", {}).items() if v[2]+86400 > time.time()]
         for u, (give, want, stamp) in offers[page*15:page*15+15]:
             if u != uid:
@@ -272,8 +308,13 @@ class Gameplay:
                 prefs[uid] = sorted(modes)
         view = Controls(self)
         for label in ("New puzzles", "Special drops", "Missing pieces"):
-            view.add(label + (" ON" if label in modes else " OFF"), self.alerts, label)
-        await reply(i, "Toggle private notifications. All are off by default.", view=view)
+            on = label in modes
+            view.add(f"{label}: {'on' if on else 'off'}", self.alerts, label, style="success" if on else "secondary",
+                     emoji="\N{BELL}" if on else "\N{BELL WITH CANCELLATION STROKE}")
+        text = "Pick what the bot should message you about. Green is on."
+        if toggle:  # repaint the same private menu instead of stacking a new one per press
+            return await i.response.edit_message(content=text, view=view)
+        await reply(i, text, view=view)
 
     async def show_season(self, i, month=None):
         boards = await self.config.guild(i.guild).seasons()

@@ -47,8 +47,8 @@ class Puzzle(Gameplay, Images, commands.Cog):
     auto-arranged into rows). A random piece (with repeats) is posted to
     a channel on a timer.
 
-    Two claim modes: normal (first reaction wins the piece) or shared
-    mode (everyone who reacts within a configurable window gets credit,
+    Two claim modes: normal (first claim wins the piece) or shared
+    mode (everyone who claims within a configurable window gets credit,
     so a single piece can have multiple claimants). Either way, a round
     ends once enough people (the winners setting in `[p]puzzle`) have each collected
     every distinct piece, at which point the full image is posted, the
@@ -62,7 +62,7 @@ class Puzzle(Gameplay, Images, commands.Cog):
     per person across every round.
     """
 
-    __version__ = "2.0.0"
+    __version__ = "2.1.0"
 
     def __init__(self, bot: Red):
         self.bot = bot
@@ -72,7 +72,6 @@ class Puzzle(Gameplay, Images, commands.Cog):
             "channel_id": None,
             "interval_min_hours": 4,
             "interval_max_hours": 8,
-            "claim_emoji": "\N{JIGSAW PUZZLE PIECE}",
             "reward_role_id": None,
             # str(image_id) -> {"piece_rows", "img_w", "img_h", "filename", "added_by", "image_hash",
             # "retired", and once won: "won_by" [user_ids], "won_at" (unix ts),
@@ -95,7 +94,7 @@ class Puzzle(Gameplay, Images, commands.Cog):
             "next_piece_count": None,
             # shared-credit mode: when on, a piece posted after this was
             # turned on stays claimable by everyone for shared_window_minutes
-            # instead of locking to the first reactor.
+            # instead of locking to the first claimant.
             "shared_mode": False,
             "shared_window_minutes": 1,
             "announce_channel_id": None,
@@ -122,6 +121,8 @@ class Puzzle(Gameplay, Images, commands.Cog):
         self._locks: dict[int, asyncio.Lock] = {}
         self._test_tasks: dict[int, asyncio.Task] = {}
         self._notifications = set()
+        self._roster_tasks: dict[int, asyncio.Task] = {}
+        self._roster_dirty: set[int] = set()
         self._board = board(self)
         self.bot.add_view(self._board)
         self.background_loop.start()
@@ -132,7 +133,8 @@ class Puzzle(Gameplay, Images, commands.Cog):
         self.shared_sweep_loop.cancel()
         for view in list(self._controls):
             view.stop()
-        for task in list(self._test_tasks.values()) + list(self._notifications):
+        for task in (list(self._test_tasks.values()) + list(self._notifications)
+                     + list(self._roster_tasks.values())):
             if task:
                 task.cancel()
 
@@ -762,7 +764,7 @@ class Puzzle(Gameplay, Images, commands.Cog):
             # set once someone's completion crosses the winners_count threshold
             # via a SHARED piece: instead of ending the round immediately, we
             # wait until THAT piece's claim window fully closes (so a later
-            # reactor within the same window still counts as a winner too),
+            # claimant within the same window still counts as a winner too),
             # then finalize using whoever is in "completions" at that point.
             # None means no finalize is currently pending. A threshold crossed
             # by a non-shared (exclusive) piece still ends the round instantly,
@@ -810,7 +812,6 @@ class Puzzle(Gameplay, Images, commands.Cog):
             if not a or a.get("finalize_after_ts"):
                 return
             kind = e.special(a)
-            emoji = await conf.claim_emoji()
             shared = await conf.shared_mode() and not a.get("coop")
             minutes = await conf.shared_window_minutes() if shared else 0
             if kind == "Community":
@@ -832,7 +833,7 @@ class Puzzle(Gameplay, Images, commands.Cog):
                 source = folder / f"piece_{pieces[0]}.png"
             item = dict(piece_index=pieces[0], pieces=pieces, shared=shared, opened_ts=time.time(),
                         window_minutes=minutes, claimants=[], kind="Standard" if kind in ("Golden","Mystery") else kind)
-            msg = await channel.send(embed=embeds.drop(a,item,emoji), view=markup(self),
+            msg = await channel.send(embed=embeds.drop(a,item), view=markup(self),
                                      file=discord.File(source,filename="piece.png"))
             a["open_messages"][str(msg.id)] = item
             a["posted_total"] += len(pieces)
@@ -842,14 +843,10 @@ class Puzzle(Gameplay, Images, commands.Cog):
                 a["next_interval_hours"] *= .5
             await conf.active.set(a)
             self.notify_later(guild, a, msg, item)
-            try:
-                await msg.add_reaction(emoji)
-            except discord.HTTPException:
-                log.warning("Reaction unavailable, Claim button still active")
             if kind in ("Golden", "Mystery"):
                 bonus = dict(item, kind=kind, pieces=[], shared=True, opened_ts=time.time(),
                              window_minutes=max(5, minutes), claimants=[])
-                extra = await channel.send(embed=embeds.drop(a,bonus,emoji), view=markup(self))
+                extra = await channel.send(embed=embeds.drop(a,bonus), view=markup(self))
                 a["open_messages"][str(extra.id)] = bonus
                 await conf.active.set(a)
                 self.notify_later(guild, a, extra, bonus)
@@ -859,16 +856,12 @@ class Puzzle(Gameplay, Images, commands.Cog):
         if channel is None:
             return
         try:
-            message = channel.get_partial_message(message_id)
-            title = f"Puzzle #{image_id} | {entry.get('kind','Standard')} closed"
-            desc = f"{len(entry['claimants'])} claimed"
-            if entry.get("pieces", True):
-                desc += " | Positions: " + embeds.positions(entry.get("pieces",[entry["piece_index"]]))
-            embed = discord.Embed(title=title, description=desc, color=discord.Color.dark_grey())
-            if entry.get("pieces", True):
-                embed.set_image(url="attachment://piece.png")
-            await message.edit(embed=embed, view=markup(self, closed=True, spare=False))
-            await message.clear_reactions()
+            pending = self._roster_tasks.pop(message_id, None)
+            if pending:
+                pending.cancel()  # a queued live update must not repaint a closed drop as open
+            await channel.get_partial_message(message_id).edit(
+                embed=embeds.closed_drop(guild, image_id, entry),
+                view=markup(self, closed=True, spare=False))
         except discord.HTTPException:
             log.warning("Could not close shared piece %s", message_id)
 
@@ -1074,29 +1067,6 @@ class Puzzle(Gameplay, Images, commands.Cog):
     async def _before_shared_sweep_loop(self):
         await self.bot.wait_until_red_ready()
 
-    # ------------------------------------------------------------------ #
-    # reaction handling
-    # ------------------------------------------------------------------ #
-
-    @commands.Cog.listener()
-    async def on_raw_reaction_add(self, payload: discord.RawReactionActionEvent):
-        if payload.guild_id is None or payload.member is None or payload.member.bot:
-            return
-        guild = self.bot.get_guild(payload.guild_id)
-        if not guild or str(payload.emoji) != await self.config.guild(guild).claim_emoji():
-            return
-        try:
-            await self.change(guild, payload.member, "Claim", payload.message_id)
-        except ValueError:
-            # Ignore unrelated reactions. Only remove a failed reaction on a real open drop.
-            a = await self._get_active(guild)
-            channel = guild.get_channel(payload.channel_id)
-            if a and str(payload.message_id) in a["open_messages"] and channel:
-                try:
-                    await channel.get_partial_message(payload.message_id).remove_reaction(payload.emoji, payload.member)
-                except discord.HTTPException:
-                    pass
-
     # ---------- settings (the panel calls these) ----------
 
     async def _apply_channel(self, guild, member, channel) -> str:
@@ -1123,13 +1093,6 @@ class Puzzle(Gameplay, Images, commands.Cog):
     async def _apply_reward_role(self, guild, member, role) -> str:
         await self.config.guild(guild).reward_role_id.set(role.id if role else None)
         return f"Winners will be given the {role.name} role." if role else "Winner role cleared."
-
-    async def _apply_emoji(self, guild, member, values) -> str:
-        emoji = str((values or {}).get("emoji") or "").strip()
-        if not emoji or len(emoji) > 64 or " " in emoji:
-            raise PanelError("Enter one emoji (a custom emoji is written like <:name:123456>).")
-        await self.config.guild(guild).claim_emoji.set(emoji)
-        return f"Claim emoji set to {emoji}."
 
     async def _apply_winners(self, guild, member, values) -> str:
         try:
@@ -1831,7 +1794,6 @@ class Puzzle(Gameplay, Images, commands.Cog):
         reward_role_id = await guild_conf.reward_role_id()
         interval_min_hours = await guild_conf.interval_min_hours()
         interval_max_hours = await guild_conf.interval_max_hours()
-        claim_emoji = await guild_conf.claim_emoji()
         winners_count = await guild_conf.winners_count()
         next_piece_count = await guild_conf.next_piece_count()
         shared_mode = await guild_conf.shared_mode()
@@ -1852,7 +1814,6 @@ class Puzzle(Gameplay, Images, commands.Cog):
         lines = [
             f"Channel: {channel.mention if channel else 'not set'}",
             f"Interval: random between {interval_min_hours} and {interval_max_hours} hour(s)",
-            f"Claim emoji: {claim_emoji}",
             f"Winners needed to end a puzzle: {winners_count}",
             f"Winner role: {role.name if role else 'not set'}",
             f"Default pieces for new images (no explicit size): {next_piece_count or DEFAULT_PIECE_COUNT}",

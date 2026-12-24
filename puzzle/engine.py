@@ -168,7 +168,10 @@ def claim(a, uid, mid, now, choice=None):
         a.setdefault("team", []).extend(pieces)
     elif not entry["shared"] and set(pieces) <= set(inv):
         raise ValueError("Already owned. A free spare is available after someone claims it.")
-    fresh = len(set(pieces) - set(inv))
+    gained = set(pieces) - set(inv)
+    fresh = len(gained)
+    # Who claimed this drop, with what was new to them and what they already owned.
+    entry.setdefault("roster", {})[uid] = [sorted(gained), sorted(set(pieces) - gained)]
     a["inventories"].setdefault(uid, []).extend(pieces)
     if entry["shared"]:
         entry["claimants"].append(int(uid))
@@ -176,7 +179,7 @@ def claim(a, uid, mid, now, choice=None):
         del a["open_messages"][mid]
         # Exclusive duplicates never consume another player's opportunity.
         if not a.get("coop") and kind in ("Standard", "Double"):
-            a.setdefault("spares", {})[mid] = [pieces, [uid]]
+            a.setdefault("spares", {})[mid] = [pieces, [uid], entry]
             while len(a["spares"]) > total(a)*2:
                 del a["spares"][next(iter(a["spares"]))]
     return fresh, entry
@@ -192,6 +195,10 @@ def spare(a, uid, mid):
         raise ValueError("You need exactly one copy of this position to take a spare.")
     inv.append(options[0])
     item[1].append(uid)
+    if len(item) < 3:
+        return None  # claimed before drops kept a roster
+    item[2].setdefault("roster", {})[uid] = [[], [options[0]]]
+    return item[2]
 
 
 def finish_check(a, users, threshold, deadline, now):

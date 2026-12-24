@@ -16,8 +16,10 @@ def round_data():
 def fake_game(a):
     cog = object.__new__(Puzzle)
     cog._locks = {}
+    cog._roster_tasks = {}
+    cog._roster_dirty = set()
     cog._get_active = AsyncMock(return_value=a)
-    conf = Obj(claim_emoji=AsyncMock(return_value="x"), active=Obj(set=AsyncMock()),
+    conf = Obj(active=Obj(set=AsyncMock()),
                winners_count=AsyncMock(return_value=1), channel_id=AsyncMock(return_value=4))
     cog.config = Obj(guild=lambda g: conf)
     g = Obj(id=1, get_channel=lambda cid: None)
@@ -25,16 +27,17 @@ def fake_game(a):
     cog.bot.get_guild.return_value = g
     cog._update_live_status = AsyncMock()
     cog.save_progress = AsyncMock()
-    return cog, Obj(guild_id=1, member=Obj(id=1, bot=False), channel_id=4, message_id=5, emoji="x")
+    return cog, (g, Obj(id=1, display_name="Player 1"), "Claim", 5)
 
 
-async def test_late_reaction_before_sweep():
+async def test_late_claim_before_sweep():
     a = round_data()
     a["inventories"]["1"] = [0]
     a["open_messages"]["5"] = dict(shared=True, claimants=[], opened_ts=time.time()-61,
                                     window_minutes=1, piece_index=0)
     cog, event = fake_game(a)
-    await cog.on_raw_reaction_add(event)
+    with pytest.raises(ValueError):
+        await cog.change(*event)
     assert a["inventories"]["1"] == [0]
 
 
@@ -44,7 +47,7 @@ async def test_duplicate_no_quest():
     a["open_messages"]["5"] = dict(shared=True, claimants=[], opened_ts=time.time(),
                                     window_minutes=1, piece_index=0)
     cog, event = fake_game(a)
-    await cog.on_raw_reaction_add(event)
+    await cog.change(*event)
     assert a["inventories"]["1"] == [0, 0]
     cog.bot.dispatch.assert_not_called()
 
@@ -150,12 +153,12 @@ async def test_real_red_round(config_fr, monkeypatch, tmp_path):
     cog = Puzzle(bot)
     try:
         assert cog._board.is_persistent()
-        assert len(markup(cog).children) == 10
+        assert [b.label for b in markup(cog).children][:4] == ["Claim", "My Puzzle", "Trades", "More"]
         assert Form(cog, "Test", Mock(), [("Theme", 50, False)], True).upload is not None
         guild = Obj(id=222, get_channel=lambda n: channel if n==4 else None,
                     get_member=lambda uid: Obj(id=uid, display_name=f"Player {uid}"))
         channel = Obj(id=4, send=AsyncMock(),get_partial_message=Mock(return_value=AsyncMock()))
-        message = Obj(id=11,add_reaction=AsyncMock())
+        message = Obj(id=11)
         channel.send.return_value = message
         folder = tmp_path / "images"
         folder.mkdir()

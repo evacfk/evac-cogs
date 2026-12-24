@@ -29,7 +29,7 @@ class Val:
         self.data = value
 
 
-DEFAULTS = dict(channel_id=None, interval_min_hours=4, interval_max_hours=8, claim_emoji="\N{JIGSAW PUZZLE PIECE}",
+DEFAULTS = dict(channel_id=None, interval_min_hours=4, interval_max_hours=8,
                 reward_role_id=None, winners_count=1, next_piece_count=None, shared_mode=False,
                 shared_window_minutes=1, announce_channel_id=None, live_status_channel_id=None,
                 live_status_message_id=None, low_pool_threshold=2, alert_channel_id=None, win_payout=20000)
@@ -98,7 +98,7 @@ async def test_channel_and_interval():
     assert (g.interval_min_hours.data, g.interval_max_hours.data) == (3.0, 9.0)
 
 
-async def test_winners_pieces_emoji_validation():
+async def test_winners_pieces_validation():
     cog, g = make()
     for bad in ({"count": "0"}, {"count": "x"}):
         with pytest.raises(PanelError):
@@ -110,11 +110,6 @@ async def test_winners_pieces_emoji_validation():
             await cog._apply_default_pieces(None, None, bad)
     await cog._apply_default_pieces(None, None, {"count": "12"})
     assert g.next_piece_count.data == 12
-    for bad in ("", "  ", "a b", "x" * 65):
-        with pytest.raises(PanelError):
-            await cog._apply_emoji(None, None, {"emoji": bad})
-    await cog._apply_emoji(None, None, {"emoji": " \N{WHITE MEDIUM STAR} "})
-    assert g.claim_emoji.data == "\N{WHITE MEDIUM STAR}"
 
 
 async def test_shared_mode_window_and_threshold_validation():
@@ -220,7 +215,7 @@ def note(click):
 def test_specs_fit_discord_limits():
     specs = panel_mod.build_specs()
     keys = [s.key for s in specs]
-    assert len(keys) == len(set(keys)) == 13
+    assert len(keys) == len(set(keys)) == 12
     assert all(len(s.fields) <= 5 for s in specs)
     assert {s.tab for s in specs} == {"Round", "Sharing & status", "Pool & rewards"}
 

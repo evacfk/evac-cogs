@@ -3,7 +3,7 @@
 A Red-DiscordBot cog for an image-reveal puzzle game. Load it with a pool of
 images and it runs itself: it slices each image into pieces, posts random
 pieces to a channel on a timer, lets members race to claim them with a
-reaction and build up their own collection, and automatically starts a new
+button and build up their own collection, and automatically starts a new
 puzzle from a random image in the pool once enough people have completed the
 current one.
 
@@ -112,7 +112,7 @@ Everything is under `[p]puzzle`. "Admin" means admin or Manage Server.
 **Settings** (admin; `[p]puzzle` opens the panel, `[p]puzzle settings` prints a summary)
 
 - **Round:** puzzle channel, posting interval, winners needed to end a round,
-  winner role, claim emoji (defaults to 🧩), and the default piece count
+  winner role, and the default piece count
   (2-25) for images added without an explicit size (only affects images added
   afterwards).
 - **Sharing & status:** shared-credit mode and its window (greater than 0, up
@@ -127,8 +127,10 @@ Everything is under `[p]puzzle`. "Admin" means admin or Manage Server.
 
 ## Playing Puzzle 2
 
-Each new drop has a board. Claim gives private feedback. Reactions still work
-except for Gold, which requires a choice. My Puzzle shows your own pieces,
+Press Claim on a drop to collect it; you get private feedback. The drop itself
+lists everyone who claimed it, split into New piece and Duplicate. The list
+updates about two seconds after a claim and stays once the drop closes. More
+opens Guess, Reveal, Catch up, Standings, Season and Submit image. My Puzzle shows your own pieces,
 daily challenge and bests. Reveal shows every piece posted. Use Alerts to opt
 into private messages for new puzzles, special drops or positions you lack.
 Use status to reopen the board between drops.
