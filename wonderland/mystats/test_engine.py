@@ -97,3 +97,7 @@ def test_quest_line_shows_badge_streak_and_full_sets():
     assert line == ["🏅 Week Warrior · 🔥 12-day streak (best 20) · 34 full sets"]
     assert engine.quest_lines({"streak": 1, "best": 1, "sets": 0, "badge": ""}) == ["🔥 1-day streak"]
     assert engine.quest_lines({"streak": 0, "best": 0, "sets": 0}) == []
+
+
+def test_puzzle_badge_shows_without_collection():
+    assert "Detective" in " ".join(engine.puzzle_lines({"badges":["Detective"]}))

@@ -23,15 +23,17 @@ folder into wherever your other local Red cogs live, then in Discord:
 
 1. `[p]puzzle` (admins) — opens the settings panel. Pick the puzzle channel
    first: that's where pieces get posted.
-2. `[p]puzzle addimage 4x4` with one or more images attached — slices each
-   and adds it to the pool (repeat for as many images as you want, ~10 is a
-   good starting pool). See *Sizing* below for the size options.
+2. In staff chat, use `[p]puzzle addimage 4x4` with images attached.
+   Open each button within five minutes. Supply one to three private answers
+   separated by |, for example `Hana | Hana the husky | Husky`. The optional
+   theme is public. Existing images still rotate. Use Key older image under
+   `[p]puzzle settings` to enable guessing for them.
 3. In the panel, optionally set the posting interval (random range in hours,
    re-rolled after every post so the schedule can't be camped; defaults to
    4-8), how many winners end a round (defaults to 1), and the winner role:
    a rotating "current champion" role given to each puzzle's winner(s) and
    automatically taken away from whoever held it before.
-6. `[p]puzzle start` — starts the rotation. From here it runs itself:
+4. `[p]puzzle start` — starts the rotation. From here it runs itself:
    finishing a puzzle automatically kicks off the next random one from the
    pool.
 
@@ -58,7 +60,7 @@ Everything is under `[p]puzzle`. "Admin" means admin or Manage Server.
 - `[p]puzzle mypieces [member]` (aliases: `mine`, `collection`) — how many
   distinct pieces you (or someone else) have collected, with an image preview
   showing your claimed pieces in place and the rest blanked out.
-- `[p]puzzle leaderboard` (alias: `lb`) — all-time top 10: most puzzles won,
+- `[p]puzzle leaderboard` (alias: `lb`) — current season and all-time top 10, ranked by most puzzles won,
   then most pieces collected, across every round ever played on the server.
 - `[p]puzzle gallery [id]` (aliases: `history`, `halloffame`) — hall of fame of
   completed puzzles, newest first, with winners, date and how long each took.
@@ -123,49 +125,54 @@ Everything is under `[p]puzzle`. "Admin" means admin or Manage Server.
   payout paid to every winner including all winners in shared mode (default
   20000, `0` = off).
 
-## How it behaves right now
+## Playing Puzzle 2
 
-- **Posting**: every distinct piece position posts exactly once first, in a
-  random order (a "first pass" with no repeats), guaranteeing everyone sees
-  every position at least once early on. Only after that first pass is done
-  does it start posting positions randomly with repeats. The round never
-  runs out of pieces to post on its own; it keeps going until enough people
-  finish.
-- **Timing**: the wait before each piece is a fresh random value within
-  the panel's interval range, re-rolled after every single post — not a
-  fixed countdown — so nobody can predict the next spawn and camp the
-  channel for it. The background loop checks its timers every 5 minutes, so
-  posts can land up to about that much after their exact due time.
-- **Claiming (default)**: first reaction with the claim emoji from someone who
-  still needs that piece wins that copy of it, permanently. If someone who
-  already owns that position reacts, the bot removes their reaction (needs
-  Manage Messages in the puzzle channel) and leaves the piece open, so they
-  can't burn it for everyone else. Everyone builds their own
-  collection independently — claiming a piece doesn't take it away from
-  anyone else's future chances, since the same position can be posted again.
-- **Claiming (shared mode)**: with shared mode (in the panel), everyone who
-  reacts within the claim window gets credit for the piece, not just the
-  first person, so a round can end with several simultaneous winners more
-  easily. Only affects pieces posted after the switch; a piece already up
-  keeps the mode it was posted under.
-- **Winning**: a person completes the puzzle once their collection contains
-  every distinct piece position at least once. the winners setting
-  controls how many different people need to finish before the round ends —
-  default is 1 (first to finish ends it immediately). Once that many people
-  have finished, the full image posts, all winners are announced together
-  (and copied to the announcement channel if one is set), the champion role
-  rotates, and a new puzzle starts automatically.
-- **Rotation**: images are picked at random from the pool. An image that gets
-  won is retired for good (with the winners, date and completion time kept for
-  `[p]puzzle gallery`); skipped or stopped puzzles stay in the pool. When no
-  eligible image is left the game pauses, and adding or unretiring an image
-  starts it again automatically (an admin `stop` stays stopped).
-- **Deleting**: you can't delete the image that's the currently active
-  puzzle — stop the round first.
-- **Restart-safe**: piece timing is based on a stored timestamp, not an
-  in-memory countdown, so restarting the bot doesn't reset or double up the
-  posting schedule. Active round state (collections, pool, etc.) persists
-  across restarts via Red's Config.
-- **Full image**: reconstructed from the individual pieces automatically if
-  it's ever missing, so this works even for images added before this cog
-  started saving the assembled version alongside the pieces.
+Each new drop has a board. Claim gives private feedback. Reactions still work
+except for Gold, which requires a choice. My Puzzle shows your own pieces,
+daily challenge and bests. Reveal shows every piece posted. Use Alerts to opt
+into private messages for new puzzles, special drops or positions you lack.
+Use status to reopen the board between drops.
+
+Positions appear in shuffled cycles with no consecutive repeats. The base
+interval scales to 85%, 65% and 50% after one, two and three cycles.
+A public theme of Weekend Blitz halves the interval again. Posting checks run
+every five minutes. The competitive roll is 75% standard, 10% double, 7%
+mystery, 5% extended shared and 3% gold. Mystery and gold are extra shared
+drops after at least two positions have appeared. Mystery awards a random
+revealed missing piece. Gold lets you choose one except your last. Shared
+deadlines are enforced at claim time. When the win threshold is reached on
+a shared drop, only that drop remains open until its deadline.
+
+Trades use spares only. Take spare on a recently claimed exclusive drop if
+you have one copy. Shared repeats also give spares. An offer confirms the
+owner's side. Another member confirms with Accept. The bot rechecks both
+inventories. No coins or reservations. Each pair can swap once in either
+direction per round. An offer expires after 24 hours or when the round ends.
+Catch up once per Pacific day when two or more pieces behind. New collectors
+joining after the leader reaches halfway can get up to a quarter of a board.
+Catch-up cannot tie or pass the leader.
+
+Guess privately once per Pacific day. Capitalization, spacing and punctuation
+are normalized. The earliest correct guess wins Detective recognition at
+reveal. Image contributors and answer setters cannot guess their own image.
+Staff should upload and review in private. Submit image needs discord.py 2.7
+file upload support. Review submission under settings lets staff decline or
+approve with an answer key. One pending image per member, 25 total, 8 MB each.
+
+Every fifth completed rotation is cooperative. Each member contributes up to
+one third of the board per Pacific day, rounded up. Use Trades during a team
+round to vote on an upcoming theme if available. Staff queues take priority.
+Team contributors earn a badge and season points. Competitive wins retain
+the configured payout and rotating role. No new coin rewards or costs.
+
+Monthly Pacific scoring gives one point per new position, two at halfway in
+competitive play, two for the daily challenge, ten per win, five for first
+correct guess and five for a team finish. Daily challenge points are separate
+from Wonderland quests. Only distinct drop claims dispatch quest credit.
+Season keeps up to 13 months. Gallery supports image browsing. Badges also
+appear in mystats. Integrations can call await cog.get_puzzle_profile(member).
+
+Settings reports the last ten results and two 28-day windows, using up to
+100 completed rounds since the update. Repeat means participation in at
+least two rounds in that window. A partial set does not establish abandonment.
+Skipped puzzles are excluded. Previous participation cannot be reconstructed.

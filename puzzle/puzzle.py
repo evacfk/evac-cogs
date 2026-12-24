@@ -10,11 +10,15 @@ from typing import List, Optional, Tuple
 
 import discord
 from PIL import Image, ImageDraw, ImageFont
-from redbot.core import Config, bank, checks, commands
+from redbot.core import Config, bank, commands
 from redbot.core.data_manager import cog_data_path
 from redbot.core.bot import Red
 from discord.ext import tasks
 
+from . import engine as e, embeds
+from .gameplay import Gameplay
+from .images import Images
+from .views import Controls, board, markup
 from . import panel as panel_specs
 from .settings_panel import PanelError, open_panel
 
@@ -35,7 +39,7 @@ _GRID_RE = re.compile(r"^(\d+)x(\d+)$")
 log = logging.getLogger("red.puzzle")
 
 
-class Puzzle(commands.Cog):
+class Puzzle(Gameplay, Images, commands.Cog):
     """Image-reveal puzzle game.
 
     Admins load a pool of images. Each is sliced into a set of pieces
@@ -58,7 +62,7 @@ class Puzzle(commands.Cog):
     per person across every round.
     """
 
-    __version__ = "1.8.2"
+    __version__ = "2.0.0"
 
     def __init__(self, bot: Red):
         self.bot = bot
@@ -74,6 +78,8 @@ class Puzzle(commands.Cog):
             # "retired", and once won: "won_by" [user_ids], "won_at" (unix ts),
             # "won_after_seconds", "pieces_posted"}
             "pool": {},
+            "seasons": {}, "subscriptions": {}, "pending_images": {},
+            "round_count": 0, "history": [], "last_round": None, "season_month": None,
             "next_id": 1,
             "used_ids": [],
             "last_image_id": None,  # never picked twice in a row, pool size permitting
@@ -115,14 +121,20 @@ class Puzzle(commands.Cog):
 
         self._locks: dict[int, asyncio.Lock] = {}
         self._test_tasks: dict[int, asyncio.Task] = {}
+        self._notifications = set()
+        self._board = board(self)
+        self.bot.add_view(self._board)
         self.background_loop.start()
         self.shared_sweep_loop.start()
 
     def cog_unload(self):
         self.background_loop.cancel()
         self.shared_sweep_loop.cancel()
-        for task in self._test_tasks.values():
-            task.cancel()
+        for view in list(self._controls):
+            view.stop()
+        for task in list(self._test_tasks.values()) + list(self._notifications):
+            if task:
+                task.cancel()
 
     # ------------------------------------------------------------------ #
     # helpers
@@ -217,6 +229,8 @@ class Puzzle(commands.Cog):
                     "format after a cog update -- it kept running, nothing was reset.",
                     guild.id,
                 )
+                migrated.setdefault("started_ts", migrated.get("last_post_ts") or 0)
+                migrated.setdefault("credited", {u: {"pieces_collected":len(set(v))} for u,v in migrated["inventories"].items()})
                 return migrated
 
             log.warning(
@@ -227,6 +241,8 @@ class Puzzle(commands.Cog):
             )
             await self.config.guild(guild).active.set(None)
             return None
+        active.setdefault("started_ts", active.get("last_post_ts") or 0)
+        active.setdefault("credited", {u: {"pieces_collected":len(set(v))} for u,v in active["inventories"].items()})
         return active
 
     def _guild_dir(self, guild_id: int) -> Path:
@@ -488,6 +504,9 @@ class Puzzle(commands.Cog):
         )
         embed.add_field(name="Winners so far", value=f"{len(active['completions'])}/{winners_count}", inline=False)
 
+        if active.get("coop"):
+            embed.clear_fields()
+            embed.add_field(name="Team board", value=f"{len(active.get('team', []))}/{total} contributed")
         if active["inventories"]:
             ranked = sorted(active["inventories"].items(), key=lambda kv: -len(set(kv[1])))
             lines = []
@@ -688,11 +707,6 @@ class Puzzle(commands.Cog):
             return None
         if await self._start_round(guild, image_id) is not None:
             return None
-        if channel.id != quiet_channel_id:
-            try:
-                await channel.send(f"Starting a new puzzle with image #{image_id}!")
-            except discord.HTTPException:
-                log.exception("Failed to announce the resumed puzzle in guild %s", guild.id)
         await self._alert_low_pool(guild, await self._eligible_count(guild) - 1)
         return image_id
 
@@ -760,205 +774,160 @@ class Puzzle(commands.Cog):
             # completion-time record on the hall of fame
             "started_ts": time.time(),
         }
-        await self.config.guild(guild).active.set(active)
-        await self.config.guild(guild).paused_for_pool.set(False)
+        conf = self.config.guild(guild)
+        active["blitz"] = meta.get("theme", "").casefold() == "weekend blitz"
+        active["theme_options"] = e.theme_choices(pool, image_id)
+        active.update(answers=meta.get("answers", []), theme=meta.get("theme",""),
+                      submitted_by=meta.get("submitted_by"), credited={}, revealed=[],
+                      insiders=[str(meta.get(k)) for k in ("added_by", "submitted_by","setter")],
+                      previous=await conf.last_round(), coop=(await conf.round_count()+1)%5 == 0)
+        async with self._guild_lock(guild.id):
+            if await conf.active() is not None:
+                return "A puzzle is already running."
+            await conf.active.set(active)
+            await conf.paused_for_pool.set(False)
+        channel = guild.get_channel(await conf.channel_id() or 0)
+        if channel:
+            mode = ("Community puzzle! Fill one board together. Daily limit: "
+                    + str((total+2)//3) + " contributions per player." if active["coop"] else
+                    "Collect every position to win. Trade spare pieces once per pair.")
+            theme = active["theme"] or "Mystery image"
+            msg = await self.say(channel, f"Puzzle #{image_id} | {theme} | {total} pieces\n{mode} "
+                                 "Use Claim on each drop and My Puzzle to see your board."
+                                 + (" Guess privately once per Pacific day." if active["answers"] else ""))
+            if msg:
+                self.notify_later(guild, active, msg)
         await self._update_live_status(guild)
         return None
 
     async def _post_next_piece(self, guild: discord.Guild):
-        channel_id = await self.config.guild(guild).channel_id()
-        if channel_id is None:
-            return
-        channel = guild.get_channel(channel_id)
+        conf = self.config.guild(guild)
+        channel = guild.get_channel(await conf.channel_id() or 0)
         if channel is None:
             return
-
         async with self._guild_lock(guild.id):
-            active = await self._get_active(guild)
-            if active is None:
+            a = await self._get_active(guild)
+            if not a or a.get("finalize_after_ts"):
                 return
-            total = sum(active["piece_rows"])
-
-            # every distinct position must post at least once before any repeats
-            # are allowed -- only after that "first pass" is exhausted do pieces
-            # start posting randomly with replacement
-            first_pass = bool(active["unposted_positions"])
-            piece_index = active["unposted_positions"][-1] if first_pass else random.randrange(total)
-
-            image_dir = self._image_dir(guild.id, active["image_id"])
-            piece_path = image_dir / f"piece_{piece_index}.png"
-            if not piece_path.exists():
-                return
-
-            shared_mode = await self.config.guild(guild).shared_mode()
-            window_minutes = await self.config.guild(guild).shared_window_minutes() if shared_mode else 0
-
-            emoji = await self.config.guild(guild).claim_emoji()
-            if shared_mode:
-                description = (
-                    f"React with {emoji} within {window_minutes} minute(s) to claim it \N{EM DASH} "
-                    f"everyone who reacts in time gets credit! (Piece position {piece_index + 1} of {total}.)"
-                )
+            kind = e.special(a)
+            emoji = await conf.claim_emoji()
+            shared = await conf.shared_mode() and not a.get("coop")
+            minutes = await conf.shared_window_minutes() if shared else 0
+            if kind == "Community":
+                shared, minutes = True, max(15, minutes*2)
+            pieces = [e.draw(a)]
+            if kind == "Double":
+                pieces.append(e.draw(a))
+            if a.get("coop"):
+                # Skip positions already contributed without consuming extra scheduled drops.
+                for _ in range(e.total(a)*2):
+                    if pieces[0] not in a.get("team", []):
+                        break
+                    pieces[0] = e.draw(a)
+            folder = self._image_dir(guild.id, a["image_id"])
+            if len(pieces) == 2:
+                source = await asyncio.to_thread(self._build_progress_image, folder, a["img_w"],
+                                                 a["img_h"], a["piece_rows"], set(pieces))
             else:
-                description = f"React with {emoji} to claim it. (Piece position {piece_index + 1} of {total}.)"
-
-            embed = discord.Embed(
-                title="A new puzzle piece has appeared!",
-                description=description,
-                color=discord.Color.blurple(),
-            )
-            file = discord.File(piece_path, filename="piece.png")
-            embed.set_image(url="attachment://piece.png")
-
+                source = folder / f"piece_{pieces[0]}.png"
+            item = dict(piece_index=pieces[0], pieces=pieces, shared=shared, opened_ts=time.time(),
+                        window_minutes=minutes, claimants=[], kind="Standard" if kind in ("Golden","Mystery") else kind)
+            msg = await channel.send(embed=embeds.drop(a,item,emoji), view=markup(self),
+                                     file=discord.File(source,filename="piece.png"))
+            a["open_messages"][str(msg.id)] = item
+            a["posted_total"] += len(pieces)
+            a["last_post_ts"] = time.time()
+            a["next_interval_hours"] = await self._roll_interval_hours(guild) * e.pace(a)[1]
+            if a.get("blitz"):
+                a["next_interval_hours"] *= .5
+            await conf.active.set(a)
+            self.notify_later(guild, a, msg, item)
             try:
-                message = await channel.send(embed=embed, file=file)
-                await message.add_reaction(emoji)
+                await msg.add_reaction(emoji)
             except discord.HTTPException:
-                log.exception("Failed to post a puzzle piece in guild %s", guild.id)
-                return
+                log.warning("Reaction unavailable, Claim button still active")
+            if kind in ("Golden", "Mystery"):
+                bonus = dict(item, kind=kind, pieces=[], shared=True, opened_ts=time.time(),
+                             window_minutes=max(5, minutes), claimants=[])
+                extra = await channel.send(embed=embeds.drop(a,bonus,emoji), view=markup(self))
+                a["open_messages"][str(extra.id)] = bonus
+                await conf.active.set(a)
+                self.notify_later(guild, a, extra, bonus)
 
-            if first_pass:
-                active["unposted_positions"].pop()
-            active["open_messages"][str(message.id)] = {
-                "piece_index": piece_index,
-                "shared": shared_mode,
-                "opened_ts": time.time(),
-                "window_minutes": window_minutes,
-                "claimants": [],
-            }
-            active["posted_total"] += 1
-            active["last_post_ts"] = time.time()
-            active["next_interval_hours"] = await self._roll_interval_hours(guild)
-            await self.config.guild(guild).active.set(active)
-
-    async def _close_shared_piece_message(
-        self, guild: discord.Guild, message_id: int, entry: dict, total: int, image_id: int
-    ):
-        """Cosmetically close out a shared-mode piece message once its claim
-        window has elapsed: show who claimed it (and which piece it was) and
-        strip the reaction so late reactors don't think they can still claim
-        it. Purely cosmetic -- credit was already awarded as each reaction
-        came in, so any failure here is logged and otherwise ignored."""
-        channel_id = await self.config.guild(guild).channel_id()
-        channel = guild.get_channel(channel_id) if channel_id else None
+    async def _close_shared_piece_message(self, guild, message_id, entry, total, image_id):
+        channel = guild.get_channel(await self.config.guild(guild).channel_id() or 0)
         if channel is None:
             return
         try:
-            message = await channel.fetch_message(message_id)
-            piece_index = entry.get("piece_index")
-            piece_label = f"Piece position {piece_index + 1} of {total}" if piece_index is not None else "This piece"
-            claimants = entry.get("claimants", [])
-            names = []
-            for user_id in claimants[:15]:
-                member = guild.get_member(user_id)
-                names.append(member.mention if member else f"<@{user_id}>")
-            if not names:
-                description = f"{piece_label}: claim window closed \N{EM DASH} nobody claimed it."
-            else:
-                extra = len(claimants) - len(names)
-                suffix = f" (+{extra} more)" if extra > 0 else ""
-                description = f"{piece_label}: claim window closed. Claimed by: " + ", ".join(names) + suffix
+            message = channel.get_partial_message(message_id)
+            title = f"Puzzle #{image_id} | {entry.get('kind','Standard')} closed"
+            desc = f"{len(entry['claimants'])} claimed"
+            if entry.get("pieces", True):
+                desc += " | Positions: " + embeds.positions(entry.get("pieces",[entry["piece_index"]]))
+            embed = discord.Embed(title=title, description=desc, color=discord.Color.dark_grey())
+            if entry.get("pieces", True):
+                embed.set_image(url="attachment://piece.png")
+            await message.edit(embed=embed, view=markup(self, closed=True, spare=False))
+            await message.clear_reactions()
+        except discord.HTTPException:
+            log.warning("Could not close shared piece %s", message_id)
 
-            new_embed = discord.Embed(
-                title=f"Puzzle piece #{piece_index + 1 if piece_index is not None else '?'} \N{EM DASH} claim window closed",
-                description=description,
-                color=discord.Color.dark_grey(),
-            )
-            new_embed.set_image(url="attachment://piece.png")
-            image_dir = self._image_dir(guild.id, image_id)
-            new_file = discord.File(image_dir / f"piece_{piece_index}.png", filename="piece.png")
-            await message.edit(embed=new_embed, attachments=[new_file])
-            try:
-                await message.clear_reactions()
-            except discord.HTTPException:
-                pass
-        except Exception:
-            log.exception(
-                "Failed to close a shared puzzle piece message in guild %s (message %s)", guild.id, message_id
-            )
-
-    async def _finish_round(self, guild: discord.Guild, winners: list):
-        """End the active round and start the next one.
-
-        Guarded against being run twice for the same round: more than one
-        caller can decide "this round is over" at nearly the same moment
-        (e.g. two people completing within moments of each other), so the
-        actual "is there still an active round?" check and clearing it
-        happens atomically under the guild lock, held only very briefly.
-        Whichever caller gets there first proceeds; anyone else sees the
-        round already cleared and returns immediately, instead of both
-        posting duplicate announcements, granting/stripping the winner
-        role twice, or each picking a different "next" image.
-        """
+    async def _finish_round(self, guild, winners, token=None):
+        conf = self.config.guild(guild)
         async with self._guild_lock(guild.id):
             active = await self._get_active(guild)
-            if active is None:
-                return  # already finished by a concurrent call -- nothing to do
+            if not active or token is not None and token != active["started_ts"]:
+                return
             image_id = active["image_id"]
-            img_w, img_h, piece_rows = active["img_w"], active["img_h"], active["piece_rows"]
-            started_ts = active.get("started_ts")
-            posted_total = active.get("posted_total", 0)
-            await self.config.guild(guild).active.set(None)
+            won = bool(winners or active.get("team_win"))
+            if won:
+                now = time.time()
+                report = e.summary(active, now)
+                await self.save_progress(guild, active, closing=True)
+                async with conf.pool() as pool:
+                    if str(image_id) in pool:
+                        pool[str(image_id)].update(retired=True, won_by=list(winners), won_at=int(now),
+                            pieces_posted=active["posted_total"], won_after_seconds=report["seconds"],
+                            contributors=list(active["inventories"]) if active.get("coop") else [],
+                            detective=active.get("detective"))
+                async with conf.history() as history:
+                    history.append(report)
+                    del history[:-100]
+                await conf.last_round.set(active["started_ts"])
+                await conf.round_count.set(await conf.round_count()+1)
+                if active.get("coop") and active.get("votes"):
+                    preferred = e.voted_image(active, await conf.pool())
+                    if preferred:
+                        async with conf.next_queue() as queue:
+                            if not queue:
+                                queue.append(preferred)
+            await conf.active.set(None)
 
-        channel_id = await self.config.guild(guild).channel_id()
-        channel = guild.get_channel(channel_id) if channel_id else None
-
-        image_dir = self._image_dir(guild.id, image_id)
-        full_image_path = await asyncio.to_thread(self._ensure_full_image, image_dir, img_w, img_h, piece_rows)
-
-        if winners:
-            # a puzzle that was actually won is retired for good -- it never
-            # gets picked again, so the same image can't run twice. A puzzle
-            # that was skipped/stopped with no winners stays in the pool.
-            # the record of who won it, when, and how long it took stays on the
-            # pool entry so `[p]puzzle gallery` can show it later
-            now_ts = int(time.time())
-            won_after = max(0, now_ts - int(started_ts)) if started_ts else None
-            async with self.config.guild(guild).pool() as pool:
-                pool_meta = pool.get(str(image_id))
-                if pool_meta is not None:
-                    pool_meta["retired"] = True
-                    pool_meta["won_by"] = list(winners)
-                    pool_meta["won_at"] = now_ts
-                    pool_meta["pieces_posted"] = posted_total
-                    if won_after is not None:
-                        pool_meta["won_after_seconds"] = won_after
-
-            mentions = []
-            for user_id in winners:
-                member = guild.get_member(user_id)
-                mentions.append(member.mention if member else f"<@{user_id}>")
-            text = f"\N{PARTY POPPER} " + ", ".join(mentions) + " completed the puzzle!"
-            if won_after is not None:
-                text += f" (It took {self._fmt_duration(won_after)} and {posted_total} pieces posted.)"
-            payout_note = await self._pay_winners(guild, winners)
-            if payout_note:
-                text += "\n" + payout_note
-
-            if channel is not None:
-                if full_image_path is not None:
-                    await channel.send(text, file=discord.File(full_image_path, filename="completed.png"))
-                else:
-                    await channel.send(text)
-
-            announce_channel_id = await self.config.guild(guild).announce_channel_id()
-            if announce_channel_id and announce_channel_id != channel_id:
-                announce_channel = guild.get_channel(announce_channel_id)
-                if announce_channel is not None:
+        channel = guild.get_channel(await conf.channel_id() or 0)
+        if won:
+            text = embeds.recap(guild, active, report)
+            if winners:
+                text += "\nChampions: " + ", ".join(embeds.name(guild,u) for u in winners[:20])
+                try:
+                    note = await self._pay_winners(guild, winners)
+                    if note:
+                        text += "\n" + note
+                except Exception:
+                    log.exception("Payout issue in guild %s", guild.id)
+            destinations = {await conf.channel_id(), await conf.announce_channel_id()}
+            for cid in destinations:
+                target = guild.get_channel(cid) if cid else None
+                if target:
                     try:
-                        if full_image_path is not None:
-                            await announce_channel.send(
-                                text, file=discord.File(full_image_path, filename="completed.png")
-                            )
-                        else:
-                            await announce_channel.send(text)
-                    except discord.HTTPException:
-                        log.exception(
-                            "Failed to post the puzzle-completed announcement in guild %s", guild.id
-                        )
+                        path = await asyncio.to_thread(self._ensure_full_image, self._image_dir(guild.id,image_id),
+                                                       active["img_w"],active["img_h"],active["piece_rows"])
+                        await self.say(target, text, **({"file":discord.File(path, filename="completed.png")} if path else {}))
+                    except Exception:
+                        log.exception("Could not attach reveal for %s", guild.id)
+                        await self.say(target, text)
 
             role_id = await self.config.guild(guild).reward_role_id()
-            if role_id:
+            if role_id and winners:
                 role = guild.get_role(role_id)
                 if role is not None:
                     new_winner_ids = set(winners)
@@ -989,11 +958,6 @@ class Puzzle(commands.Cog):
                                     guild.id,
                                 )
 
-            async with self.config.guild(guild).lifetime_stats() as stats:
-                for user_id in winners:
-                    entry = stats.setdefault(str(user_id), {"pieces_collected": 0, "puzzles_won": 0})
-                    entry["puzzles_won"] += 1
-
         await self._update_live_status(guild)
 
         next_id = await self._pick_next_image_id(guild)
@@ -1002,7 +966,7 @@ class Puzzle(commands.Cog):
             await self.config.guild(guild).paused_for_pool.set(True)
             if channel is not None:
                 prefix = await self._prefix(guild)
-                await channel.send(
+                await self.say(channel,
                     "No eligible images left in the pool (everything's either empty or already "
                     "won and retired), so the puzzle game is paused. An admin can add more with "
                     f"`{prefix}puzzle addimage` or bring a retired one back with `{prefix}puzzle unretire` "
@@ -1012,9 +976,8 @@ class Puzzle(commands.Cog):
 
         err = await self._start_round(guild, next_id)
         if err and channel is not None:
-            await channel.send(f"Couldn't start the next puzzle automatically: {err}")
-        elif channel is not None:
-            await channel.send(f"Starting a new puzzle with image #{next_id}!")
+            await self.say(channel, f"Couldn't start the next puzzle automatically: {err}")
+
         if not err:
             await self._alert_low_pool(guild, await self._eligible_count(guild) - 1)
 
@@ -1026,6 +989,16 @@ class Puzzle(commands.Cog):
     async def background_loop(self):
         for guild in self.bot.guilds:
             try:
+                conf = self.config.guild(guild)
+                month = e.day(time.time())[:7]
+                old = await conf.season_month()
+                if old != month:
+                    await conf.season_month.set(month)
+                    if old:
+                        board_data = (await conf.seasons()).get(old)
+                        ch = guild.get_channel(await conf.channel_id() or 0)
+                        if board_data and ch:
+                            await self.say(ch, embeds.season(guild,old,board_data))
                 if guild.id in self._test_tasks:
                     continue  # a test run is driving postings for this guild right now
                 active = await self._get_active(guild)
@@ -1081,12 +1054,7 @@ class Puzzle(commands.Cog):
                     # the same piece before the window closed)
                     pending_ts = active.get("finalize_after_ts")
                     if pending_ts is not None and now >= pending_ts:
-                        winners_count = await self.config.guild(guild).winners_count()
-                        if len(active["completions"]) >= winners_count:
-                            finished_winners = list(active["completions"])
-                        active["finalize_after_message"] = None
-                        active["finalize_after_ts"] = None
-                        changed = True
+                        finished_winners = list(active["completions"])
 
                     if changed:
                         await self.config.guild(guild).active.set(active)
@@ -1097,7 +1065,7 @@ class Puzzle(commands.Cog):
                     await self._close_shared_piece_message(guild, int(msg_key), entry, total, image_id)
 
                 if finished_winners is not None:
-                    await self._finish_round(guild, finished_winners)
+                    await self._finish_round(guild, finished_winners, active["started_ts"])
             except Exception:
                 log.exception("Error in puzzle shared-piece sweep for guild %s", guild.id)
                 continue
@@ -1114,175 +1082,20 @@ class Puzzle(commands.Cog):
     async def on_raw_reaction_add(self, payload: discord.RawReactionActionEvent):
         if payload.guild_id is None or payload.member is None or payload.member.bot:
             return
-
         guild = self.bot.get_guild(payload.guild_id)
-        if guild is None:
+        if not guild or str(payload.emoji) != await self.config.guild(guild).claim_emoji():
             return
-
-        emoji = await self.config.guild(guild).claim_emoji()
-        if str(payload.emoji) != emoji:
-            return
-
-        finished_winners = None
-
-        async with self._guild_lock(guild.id):
-            active = await self._get_active(guild)
-            if active is None:
-                return
-
-            msg_key = str(payload.message_id)
-            entry = active["open_messages"].get(msg_key)
-            if entry is None:
-                return  # not an open piece message (already claimed/closed, or unrelated)
-
-            piece_index = entry["piece_index"]
-            shared = entry["shared"]
-            user_id = payload.member.id
-            user_key = str(user_id)
-
-            if not shared and piece_index in active["inventories"].get(user_key, []):
-                # an exclusive piece is single-use, so only someone who still
-                # needs this position can claim it -- otherwise a player who
-                # already owns it could burn the piece for everyone else.
-                # Leave it open for the next reactor, and take their reaction
-                # back off so they can see it didn't count. Needs Manage
-                # Messages in the puzzle channel; without it the reaction just
-                # stays, still ignored.
-                react_channel = guild.get_channel(payload.channel_id)
-                if react_channel is not None:
-                    try:
-                        await react_channel.get_partial_message(payload.message_id).remove_reaction(
-                            payload.emoji, payload.member
-                        )
-                    except discord.HTTPException:
-                        pass
-                return
-
-            if shared:
-                if user_id in entry["claimants"]:
-                    return  # already credited for this piece; ignore repeat reacts
-                entry["claimants"].append(user_id)
-            else:
-                active["open_messages"].pop(msg_key, None)
-
-            is_new_distinct = piece_index not in active["inventories"].get(user_key, [])
-            active["inventories"].setdefault(user_key, []).append(piece_index)
-            await self.config.guild(guild).active.set(active)
-            self.bot.dispatch("wonderland_quest", payload.member, "puzzle", 1)   # daily quests (wonderland)
-
-            if is_new_distinct:
-                async with self.config.guild(guild).lifetime_stats() as stats:
-                    lstats = stats.setdefault(user_key, {"pieces_collected": 0, "puzzles_won": 0})
-                    lstats["pieces_collected"] += 1
-
-            total = sum(active["piece_rows"])
-
-            # Update the message to show it's claimed. This is purely cosmetic —
-            # any failure here must NEVER block the win-check below, so it gets
-            # its own broad try/except rather than sharing one with real game logic.
+        try:
+            await self.change(guild, payload.member, "Claim", payload.message_id)
+        except ValueError:
+            # Ignore unrelated reactions. Only remove a failed reaction on a real open drop.
+            a = await self._get_active(guild)
             channel = guild.get_channel(payload.channel_id)
-            if channel is not None:
+            if a and str(payload.message_id) in a["open_messages"] and channel:
                 try:
-                    message = await channel.fetch_message(payload.message_id)
-                    image_dir = self._image_dir(guild.id, active["image_id"])
-                    piece_path = image_dir / f"piece_{piece_index}.png"
-                    if shared:
-                        names = []
-                        for cid in entry["claimants"][:15]:
-                            member = guild.get_member(cid)
-                            names.append(member.mention if member else f"<@{cid}>")
-                        extra = len(entry["claimants"]) - len(names)
-                        suffix = f" (+{extra} more)" if extra > 0 else ""
-                        window_minutes = entry.get("window_minutes", 0)
-                        new_embed = discord.Embed(
-                            title="A new puzzle piece has appeared!",
-                            description=(
-                                f"React with {emoji} within {window_minutes} minute(s) to claim it \N{EM DASH} "
-                                f"everyone who reacts in time gets credit! "
-                                f"(Piece position {piece_index + 1} of {total}.)"
-                            ),
-                            color=discord.Color.green(),
-                        )
-                        new_embed.set_image(url="attachment://piece.png")
-                        new_embed.add_field(
-                            name=f"Claimed so far ({len(entry['claimants'])})",
-                            value=", ".join(names) + suffix,
-                            inline=False,
-                        )
-                    else:
-                        new_embed = discord.Embed(
-                            title="A new puzzle piece has appeared!",
-                            description=(
-                                f"React with {emoji} to claim it. "
-                                f"(Piece position {piece_index + 1} of {total}.)"
-                            ),
-                            color=discord.Color.green(),
-                        )
-                        # reuse the ORIGINAL attachment:// reference (not a re-fetched,
-                        # already-resolved CDN url) and explicitly keep the existing
-                        # attachment so the image can't get detached and show up bare
-                        new_embed.set_image(url="attachment://piece.png")
-                        new_embed.add_field(name="Claimed by", value=payload.member.mention, inline=False)
-                    # Re-upload the piece image fresh on every edit rather than
-                    # trying to "carry over" the original attachment -- the
-                    # carry-over approach (passing back the already-fetched
-                    # Attachment objects) is what the embed used before, and
-                    # is prone to the image silently dropping out on the
-                    # first edit in some clients. A fresh File is guaranteed
-                    # to still be there, and the piece PNGs are tiny.
-                    new_file = discord.File(piece_path, filename="piece.png")
-                    await message.edit(embed=new_embed, attachments=[new_file])
-                except Exception:
-                    log.exception(
-                        "Failed to visually mark a puzzle piece claimed in guild %s (message %s); "
-                        "the claim itself was still recorded.",
-                        guild.id,
-                        payload.message_id,
-                    )
-
-            distinct = set(active["inventories"][user_key])
-            winners_count = await self.config.guild(guild).winners_count()
-
-            if len(distinct) >= total and user_id not in active["completions"]:
-                active["completions"].append(user_id)
-                if channel is not None:
-                    await channel.send(
-                        f"\N{JIGSAW PUZZLE PIECE} {payload.member.mention} collected every piece! "
-                        f"({len(active['completions'])}/{winners_count} winner(s) needed to end this puzzle)"
-                    )
-                if len(active["completions"]) >= winners_count:
-                    if shared:
-                        # give this piece its full claim window before
-                        # declaring winners, so anyone else who reacts before
-                        # it closes -- 5 seconds in or 55 seconds in, same
-                        # window -- gets counted as a winner too, instead of
-                        # only whoever happened to complete first
-                        if active["finalize_after_message"] is None:
-                            active["finalize_after_message"] = msg_key
-                            active["finalize_after_ts"] = entry["opened_ts"] + entry["window_minutes"] * 60
-                            if channel is not None:
-                                await channel.send(
-                                    "\N{HOURGLASS WITH FLOWING SAND} Waiting for this piece's claim "
-                                    "window to close before announcing the winner(s), so everyone who "
-                                    "claims it in time is included."
-                                )
-                        # else: a finalize is already pending from an earlier
-                        # completion this round -- this completion is already
-                        # captured in "completions" and will be picked up
-                        # when that pending finalize fires, nothing more to do
-                    else:
-                        finished_winners = list(active["completions"])
-
-                await self.config.guild(guild).active.set(active)
-
-        await self._update_live_status(guild)
-
-        if finished_winners is not None:
-            await self._finish_round(guild, finished_winners)
-
-    # ------------------------------------------------------------------ #
-    # commands
-    # ------------------------------------------------------------------ #
+                    await channel.get_partial_message(payload.message_id).remove_reaction(payload.emoji, payload.member)
+                except discord.HTTPException:
+                    pass
 
     # ---------- settings (the panel calls these) ----------
 
@@ -1427,22 +1240,9 @@ class Puzzle(commands.Cog):
         await ctx.send(f"puzzle v{self.__version__}")
 
     @puzzle.command(name="addimage")
-    @checks.admin_or_permissions(manage_guild=True)
+    @commands.admin_or_permissions(manage_guild=True)
     async def puzzle_addimage(self, ctx: commands.Context, size: Optional[str] = None):
-        """Add one or more images to the puzzle pool. Attach one or more
-        images with this command; they'll all use the same size.
-
-        `size` is optional and can be either:
-        - a piece count, e.g. `7` (2-25 pieces, auto-arranged into rows)
-        - an explicit grid, e.g. `4x4` (each side 2-10, an exact rectangle)
-
-        If omitted, uses the server's default from the default piece count in `[p]puzzle`
-        (or 9 pieces if that's never been set).
-
-        Images that are byte-for-byte identical to one already in the pool
-        are skipped automatically, so attaching the same file twice by
-        accident won't create a duplicate entry.
-        """
+        """In staff chat, attach images and set each answer privately. Optional size: 7 or 4x4."""
         if not ctx.message.attachments:
             await ctx.send("Attach one or more images with this command.")
             return
@@ -1459,59 +1259,11 @@ class Puzzle(commands.Cog):
                 )
                 return
 
-        added, skipped_dupe, failed = [], [], []
-
-        for attachment in ctx.message.attachments:
-            if not (attachment.content_type or "").startswith("image/"):
-                failed.append(f"{attachment.filename} (not an image)")
-                continue
-
-            data = await attachment.read()
-            image_hash = await asyncio.to_thread(lambda: hashlib.sha256(data).hexdigest())
-
-            pool = await self.config.guild(ctx.guild).pool()
-            dupe_id = next((eid for eid, meta in pool.items() if meta.get("image_hash") == image_hash), None)
-            if dupe_id is not None:
-                skipped_dupe.append(f"{attachment.filename} (matches existing #{dupe_id})")
-                continue
-
-            image_id = await self.config.guild(ctx.guild).next_id()
-            await self.config.guild(ctx.guild).next_id.set(image_id + 1)
-
-            try:
-                out_dir = self._image_dir(ctx.guild.id, image_id)
-                piece_count, img_w, img_h = await asyncio.to_thread(self._slice_image, data, rows, out_dir)
-            except Exception as e:
-                failed.append(f"{attachment.filename} ({e})")
-                continue
-
-            async with self.config.guild(ctx.guild).pool() as pool:
-                pool[str(image_id)] = {
-                    "piece_rows": rows,
-                    "img_w": img_w,
-                    "img_h": img_h,
-                    "added_by": ctx.author.id,
-                    "filename": attachment.filename,
-                    "image_hash": image_hash,
-                    "retired": False,
-                }
-            added.append(f"#{image_id} ({piece_count} pieces)")
-
-        lines = []
-        if added:
-            lines.append("Added: " + ", ".join(added))
-        if skipped_dupe:
-            lines.append("Skipped as duplicates: " + ", ".join(skipped_dupe))
-        if failed:
-            lines.append("Failed: " + ", ".join(failed))
-        if not lines:
-            lines.append("Nothing was added.")
-        await ctx.send("\n".join(lines))
-
-        if added:
-            resumed = await self._resume_if_paused(ctx.guild, quiet_channel_id=ctx.channel.id)
-            if resumed is not None:
-                await ctx.send(f"The game had paused with an empty pool, so I started it again with image #{resumed}.")
+        view = Controls(self)
+        for idx, attachment in enumerate(ctx.message.attachments,1):
+            view.add(f"{idx}. {attachment.filename}", self.key_form, attachment, rows)
+        await ctx.send("Open each image below to privately enter 1 to 3 accepted answers. "
+                       "Use a staff channel for uploads. Nothing is added until submitted.", view=view)
 
     @puzzle.command(name="leaderboard", aliases=["lb"])
     async def puzzle_leaderboard(self, ctx: commands.Context):
@@ -1525,7 +1277,11 @@ class Puzzle(commands.Cog):
             stats.items(),
             key=lambda kv: (-kv[1].get("puzzles_won", 0), -kv[1].get("pieces_collected", 0)),
         )
-        lines = ["**Puzzle leaderboard**"]
+        month = e.day(time.time())[:7]
+        season = (await self.config.guild(ctx.guild).seasons()).get(month, {})
+        if season:
+            await self.say(ctx.channel, embeds.season(ctx.guild, month, season))
+        lines = ["**Puzzle leaderboard | All time**"]
         for i, (user_id_str, s) in enumerate(ranked[:10], start=1):
             user_id = int(user_id_str)
             member = ctx.guild.get_member(user_id)
@@ -1537,7 +1293,7 @@ class Puzzle(commands.Cog):
         await ctx.send("\n".join(lines))
 
     @puzzle.command(name="delimage")
-    @checks.admin_or_permissions(manage_guild=True)
+    @commands.admin_or_permissions(manage_guild=True)
     async def puzzle_delimage(self, ctx: commands.Context, image_id: int):
         """Remove an image from the pool by its ID."""
         active = await self._get_active(ctx.guild)
@@ -1567,7 +1323,7 @@ class Puzzle(commands.Cog):
         await ctx.send(f"Removed image #{image_id} from the pool.")
 
     @puzzle.command(name="retire")
-    @checks.admin_or_permissions(manage_guild=True)
+    @commands.admin_or_permissions(manage_guild=True)
     async def puzzle_retire(self, ctx: commands.Context, image_id: int):
         """Manually retire a pool image so it's never picked again.
 
@@ -1588,7 +1344,7 @@ class Puzzle(commands.Cog):
         await ctx.send(f"Image #{image_id} is now retired and won't be picked again.")
 
     @puzzle.command(name="unretire")
-    @checks.admin_or_permissions(manage_guild=True)
+    @commands.admin_or_permissions(manage_guild=True)
     async def puzzle_unretire(self, ctx: commands.Context, image_id: int):
         """Bring a retired pool image back into rotation."""
         async with self.config.guild(ctx.guild).pool() as pool:
@@ -1607,7 +1363,7 @@ class Puzzle(commands.Cog):
             await ctx.send(f"The game had paused with an empty pool, so I started it again with image #{resumed}.")
 
     @puzzle.command(name="next")
-    @checks.admin_or_permissions(manage_guild=True)
+    @commands.admin_or_permissions(manage_guild=True)
     async def puzzle_next(self, ctx: commands.Context, image_id: Optional[str] = None):
         """Choose which images the puzzle uses next, in order, instead of random.
 
@@ -1677,7 +1433,7 @@ class Puzzle(commands.Cog):
         await ctx.send(f"Queued image #{wanted} as #{len(queue)} in line: it plays {when}.")
 
     @puzzle.command(name="images")
-    @checks.mod_or_permissions(manage_guild=True)
+    @commands.mod_or_permissions(manage_guild=True)
     async def puzzle_images(self, ctx: commands.Context, which: Optional[str] = None):
         """List the images still in play (mods and admins only: the preview
         shows upcoming puzzles). Won and retired images are hidden; add `all`
@@ -1741,6 +1497,8 @@ class Puzzle(commands.Cog):
         line = f"#{image_id}: won by {', '.join(names) if names else 'unknown'} on <t:{meta['won_at']}:D>"
         if meta.get("won_after_seconds") is not None:
             line += f" in {self._fmt_duration(meta['won_after_seconds'])}"
+        if meta.get("contributors"):
+            line = f"#{image_id}: Team puzzle | {len(meta['contributors'])} contributors on <t:{meta['won_at']}:D>"
         return line
 
     @puzzle.command(name="gallery", aliases=["history", "halloffame"])
@@ -1781,10 +1539,10 @@ class Puzzle(commands.Cog):
         if len(ordered) > 10:
             lines.append(f"...and {len(ordered) - 10} more.")
         lines.append(f"Use `{ctx.clean_prefix}puzzle gallery <id>` to see one again.")
-        await ctx.send("\n".join(lines))
+        await ctx.send("\n".join(lines), view=Controls(self).add("Browse gallery", self.gallery_page))
 
     @puzzle.command(name="migratepool")
-    @checks.admin_or_permissions(manage_guild=True)
+    @commands.admin_or_permissions(manage_guild=True)
     async def puzzle_migratepool(self, ctx: commands.Context):
         """One-time cleanup: convert any pool images still using the old
         `grid_x`/`grid_y` format to the current format, and backfill
@@ -1860,7 +1618,7 @@ class Puzzle(commands.Cog):
         await ctx.send(msg)
 
     @puzzle.command(name="start")
-    @checks.admin_or_permissions(manage_guild=True)
+    @commands.admin_or_permissions(manage_guild=True)
     async def puzzle_start(self, ctx: commands.Context):
         """Start the puzzle rotation with a random image from the pool."""
         if await self.config.guild(ctx.guild).channel_id() is None:
@@ -1884,13 +1642,11 @@ class Puzzle(commands.Cog):
 
         low = await self.config.guild(ctx.guild).interval_min_hours()
         high = await self.config.guild(ctx.guild).interval_max_hours()
-        await ctx.send(
-            f"Puzzle started with image #{image_id}. The first piece will post shortly, "
-            f"then pieces will keep posting at a random interval between {low} and {high} hour(s) apart."
-        )
+        if ctx.channel.id != await self.config.guild(ctx.guild).channel_id():
+            await ctx.send(f"Started #{image_id}. Base interval: {low}-{high} hours.")
 
     @puzzle.command(name="stop")
-    @checks.admin_or_permissions(manage_guild=True)
+    @commands.admin_or_permissions(manage_guild=True)
     async def puzzle_stop(self, ctx: commands.Context):
         """Stop the current puzzle round and clear its state."""
         active = await self._get_active(ctx.guild)
@@ -1900,7 +1656,11 @@ class Puzzle(commands.Cog):
         task = self._test_tasks.pop(ctx.guild.id, None)
         if task is not None:
             task.cancel()
-        await self.config.guild(ctx.guild).active.set(None)
+        async with self._guild_lock(ctx.guild.id):
+            current = await self._get_active(ctx.guild)
+            if not current or active["started_ts"] != current["started_ts"]:
+                return
+            await self.config.guild(ctx.guild).active.set(None)
         # an admin stop is deliberate -- don't let a later addimage restart it
         await self.config.guild(ctx.guild).paused_for_pool.set(False)
         await self._update_live_status(ctx.guild)
@@ -1918,11 +1678,11 @@ class Puzzle(commands.Cog):
             await ctx.send("No puzzle is currently running.")
             return
         skipped_image_id = active["image_id"]
-        await self._finish_round(ctx.guild, [])
+        await self._finish_round(ctx.guild, [], active["started_ts"])
         await ctx.send(f"Skipped puzzle image #{skipped_image_id}.")
 
     @puzzle.command(name="testrun")
-    @checks.admin_or_permissions(manage_guild=True)
+    @commands.admin_or_permissions(manage_guild=True)
     async def puzzle_testrun(self, ctx: commands.Context, seconds: float = 10):
         """Fast-forward the puzzle for testing: post a new piece every
         `seconds` seconds (default 10) instead of waiting for the normal
@@ -1991,7 +1751,7 @@ class Puzzle(commands.Cog):
             self._test_tasks.pop(guild.id, None)
 
     @puzzle.command(name="teststop")
-    @checks.admin_or_permissions(manage_guild=True)
+    @commands.admin_or_permissions(manage_guild=True)
     async def puzzle_teststop(self, ctx: commands.Context):
         """Stop an in-progress test run and go back to normal-interval posting."""
         task = self._test_tasks.get(ctx.guild.id)
@@ -2029,7 +1789,10 @@ class Puzzle(commands.Cog):
                 name = member.display_name if member else f"User {user_id}"
                 marker = " ✅" if user_id in active["completions"] else ""
                 lines.append(f"  {name}: {len(set(pieces))}/{total}{marker}")
-        await ctx.send("\n".join(lines))
+        if active.get("coop"):
+            lines.insert(1, f"Team board: {len(active.get('team', []))}/{total}")
+        await ctx.send("\n".join(lines)[:1950], view=markup(self, closed=True, spare=False),
+                       allowed_mentions=discord.AllowedMentions.none())
 
     @puzzle.command(name="mypieces", aliases=["mine", "collection"])
     async def puzzle_mypieces(self, ctx: commands.Context, member: Optional[discord.Member] = None):
@@ -2103,4 +1866,13 @@ class Puzzle(commands.Cog):
             + (f"at {low_pool_threshold} or fewer unplayed" if low_pool_threshold > 0 else "off")
             + f" (to {alert_channel.mention if alert_channel else 'the puzzle channel'})",
         ]
-        await ctx.send("\n".join(lines))
+        view = Controls(self)
+        if ctx.author.guild_permissions.manage_guild:
+            history = await guild_conf.history()
+            current, prior = e.retention(history, time.time())
+            lines.append("Completed rounds, 28 days (unique / repeat): "
+                         f"{current[0]} / {current[1]} | previous: {prior[0]} / {prior[1]}")
+            lines.append(e.report(history))
+            lines.append(f"Pending submissions: {len(await guild_conf.pending_images())}")
+            view.add("Review submission", self.review).add("Key older image", self.backfill)
+        await ctx.send("\n".join(lines)[:1950], **({"view":view} if view.children else {}))

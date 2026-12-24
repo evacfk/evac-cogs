@@ -104,10 +104,10 @@ PAGES = (
         Entry("Who's that?", "a blurry card character drops in #cuddle and sharpens every minute: reply to it with their "
               "name (3 guesses each). The first right answer wins a free card pull", requires=("minigamehub",)),
         Entry(".characterbuild", "test a draft with ten eligible characters you own. Finish for an illustrated result with a View Text option. The test preview skips saving builds and trait discoveries", requires=("characterbuild",)),
-        Entry(".puzzle status", "progress on the current puzzle", requires=("puzzle status",)),
+        Entry(".puzzle status", "open My Puzzle, trade spares once per pair per round, guess once per Pacific day, catch up, submit images or set alerts", requires=("puzzle status",)),
         Entry(".puzzle mypieces [@user]", "the pieces you've collected, with a preview", requires=("puzzle mypieces",)),
-        Entry(".puzzle leaderboard", "all-time puzzle winners", requires=("puzzle leaderboard",)),
-        Entry(".puzzle gallery", "hall of fame: finished puzzles", requires=("puzzle gallery",)),
+        Entry(".puzzle leaderboard", "monthly points and all-time wins", requires=("puzzle leaderboard",)),
+        Entry(".puzzle gallery", "browse completed pictures and winners", requires=("puzzle gallery",)),
         Entry(".wonderpet me", "what you can still do for the pet today", requires=("wonderpet me",)),
         Entry(".wonderpet card", "bring the pet's card to the bottom of the chat", requires=("wonderpet card",)),
         Entry(".wonderpet carers", "this week's top carers", requires=("wonderpet carers",)),

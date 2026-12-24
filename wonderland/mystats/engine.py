@@ -83,9 +83,12 @@ def puzzle_lines(data: Optional[dict]) -> list[str]:
     if not data:
         return []
     won, pieces = _int(data.get("puzzles_won")), _int(data.get("pieces_collected"))
-    if not won and not pieces:
-        return []
-    return [f"{won:,} puzzle{'s' if won != 1 else ''} won · {pieces:,} pieces collected"]
+    lines = []
+    if won or pieces:
+        lines.append(f"{won:,} puzzle{'s' if won != 1 else ''} won · {pieces:,} pieces collected")
+    if data.get("badges"):
+        lines.append("Badges: " + ", ".join(data["badges"]))
+    return lines
 
 
 def verdict_lines(data: Optional[dict]) -> list[str]:

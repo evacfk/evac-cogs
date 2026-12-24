@@ -8,7 +8,7 @@ HEAVY = {"_slice_image", "_ensure_full_image", "_build_pool_preview_image", "_bu
 
 
 def _tree():
-    return ast.parse(SRC.read_text())
+    return ast.parse("\n".join(p.read_text() for p in SRC.parent.glob("*.py")))
 
 
 def test_heavy_image_work_is_never_called_directly_from_async_code():
@@ -41,5 +41,5 @@ def test_heavy_image_work_is_offloaded_at_each_site():
 
 def test_version_probe_matches_class_version():
     src = SRC.read_text()
-    assert '__version__ = "1.8.2"' in src
+    assert '__version__ = "2.0.0"' in src
     assert 'name="version"' in src and 'f"puzzle v{self.__version__}"' in src
