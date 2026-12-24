@@ -338,3 +338,65 @@ async def test_levelup_event_routes_and_respects_opt_out(monkeypatch):
     settings.levelup_channel.return_value = None
     await WonderlandProfile.on_member_levelup(cog, guild=guild, member=member, new_level=35)
     assert target.send.await_count == 1
+
+
+@pytest.mark.asyncio
+async def test_studio_responds_to_click_during_render():
+    import weakref
+    from unittest.mock import AsyncMock
+    from . import views
+
+    studio = views.Studio(NS(live=weakref.WeakSet()), NS(id=1), {}, {"_owned": []})
+    interaction = NS(response=NS(defer=AsyncMock(), send_message=AsyncMock()))
+    async with studio.lock:
+        await asyncio.wait_for(studio.change(interaction, "Mirror"), timeout=0.1)
+    interaction.response.send_message.assert_awaited_once()
+    assert not studio.style
+
+
+@pytest.mark.asyncio
+async def test_studio_keeps_draft_when_preview_fails():
+    import weakref
+    from unittest.mock import AsyncMock
+    from . import views
+
+    cog = NS(live=weakref.WeakSet(), card=AsyncMock(side_effect=OSError("Image unavailable")))
+    studio = views.Studio(cog, NS(id=1), {}, {"_owned": []})
+    interaction = NS(response=NS(defer=AsyncMock()), edit_original_response=AsyncMock())
+    await studio.change(interaction, "Mirror")
+    assert studio.style["mirror"]
+    result = interaction.edit_original_response.call_args.kwargs
+    assert "draft is still intact" in result["content"]
+    assert result["attachments"] == []
+    assert not studio.is_finished()
+
+
+@pytest.mark.asyncio
+async def test_switching_between_color_forms_keeps_one_draft():
+    import weakref
+    from unittest.mock import AsyncMock
+    from . import views
+
+    user = NS(id=7)
+    cog = NS(live=weakref.WeakSet(), card=AsyncMock(return_value=NS()))
+    studio = views.Studio(cog, user, {}, {"_owned": []})
+    studio.tab = "Colors"
+    studio.build()
+    button_ids = {child.label: child.custom_id for child in studio.children if hasattr(child, "label")}
+    response = NS(defer=AsyncMock(), send_message=AsyncMock())
+    interaction = NS(user=user, response=response, edit_original_response=AsyncMock())
+    for index in range(8):
+        for label, field in (("Text colors", "name"), ("Detail colors", "bar")):
+            form = views.Form(studio, label)
+            assert {"Text colors", "Detail colors"} <= button_ids.keys()
+            for name, box in form.boxes.items():
+                box._value = f"#{index:02x}bbff" if name == field else ""
+            await form.on_submit(interaction)
+            assert {child.label: child.custom_id for child in studio.children
+                    if hasattr(child, "label")} == button_ids
+
+    assert studio.style == {"name": "#07bbff", "bar": "#07bbff"}
+    assert cog.card.await_count == 16
+    assert cog.card.call_args.kwargs["art_cache"] is studio.art_cache
+    assert cog.card.call_args.kwargs["preview"] is True
+    assert interaction.edit_original_response.await_count == 16

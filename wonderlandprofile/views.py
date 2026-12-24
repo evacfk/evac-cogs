@@ -5,6 +5,7 @@ from io import BytesIO
 import hashlib
 import logging
 import random
+from uuid import uuid4
 
 import discord
 
@@ -41,19 +42,24 @@ class Panel(discord.ui.View):
         await fail(i,error)
 
     def button(self,label,action,row=0,style=discord.ButtonStyle.secondary, *, emoji=None, disabled=False):
-        b=discord.ui.Button(label=label,row=row,style=style,emoji=emoji,disabled=disabled)
+        namespace = getattr(self, "control_namespace", None)
+        custom_id = f"{namespace}:button:{label}" if namespace else None
+        b=discord.ui.Button(label=label,row=row,style=style,emoji=emoji,disabled=disabled,custom_id=custom_id)
         async def click(i):
             await action(i,label)
         b.callback=click
         self.add_item(b)
 
-    def select(self,label,values,action,row=0,count=1, *, descriptions=None):
+    def select(self,label,values,action,row=0,count=1, *, descriptions=None, control_key=None):
         options = [discord.SelectOption(label=str(value)[:90], value=str(index),
                                         description=descriptions.get(value) if descriptions else None)
                    for index, value in enumerate(values)]
         if not options:
             return
-        menu=discord.ui.Select(placeholder=label,options=options,row=row,max_values=min(count,len(values)))
+        namespace = getattr(self, "control_namespace", None)
+        custom_id = f"{namespace}:select:{row}:{control_key or label}" if namespace else None
+        menu = discord.ui.Select(placeholder=label, options=options, row=row, max_values=min(count, len(values)),
+                                 **({"custom_id": custom_id} if custom_id else {}))
         async def choose(i):
             selected=[values[int(j)] for j in i.data["values"]]
             await action(i,selected[0] if count==1 else selected)
@@ -322,13 +328,15 @@ class Studio(Panel):
         self.undo=[]
         self.redo=[]
         self.images={}
+        self.art_cache = {}
+        self.control_namespace = uuid4().hex[:16]
         self.fontpage=0
         self.tab="Background"
         self.notice=""
 
     def build(self):
         self.clear_items()
-        self.select("Studio / "+self.tab,["Background","Adjust","Colors","Typography","Identity","Layout","Statistics","Showcase","Featured card","Rewards","Looks","Privacy"],self.switch)
+        self.select("Studio / "+self.tab,["Background","Adjust","Colors","Typography","Identity","Layout","Statistics","Showcase","Featured card","Rewards","Looks","Privacy"],self.switch,control_key="studio-tab")
         def choices(key,label,items,row=1,count=1):
             async def choose(i,value):
                 await self.change(i,key,value)
@@ -400,16 +408,34 @@ class Studio(Panel):
 
     async def refresh(self,i):
         self.build()
-        file=await self.cog.card(self.member,self.style,e.visible(self.data,self.hidden),self.images)
         bg=self.style.get("background","auto")
         text=f'**Profile Studio**  /  {self.style.get("layout","Wonderland")}  /  {e.SCENES[bg] if isinstance(bg,int) else bg}'
         text+="\n"+(self.notice or "Private preview. Save to apply your look and keep earned badges.")
-        await i.edit_original_response(content=text,attachments=[file],view=self)
+        attachments = []
+        try:
+            file = await self.cog.card(self.member, self.style, e.visible(self.data, self.hidden),
+                                       self.images, preview=True, art_cache=self.art_cache)
+            attachments.append(file)
+        except (OSError, ValueError, discord.HTTPException):
+            log.warning("Profile Studio could not render a preview", exc_info=True)
+            text += "\nThe preview couldn't load. Your draft is still intact. You can keep editing or save."
+        await i.edit_original_response(content=text, attachments=attachments, view=self)
+
+    async def editor_busy(self, interaction):
+        if self.lock.locked():
+            await interaction.response.send_message(
+                "Still updating your preview. Try that again when the card refreshes.", ephemeral=True
+            )
+            return True
+        return False
 
     async def switch(self,i,tab):
-        self.tab=tab
-        self.build()
-        await i.response.edit_message(view=self)
+        if await self.editor_busy(i):
+            return
+        async with self.lock:
+            self.tab=tab
+            self.build()
+            await i.response.edit_message(view=self)
 
     async def click(self,i,label):
         if label == "Badge guide":
@@ -422,8 +448,12 @@ class Studio(Panel):
         if label=="Requirements":
             return await i.response.send_message("\n".join(f"**{k}**  /  {v}" for k,v in e.FRAMES.items()),ephemeral=True)
         if label=="Next fonts":
-            self.fontpage=(self.fontpage+1)%((len(renderer.FONTS)+24)//25)
-            return await self.switch(i,self.tab)
+            if await self.editor_busy(i):
+                return
+            async with self.lock:
+                self.fontpage=(self.fontpage+1)%((len(renderer.FONTS)+24)//25)
+                self.build()
+                return await i.response.edit_message(view=self)
         if label in ("Warm gallery","Cool gallery","Font samples"):
             await i.response.defer(thinking=True,ephemeral=True)
             start=25*self.fontpage
@@ -431,14 +461,19 @@ class Studio(Panel):
             image=await asyncio.to_thread(renderer.samples,names,self.member.display_name,label=="Font samples")
             return await i.edit_original_response(attachments=[discord.File(BytesIO(image),filename="samples.png")])
         if label in FORMS or label=="Upload":
+            if await self.editor_busy(i):
+                return
             return await i.response.send_modal(Form(self,label))
         await self.change(i,label)
 
     async def change(self,i,key,val=None,attachment=None):
-        await i.response.defer()
+        if await self.editor_busy(i):
+            return
         async with self.lock:
             if self.is_finished():
+                await i.response.send_message("This editor is closed. Reopen Customize.", ephemeral=True)
                 return
+            await i.response.defer()
             self.notice=""
             s=self.style.copy()
             if key in ("Save","Cancel"):

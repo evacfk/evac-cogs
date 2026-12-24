@@ -12,7 +12,7 @@ from redbot.core.data_manager import cog_data_path
 from . import engine,providers,renderer,views
 
 log=logging.getLogger("red.wonderlandprofile")
-COG_VERSION="1.3.0"
+COG_VERSION="1.3.1"
 
 
 class WonderlandProfile(commands.Cog):
@@ -68,13 +68,21 @@ class WonderlandProfile(commands.Cog):
                 if f.stem not in keep:
                     f.unlink(missing_ok=True)
 
-    async def appearance_art(self, m, style, images, uploads):
+    async def appearance_art(self, m, style, images, uploads, art_cache=None):
         """Load the avatar and permitted background for either card format."""
         async def read(asset):
+            key = str(asset)
+            if art_cache is not None and key in art_cache:
+                return art_cache[key]
             try:
-                return await asyncio.wait_for(asset.with_static_format("png").with_size(512).read(),4)
+                raw = await asyncio.wait_for(asset.with_static_format("png").with_size(512).read(), 4)
             except Exception:
                 return None
+            if art_cache is not None:
+                if len(art_cache) >= 4:
+                    art_cache.pop(next(iter(art_cache)))
+                art_cache[key] = raw
+            return raw
         av=await read(m.avatar or m.default_avatar if style.get("global") else m.display_avatar)
         bg=style.get("background")
         raw=None
@@ -96,14 +104,14 @@ class WonderlandProfile(commands.Cog):
             style["background"]=random.randrange(40)
         return av, raw
 
-    async def card(self,m,style,data,images):
+    async def card(self,m,style,data,images, *, preview=False, art_cache=None):
         async with self.workers:
             settings=await self.config.guild(m.guild).all()
             style=style.copy()
             if not settings["custom_text"]:
                 for key in ("title","bio"):
                     style.pop(key,None)
-            av, raw = await self.appearance_art(m, style, images, settings["uploads"])
+            av, raw = await self.appearance_art(m, style, images, settings["uploads"], art_cache)
             pins=[n for n in style.get("pins",data["_owned"][:3]) if n in data["_owned"]]
             if engine.FRAMES.get(style.get("frame")) not in data["_owned"]:
                 style.pop("frame",None)
@@ -113,8 +121,11 @@ class WonderlandProfile(commands.Cog):
             featured = None
             if signature and style.get("layout") == "Collector":
                 featured = (signature[1], await providers.artwork(self.bot, m, signature[0]))
-            result = await asyncio.to_thread(renderer.draw, style, data, name, joined, av, raw, pins, featured)
-            return discord.File(BytesIO(result),filename="wonderland.png")
+            result = await asyncio.to_thread(
+                renderer.draw, style, data, name, joined, av, raw, pins, featured, preview=preview
+            )
+            filename = "wonderland-preview.jpg" if preview else "wonderland.png"
+            return discord.File(BytesIO(result), filename=filename)
 
     async def details(self, m, state, *, archive=False):
         data = await providers.snapshot(self.bot, m)

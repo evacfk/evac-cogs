@@ -67,7 +67,7 @@ def xp_label(data):
     return "LevelUp unavailable"
 
 
-def draw(style,data,display,joined,avatar,custom,pins,featured=None):
+def draw(style,data,display,joined,avatar,custom,pins,featured=None, *, preview=False):
     av=decode(avatar)
     s=e.resolve(av,style)
     layout=s.get("layout","Wonderland")
@@ -195,6 +195,11 @@ def draw(style,data,display,joined,avatar,custom,pins,featured=None):
             for y in (45,h-45):
                 d.regular_polygon((x,y,20),3+n%6,rotation=n*11,fill=dark,outline=ink,width=4)
                 d.ellipse((x-6,y-6,x+6,y+6),fill=ink)
+    if preview:
+        base.thumbnail((840, 840), Image.Resampling.LANCZOS)
+        buffer = BytesIO()
+        base.save(buffer, format="JPEG", quality=85)
+        return buffer.getvalue()
     return pack(base)
 
 
