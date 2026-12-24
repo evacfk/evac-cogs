@@ -42,6 +42,7 @@ Checked on 2026-12-16. Some stub suites skip integration tests. Use C for full R
 | verdict | B or C | Errors in A |
 | wonderevents | A, B or C | |
 | wonderland | C | Needs Red’s config_fr fixture |
+| wonderlandprofile | C | Real Red commands, Discord views and Pillow rendering |
 | wonderpet | B or C | Errors in A |
 
 ## Reading a failure

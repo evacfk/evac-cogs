@@ -1,0 +1,137 @@
+"""Pure profile rules. Missing appearance keys mean follow the avatar."""
+from colorsys import rgb_to_hsv, hsv_to_rgb
+from collections import Counter
+from dataclasses import dataclass
+
+SCENES = ("Rose Court|Dragon Ridge|Garnet Abbey|Maple Lake|Canyon Arch|Firefly Grove|Coral Coast|Clocktower|"
+          "Sky Keys|Honey Library|Sunflowers|Golden Dunes|Lotus Springs|Olive Hills|Tea Garden|Emerald Wood|"
+          "Jade Falls|Northern Lights|Mint Cavern|Island Cove|Sunken Temple|Winterglass|Cloud Kingdom|Star Lake|"
+          "Moon Palace|Observatory|Alpine Village|Wisteria|Glowcaps|Violet Gate|Night Market|Neon City|"
+          "Lotus Night|Candy Kingdom|Cherry Blossom|Twilight Castle|Ink Forest|Eclipse|Silver City|Snow Peaks").split("|")
+HUES = [0,6,352,358,20,34,15,27,39,31,51,43,78,63,95,132,151,140,165,185,
+        181,195,206,214,232,245,222,268,280,293,334,308,324,318,345,339]
+LIGHT = [70,42,27,55,53,42,82,38,90,62,82,78,63,44,78,40,72,40,75,88,
+         42,78,92,33,52,44,78,90,51,67,29,65,50,94,89,76]
+LAYOUTS = ["Wonderland","Classic","Minimal","Gaming","Showcase","Collector"]
+STATS = ["Messages","Voice hours","Stars","Coins","XP","Days here","Puzzle wins","Pieces",
+         "Trades","Unique cards","Sets","Prismatic","Quest streak","Quest sets","Pet best",
+         "Duel wins","Arena wins","Predictions","Bumps","Minigame wins","Casino wins","Badges"]
+
+
+def match(image):
+    if image is None:
+        return 24,"#9abaff"
+    # Weight vibrant clusters so a white backdrop doesn't drown out the subject.
+    sample = image.convert("RGBA").resize((36,36))
+    pixels = sample.get_flattened_data() if hasattr(sample,"get_flattened_data") else sample.getdata()
+    clusters = {}
+    bins = Counter()
+    for r,g,b,a in pixels:
+        if a < 100:
+            continue
+        h,s,v = rgb_to_hsv(r/255,g/255,b/255)
+        if s < .14 or v < .11:
+            bins[(-1,round(v*3))] += a/255
+        else:
+            bucket = (round(h*36)%36,round(v*5))
+            bins[bucket] += (1+4*s)*a/255
+            clusters.setdefault(bucket,[]).append((r,g,b))
+    if not bins:
+        return match(None)
+    (h,v),_ = bins.most_common(1)[0]
+    if h < 0:
+        return 36+v,["#b2a6ed","#a2b4d7","#c7e0f6","#d9f5ff"][v]
+    # Use the cluster's true average hue and brightness for close shades.
+    cluster=clusters[(h,v)]
+    h,_,v=rgb_to_hsv(*(sum(ch)/len(cluster)/255 for ch in zip(*cluster)))
+    def distance(i):
+        d = abs(h*360-HUES[i])
+        return min(d,360-d)**2 + ((v*100-LIGHT[i])*.27)**2
+    accent = "#%02x%02x%02x" % tuple(round(n*255) for n in hsv_to_rgb(h,.55,1))
+    return min(range(36),key=distance),accent
+
+
+def resolve(avatar, style):
+    index,color = match(avatar)
+    return {"background":index,"name":"#ffffff","stats":"#ffffff","accent":color,
+            "bar":color,"border":color,"labels":"#c8d4ec","titlecolor":color, **style}
+
+
+@dataclass(frozen=True)
+class Rule:
+    metric: str
+    target: int
+    rarity: str
+
+
+RULES = {}
+for metric, targets, names in [
+    ("Pieces",[1,100,500],"First Steps|Dedicated Collector|Mosaic"),
+    ("Puzzle wins",[1,5,25],"Last Piece|Puzzle Master|Grandmaster"),
+    ("Trades",[1,10,50],"Exchange|Master Trader|Merchant"),
+    ("First guesses",[1,5,20],"Sleuth|Detective|Inspector"),
+    ("Halfway",[1],"Getting Somewhere"),("Near misses",[1],"So Close"),
+    ("Late wins",[1],"Underdog"),("Team wins",[1],"Team Player"),
+    ("Unique cards",[10,100,250],"First Binder|Curator|Archivist"),
+    ("Sets",[1,5,10],"Full House|Librarian|Museum Keeper"),
+    ("Prismatic",[1,5,20],"Prism|Spectrum|Kaleidoscope"),
+    ("Quest best",[3,7,30],"Return Ticket|Creature of Habit|Unstoppable"),
+    ("Quest sets",[1,25,100],"Quest Seeker|Pathfinder|Cartographer"),
+    ("Pet best",[3,14,30],"Helping Paw|Loyal Companion|Guardian"),
+    ("Duel wins",[1,10,100],"Challenger|Duelist|Arena Champion"),
+    ("Arena wins",[1,3,10],"Last One Standing|Victor|Immortal"),
+    ("Predictions",[5,50,200],"Reader|Crowd Reader|Oracle"),
+    ("Bumps",[5,50,100],"Messenger|Herald|Town Crier"),
+    ("Minigame wins",[1,50,200],"Quick Draw|Reflex|Lightning"),
+    ("Stars",[1,25,100],"First Light|Stardust|Starstruck"),
+    ("Messages",[100,1000,10000],"Hello World|Storyteller|Familiar Face"),
+    ("Voice hours",[5,100,500],"Listener|The Regular|Echo"),
+    ("Level",[10,25,50,100],"Apprentice|Adventurer|Knight|Royalty"),
+    ("Prestige",[1,3,5],"Ascended|Reborn|Phoenix"),
+    ("Days here",[30,365,1095],"Resident|Wonderland Veteran|Elder"),
+    ("Badges",[10,25,50],"Explorer|Collector|Keeper of Keys"),
+]:
+    for tier,(target,name) in enumerate(zip(targets,names.split("|"),strict=True)):
+        RULES[name]=Rule(metric,target,["Common","Rare","Epic","Legendary"][tier])
+
+
+def earned(data, previous=()):
+    result=set(previous) | set(data.get("_badges",()))
+    for name,rule in RULES.items():
+        value=len(result) if rule.metric=="Badges" else data.get(rule.metric,0)
+        if value>=rule.target:
+            result.add(name)
+    return sorted(result & RULES.keys())
+
+
+def visible(data,privacy):
+    """Filter both highlights and detail pages before sending to anyone else."""
+    display=data.copy()
+    groups=data.get("_groups",{}).copy()
+    for section in privacy:
+        for key in groups.pop(section,{}):
+            display.pop(key,None)
+    display["_groups"]=groups
+    return display
+
+
+def shared_style(style):
+    # No attachment, profile text, pins, privacy choices or earned items transfer.
+    allowed={"layout","top","bottom","shape","size","x","y","zoom","mirror","right",
+             "font","titlefont","statsfont","scale","outline","brightness","shade",
+             "contrast","saturation","blur","name","stats","bar","accent","titlecolor","labels","border"}
+    clean={k:v for k,v in style.items() if k in allowed}
+    if style.get("background") not in ("upload","banner",None):
+        clean["background"]=style["background"]
+    return clean
+
+
+def order(data,owned):
+    def key(name):
+        rule=RULES[name]
+        return (name in owned,-data.get(rule.metric,-1)/rule.target,name)
+    return sorted(RULES,key=key)
+
+FRAMES={"Crown":"Royalty","Thorns":"Full House","Crystal":"Puzzle Master","Laurel":"Duelist",
+        "Starlight":"Starstruck","Aurora":"Prism","Ember":"Ascended","Moon":"Guardian",
+        "Clockwork":"Creature of Habit","Lantern":"Wonderland Veteran"}

@@ -1,0 +1,222 @@
+"""All Pillow work runs on a worker. Never fetch remote data from this module."""
+from functools import lru_cache
+from io import BytesIO
+from pathlib import Path
+from PIL import Image, ImageDraw, ImageFont, ImageOps, ImageFilter, ImageEnhance, ImageColor
+from . import engine as e
+
+ASSETS=Path(__file__).parent/"assets"
+FONTS={"Bold":ASSETS/"DejaVuSans-Bold.ttf","Book":ASSETS/"DejaVuSans.ttf","Royal":ASSETS/"DejaVuSerif-Bold.ttf"}
+
+
+@lru_cache(2)
+def atlas(n):
+    return Image.open(ASSETS/("dusk.jpg" if n else "dawn.jpg")).convert("RGB")
+
+
+@lru_cache(40)
+def scene(i):
+    art=atlas(i//20)
+    w,h=art.width/4,art.height/5
+    x,y=i%4,i%20//4
+    return art.crop((round(x*w)+4,round(y*h)+6,round((x+1)*w)-4,round((y+1)*h)-6))
+
+
+def decode(raw):
+    if not raw:
+        return None
+    im=Image.open(BytesIO(raw),formats=["JPEG","PNG","GIF","WEBP"])
+    if im.width*im.height>12500000 or max(im.size)>8192:
+        raise ValueError("Image too large. Use up to 12 megapixels.")
+    return ImageOps.exif_transpose(im).convert("RGBA")
+
+
+def pack(image):
+    buffer=BytesIO()
+    image.save(buffer,format="PNG")
+    return buffer.getvalue()
+
+
+def normalize(raw):
+    im=decode(raw)
+    im.thumbnail((1600,1200))
+    return pack(im.convert("RGB"))
+
+
+def font(key,size):
+    try:
+        return ImageFont.truetype(str(FONTS.get(key,FONTS["Bold"])),size)
+    except OSError:
+        return ImageFont.truetype(str(FONTS["Bold"]),size)
+
+
+def short(n):
+    if not isinstance(n,(int,float)):
+        return str(n)
+    for d,s in [(1e9,"B"),(1e6,"M"),(1e4,"K")]:
+        if abs(n)>=d:
+            return f"{n/(1000 if s=='K' else d):.1f}{s}"
+    return f"{n:,}"
+
+
+def draw(style,data,display,joined,avatar,custom,pins):
+    av=decode(avatar)
+    s=e.resolve(av,style)
+    layout=s.get("layout","Wonderland")
+    hero={"Classic":260,"Minimal":240,"Gaming":295,"Showcase":500,"Collector":390}.get(layout,335)
+    w=1080
+    h=hero+491
+    key=s["background"]
+    if custom and key in ("upload","banner"):
+        art=decode(custom).convert("RGB")
+    elif key=="gradient":
+        ramp=Image.linear_gradient("L").resize((w,hero))
+        art=ImageOps.colorize(ramp,s.get("top","#071026"),s.get("bottom",s["accent"]))
+    else:
+        art=scene(key if isinstance(key,int) else e.match(av)[0])
+    if s.get("mirror"):
+        art=ImageOps.mirror(art)
+    zoom=s.get("zoom",100)/100
+    x,y=s.get("x",50)/100,s.get("y",50)/100
+    art=ImageOps.fit(art,(int(w*zoom),int(hero*zoom)),centering=(x,y))
+    left,top=int((art.width-w)*x),int((art.height-hero)*y)
+    art=art.crop((left,top,left+w,top+hero))
+    for field,cls in [("brightness",ImageEnhance.Brightness),("contrast",ImageEnhance.Contrast),("saturation",ImageEnhance.Color)]:
+        if field in s:
+            art=cls(art).enhance(s[field]/100)
+    if s.get("blur"):
+        art=art.filter(ImageFilter.GaussianBlur(s["blur"]/5))
+    accent=s["accent"]
+    dark=tuple(v//14+6 for v in ImageColor.getrgb(accent))
+    base=Image.new("RGB",(w,h),dark)
+    shade=Image.linear_gradient("L").rotate(90).resize((w,hero)).point(lambda v:int((.16+.84*v/255)*(100-s.get("shade",10))*2.55))
+    right=s.get("right",False)
+    base.paste(art,(0,0),ImageOps.mirror(shade) if right else shade)
+    d=ImageDraw.Draw(base)
+    def txt(x,y,value,size,width,color=None,face=None,anchor="mm"):
+        value=str(value).replace("\n"," ")[:90]
+        size=int(size*s.get("scale",100)/100)
+        face=face or s.get("statsfont","Bold")
+        f=font(face,size)
+        length=d.textlength(value,font=f)
+        if length>width:
+            f=font(face,max(21,int(size*width/length)))
+            if d.textlength(value,font=f)>width:
+                while value and d.textlength(value+"...",font=f)>width:
+                    value=value[:-1]
+                value+="..."
+        d.text((x,y),value,font=f,fill=color or s["stats"],anchor=anchor,
+               stroke_width=s.get("outline",1),stroke_fill="#080d1c")
+    size=min(hero-50,s.get("size",196))
+    mask=Image.new("L",(size,size))
+    md=ImageDraw.Draw(mask)
+    shape=s.get("shape","Circle")
+    if shape=="Hexagon":
+        md.regular_polygon((size//2,size//2,size//2),6,fill=255)
+    else:
+        md.rounded_rectangle((0,0,size-1,size-1),{"Circle":size//2,"Square":0}.get(shape,32),fill=255)
+    ax=w-55-size if right else 55
+    ay=(hero-size)//2
+    base.paste(s["border"],(ax-6,ay-6,ax+size+6,ay+size+6),mask.resize((size+12,size+12)))
+    if av:
+        base.paste(ImageOps.fit(av,(size,size)),(ax,ay),mask)
+    else:
+        txt(ax+size//2,hero//2,display[:1],75,100)
+    start=55 if right else ax+size+38
+    mid=hero//2
+    txt(start,mid-79,"W O N D E R L A N D",22,460,accent,"Bold","lm")
+    txt(start,mid-23,display,62,w-size-160,s["name"],s.get("font","Royal"),"lm")
+    txt(start,mid+37,s.get("title") or "Member since "+joined,32,655,s["titlecolor"],s.get("titlefont","Bold"),"lm")
+    txt(start,mid+81,s.get("bio") or ("Joined "+joined if s.get("title") else ""),25,670,s["labels"],"Book","lm")
+    d.line((0,hero,w,hero),accent,3)
+    for px,field in [(195,"Level"),(540,"Rank"),(885,"Prestige")]:
+        txt(px,hero+53,field+" "+("#" if field=="Rank" and field in data else "")+str(data.get(field,"-")),39,310)
+    ratio=data.get("Progress",0)
+    d.rounded_rectangle((60,hero+96,1020,hero+115),9,"#344054")
+    if ratio:
+        d.rounded_rectangle((60,hero+96,60+max(18,int(960*ratio)),hero+115),9,s["bar"])
+    if "XP" in data:
+        txt(540,hero+149,f'{data["XP"]:,} / {data.get("Next",0):,} XP',27,820,s["labels"])
+    else:
+        txt(540,hero+149,"LevelUp unavailable",25,820,s["labels"])
+    slots=s.get("slots",e.STATS[:4])
+    for j,k in enumerate(slots):
+        cx=int((j+.5)*w/len(slots))
+        txt(cx,hero+223,short(data.get(k,"-")),44,230)
+        txt(cx,hero+270,k,28,245,s["labels"],"Book")
+    d.line((55,h-175,w-55,h-175),"#45546c",2)
+    if s.get("signature") in data.get("_cards",[]) and layout=="Collector":
+        pins=[s["signature"]]+pins[:2]
+    for i,label in enumerate(pins[:3]):
+        cx=int((i+.5)*w/len(pins[:3]))
+        badge=medal(icon(label))
+        base.paste(badge,(cx-42,h-161),badge)
+        txt(cx,h-48,label,28,325,accent)
+    if not pins:
+        txt(w//2,h-60,"WONDERLAND    /    "+joined,26,800,accent)
+    if layout!="Minimal":
+        d.rectangle((9,9,w-10,h-10),outline=s["border"],width=4)
+        for x in (24,w-24):
+            for y in (24,h-24):
+                d.regular_polygon((x,y,13),4,rotation=45,fill=s["border"])
+    if layout=="Gaming":
+        for j in range(6):
+            x=42+j*25
+            d.polygon([(x,hero+3),(x+15,hero+3),(x+25,hero+18),(x+10,hero+18)],fill=accent)
+    frame=s.get("frame")
+    if frame in e.FRAMES:
+        n=list(e.FRAMES).index(frame)
+        ink=["#ffd276","#ff7294","#9cddff","#e9bc4c","#ffffb4","#ce95ff","#ff905a","#e7ebff","#fab977","#a2fff2"][n]
+        d.rounded_rectangle((16,16,w-17,h-17),26,outline=ink,width=3)
+        for x in (45,w-45):
+            for y in (45,h-45):
+                d.regular_polygon((x,y,20),3+n%6,rotation=n*11,fill=dark,outline=ink,width=4)
+                d.ellipse((x-6,y-6,x+6,y+6),fill=ink)
+    return pack(base)
+
+
+@lru_cache(16)
+def medal(index):
+    sheet=Image.open(ASSETS/"medals.jpg")
+    x,y=index%4,index//4
+    image=sheet.crop((x*sheet.width//4,y*sheet.height//4,(x+1)*sheet.width//4,(y+1)*sheet.height//4)).resize((84,84))
+    mask=Image.new("L",image.size)
+    ImageDraw.Draw(mask).ellipse((4,4,80,80),fill=255)
+    image.putalpha(mask)
+    return image
+
+
+def icon(label):
+    if label not in e.RULES:
+        return 1
+    metric=e.RULES[label].metric
+    return {"Unique cards":1,"Sets":1,"Prismatic":1,"Pet best":2,"Duel wins":3,
+            "Stars":4,"Level":5,"Quest sets":6,"Quest best":6,"Voice hours":7,
+            "Messages":8,"Arena wins":9,"Predictions":10,"Minigame wins":11,
+            "Days here":12,"Prestige":13,"Badges":14,"Bumps":15}.get(metric,0)
+
+
+def discover_fonts(cog):
+    """Read LevelUp's installed font catalog without changing it."""
+    found={}
+    for attr in ("fonts","custom_fonts"):
+        root=getattr(cog,attr,None)
+        if root and Path(root).is_dir():
+            for p in sorted(Path(root).iterdir()):
+                if p.suffix.lower() in (".ttf",".otf") and p.is_file() and p.stat().st_size<=10000000:
+                    found[p.stem[:80]]=p
+    FONTS.update(found)
+
+
+def samples(names,display,typography):
+    height=90 if typography else 156
+    sheet=Image.new("RGB",(1000,((len(names)+1)//2)*height),"#111827")
+    d=ImageDraw.Draw(sheet)
+    for j,n in enumerate(names):
+        x,y=j%2*500,j//2*height
+        if typography:
+            d.text((x+20,y+4),display[:14],font=font(n,36),fill="white")
+        else:
+            sheet.paste(scene(e.SCENES.index(n)).resize((490,116)),(x+5,y))
+        d.text((x+20,y+height-38),n[:29],fill="#c8d4ec",font=font("Book",24))
+    return pack(sheet)

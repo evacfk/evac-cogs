@@ -1,0 +1,113 @@
+"""Read-only adapters. Each returns detached values and can fail independently."""
+import asyncio
+import logging
+from datetime import datetime, timezone
+
+from redbot.core import bank
+
+log=logging.getLogger("red.wonderlandprofile")
+
+
+def existing(cog,m):
+    if cog and getattr(cog,"initialized",True):
+        conf=cog.db.configs.get(m.guild.id)
+        if conf and getattr(conf,"enabled",True):
+            return conf,conf.users.get(m.id)
+    return None,None
+
+
+def level(cog,m):
+    conf,u=existing(cog,m)
+    if u is None:
+        return {}
+    res={"Level":u.level,"XP":int(u.xp),"Messages":u.messages,"Stars":u.stars,
+         "Voice hours":round(u.voice/3600,2),"Prestige":u.prestige}
+    get=conf.algorithm.get_xp
+    start,end=get(u.level),get(u.level+1)
+    res.update(Progress=max(0,min(1,(u.xp-start)/max(1,end-start))),Next=end)
+    bonus=get(conf.prestigelevel) if conf.prestigedata and conf.prestigelevel else 0
+    score=u.xp+u.prestige*bonus
+    rank=1
+    before=True
+    for uid,row in conf.users.items():
+        if uid==m.id:
+            before=False
+            continue
+        points=row.xp+row.prestige*bonus
+        if (points>score or (points==score and before)) and m.guild.get_member(uid):
+            rank+=1
+    return dict(res, Rank=rank)
+
+
+async def read(key,c,m):
+    if key=="Bank":
+        return {"Coins":await bank.get_balance(m)}
+    if not c:
+        return {}
+    if key=="LevelUp":
+        return level(c,m)
+    if key=="Puzzle":
+        row=await c.get_puzzle_profile(m)
+        fields=["pieces_collected","puzzles_won","trades","detective","team","near","half","underdog","tasks"]
+        labels=["Pieces","Puzzle wins","Trades","First guesses","Team wins","Near misses","Halfway","Late wins","Puzzle tasks"]
+        return dict(zip(labels,[row.get(k,0) for k in fields]),_badges=row.get("badges",[]))
+    if key=="DailyQuests":
+        summary=await c.quest_summary(m) or {}
+        data={"Quest streak":summary.get("streak",0),"Quest best":summary.get("best",0),
+              "Quest sets":summary.get("sets",0)}
+        for item in await c.day_status(m):
+            if item["key"]=="quests":
+                data["Today"]=f'{item["count"]}/{item["total"]}' if item["total"] else "Not dealt"
+        return data
+    if key=="Casino":
+        group=c.config.user(m) if await c.casino_is_global() else c.config.member(m)
+        row=await group.all()
+        return {"Casino wins":sum(row.get("Won",{}).values()),"Casino games":sum(row.get("Played",{}).values())}
+    row=await c.config.member(m).all()
+    if key=="CardCollect":
+        cards=row.get("collection",[])
+        ids=set(map(str,cards))
+        pool=await c.config.guild(m.guild).pool()
+        active={str(k) for k,v in pool.items() if not v.get("retired")}
+        showcase=[pool[str(k)]["name"] for k in row.get("showcase_card_ids",[]) if str(k) in ids and str(k) in pool]
+        return {"Unique cards":len(ids),"Copies":len(cards),"Active set":f"{len(active & ids)}/{len(active)}",
+                "Sets":len(row.get("sets_claimed",[])),"Pull streak":row.get("daily_streak",0),
+                "Prismatic":sum(v==2 and str(k) in ids for k,v in row.get("finishes",{}).items()),
+                "Showcase":", ".join(showcase) or "None","_cards":showcase}
+    if key=="WonderPet":
+        weeks=await c.config.guild(m.guild).week_carers()
+        return {"Pet best":row.get("best_streak",0),"Recent care":sum(w.get(str(m.id),0) for w in weeks.values())}
+    if key=="MinigameHub":
+        games=row.get("games",{})
+        return {"Minigame wins":sum(g.get("good",0) for g in games.values()),
+                **{k:f'{g.get("good",0)} won, best streak {g.get("highest_streak",0)}' for k,g in games.items()}}
+    if key=="Duel":
+        wins,losses=row.get("wins",0),row.get("losses",0)
+        return {"Duel wins":wins,"Losses":losses,"Win rate":f"{wins/max(1,wins+losses):.0%}",
+                "Duel net":row.get("coins_won",0)-row.get("coins_lost",0)}
+    if key=="HungerGames":
+        return {"Arena wins":row.get("wins",0),"Kills":row.get("kills",0),"Editions":row.get("editions",0)}
+    if key=="Verdict":
+        return {"Predictions":row.get("correct",0),"Rounds":row.get("played",0),"Verdict best":row.get("best_streak",0)}
+    return {"Bumps":row.get("total_bumps",0)}
+
+
+async def snapshot(bot,m):
+    async def safe(key,c):
+        try:
+            return key,await asyncio.wait_for(read(key,c,m),2)
+        except Exception:
+            log.warning("Profile reader failed for %s",key,exc_info=True)
+            return key,{}
+    pairs={"LevelUp":bot.get_cog("LevelUp"),"Bank":None,"CardCollect":bot.get_cog("CardCollect"),
+           "Puzzle":bot.get_cog("Puzzle"),"DailyQuests":bot.get_cog("DailyQuests"),
+           "Duel":bot.get_cog("Duel"),"MinigameHub":bot.get_cog("MinigameHub"),
+           "WonderPet":bot.get_cog("WonderPet"),"BumpReward":bot.get_cog("BumpReward"),
+           "HungerGames":bot.get_cog("HungerGames"),"Verdict":bot.get_cog("Verdict"),
+           "Casino":bot.get_cog("Casino")}
+    groups=dict(await asyncio.gather(*(safe(k,v) for k,v in pairs.items())))
+    data={k:v for row in groups.values() for k,v in row.items()}
+    if m.joined_at:
+        data["Days here"]=(datetime.now(timezone.utc)-m.joined_at).days
+    data["_groups"]=groups
+    return data

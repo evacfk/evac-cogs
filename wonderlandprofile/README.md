@@ -1,0 +1,22 @@
+# Wonderland Profile
+
+Open `.wprofile` or `.wprofile @member`. The original LevelUp profile stays available. Viewing a profile does not save a profile record. Cards already posted are snapshots. Reopen the command to see the latest avatar and statistics. Interactive controls expire after ten minutes.
+
+## Get started
+
+- **Customize > Background** follows your avatar by default. The renderer samples its visible colors, selects one of 40 landscape scenes and coordinates the outline, accent, title and progress bar. Transparent avatars fall back to Moon Palace. The server avatar takes priority. Change to the global avatar under Identity.
+- Pick a scene to lock just the background, or use Auto to follow your avatar again. Colors > Avatar colors clears color overrides. Layout > Reset starts a fresh draft.
+- Browse both galleries under Adjust. Upload a picture you have permission to use, paste a direct public HTTPS image URL, or choose your Discord banner. Uploads are limited to 5 MB and 12 megapixels. Images are rendered as stills. The editor saves a local image copy only on Save.
+- Layout > Import LevelUp previews the closest layout and compatible colors, font and background. Inspect before saving. No changes go back to LevelUp. Font samples use the bundled DejaVu fonts and readable installed LevelUp fonts.
+- Pick up to four highlight statistics. Showcase pins up to three earned badges. Rewards lists the ten frames and requirements. The Collector layout can show a CardCollect showcase name.
+- Looks has five presets and five previous appearances. Save commits the draft, slots and earned badges together. Cancel discards changes. Undo and Redo affect appearance edits only.
+- Privacy hides selected statistics from future public cards and visitor detail views. Badges can still indicate milestones. Theme sharing is opt-in. A visitor presses Customize to preview a shared style with their own data. Personal uploads, text, frames and achievements never transfer.
+- Admins can use `.wprofile settings` to control uploaded images and custom text.
+
+## Integration notes
+
+Providers in providers.py return detached dictionaries. Add a metric to the appropriate reader and define its milestones in engine.py. Keep published achievement names stable as these are the persistence keys. Live progress is derived on demand. Pressing Save archives earned achievements, including retroactive unlocks. Unarchived milestones based on changing metrics can disappear. Rarity indicates difficulty, not the percentage of server members.
+
+The LevelUp adapter reads existing profiles in db.configs and conf.users. It never calls get_conf, get_profile or LevelUp's profile renderer. Test the installed version against one known member with prestige, one without and a new account. Missing integrations should be absent or display a dash. Seasons use the history retained by Puzzle.
+
+Local validation uses the real Red environment in TESTING.md. Keep distribution assets with the cog, including assets/LICENSE.txt for DejaVu fonts.

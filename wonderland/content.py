@@ -116,6 +116,7 @@ PAGES = (
     )),
     Page("profile", "🌟", "Profile & Levels", "Your progress, your stats and your milestones.", (
         Entry(".wld stats [@user]", "your record across every game"),
+        Entry(".wprofile [@user]", "avatar-matched member card, badges, seasons and private Customize studio", requires=("wprofile",)),
         Entry(".profile", "view your profile", requires=("profile",)),
         Entry(".setprofile", "customize your profile", requires=("setprofile",)),
         Entry(".leveltop", "the level leaderboard", requires=("leveltop",)),

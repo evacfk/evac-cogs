@@ -1,0 +1,9 @@
+{
+  "author":["evacfk"],
+  "version":"1.0.0",
+  "short":"Avatar-matched member cards, achievements and a private profile studio.",
+  "description":"Wonderland Profile reads existing game progress and renders a customizable profile with 40 automatic backgrounds.",
+  "requirements":["Pillow>=10.1"],
+  "tags":["community","stats","profile"],
+  "end_user_data_statement":"Stores saved appearance choices, uploaded backgrounds, previous looks, presets and claimed achievements per member and guild. No LevelUp data is changed."
+}
