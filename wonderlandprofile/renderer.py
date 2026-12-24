@@ -59,7 +59,7 @@ def short(n):
     return f"{n:,}"
 
 
-def draw(style,data,display,joined,avatar,custom,pins):
+def draw(style,data,display,joined,avatar,custom,pins,featured=None):
     av=decode(avatar)
     s=e.resolve(av,style)
     layout=s.get("layout","Wonderland")
@@ -145,14 +145,15 @@ def draw(style,data,display,joined,avatar,custom,pins):
         txt(cx,hero+223,short(data.get(k,"-")),44,230)
         txt(cx,hero+270,k,28,245,s["labels"],"Book")
     d.line((55,h-175,w-55,h-175),"#45546c",2)
-    if s.get("signature") in data.get("_cards",[]) and layout=="Collector":
-        pins=[s["signature"]]+pins[:2]
-    for i,label in enumerate(pins[:3]):
-        cx=int((i+.5)*w/len(pins[:3]))
-        badge=medal(icon(label))
-        base.paste(badge,(cx-42,h-161),badge)
+    entries = [(label, medal(icon(label))) for label in pins[:3]]
+    if featured:
+        label, artwork = featured
+        entries = [(label, card_tile(artwork, (126, 100)) or medal(1))] + entries[:2]
+    for i, (label, badge) in enumerate(entries):
+        cx = int((i + .5) * w / len(entries))
+        base.paste(badge, (cx - badge.width // 2, h - 117 - badge.height // 2), badge)
         txt(cx,h-48,label,28,325,accent)
-    if not pins:
+    if not entries:
         txt(w//2,h-60,"WONDERLAND    /    "+joined,26,800,accent)
     if layout!="Minimal":
         d.rectangle((9,9,w-10,h-10),outline=s["border"],width=4)
@@ -220,3 +221,31 @@ def samples(names,display,typography):
             sheet.paste(scene(e.SCENES.index(n)).resize((490,116)),(x+5,y))
         d.text((x+20,y+height-38),n[:29],fill="#c8d4ec",font=font("Book",24))
     return pack(sheet)
+
+
+def card_tile(raw, size):
+    try:
+        image = decode(raw)
+    except (OSError, ValueError, Image.DecompressionBombError):
+        return None
+    if image is not None:
+        return ImageOps.fit(image, size)
+
+
+def showcase_sheet(cards):
+    """Render local CardCollect art with readable captions on one attachment."""
+    tiles = [(name, card_tile(raw, (300, 360))) for name, raw in cards]
+    if not any(tile for _, tile in tiles):
+        return None
+    image = Image.new("RGB", (24 + 324 * len(tiles), 432), "#10182b")
+    draw = ImageDraw.Draw(image)
+    for index, (name, tile) in enumerate(tiles):
+        left = 24 + 324 * index
+        draw.rounded_rectangle((left-2, 18, left+302, 413), 8, fill="#1c2941", outline="#9abaff", width=2)
+        if tile:
+            image.paste(tile, (left, 20), tile)
+        else:
+            badge = medal(1)
+            image.paste(badge, (left+108, 150), badge)
+        draw.text((left+150, 397), name[:22], font=font("Bold", 20), fill="white", anchor="mm")
+    return pack(image)

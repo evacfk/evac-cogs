@@ -69,11 +69,16 @@ async def read(key,c,m):
         ids=set(map(str,cards))
         pool=await c.config.guild(m.guild).pool()
         active={str(k) for k,v in pool.items() if not v.get("retired")}
-        showcase=[pool[str(k)]["name"] for k in row.get("showcase_card_ids",[]) if str(k) in ids and str(k) in pool]
+        entries = [
+            (int(key), pool[str(key)]["name"])
+            for key in row.get("showcase_card_ids", [])
+            if str(key) in ids and str(key) in pool and not pool[str(key)].get("deletion_pending")
+        ]
+        showcase = [name for _, name in entries]
         return {"Unique cards":len(ids),"Copies":len(cards),"Active set":f"{len(active & ids)}/{len(active)}",
                 "Sets":len(row.get("sets_claimed",[])),"Pull streak":row.get("daily_streak",0),
                 "Prismatic":sum(v==2 and str(k) in ids for k,v in row.get("finishes",{}).items()),
-                "Showcase":", ".join(showcase) or "None","_cards":showcase}
+                "Showcase":", ".join(showcase) or "None","_cards":showcase,"_showcase":entries}
     if key=="WonderPet":
         weeks=await c.config.guild(m.guild).week_carers()
         return {"Pet best":row.get("best_streak",0),"Recent care":sum(w.get(str(m.id),0) for w in weeks.values())}
@@ -111,3 +116,22 @@ async def snapshot(bot,m):
         data["Days here"]=(datetime.now(timezone.utc)-m.joined_at).days
     data["_groups"]=groups
     return data
+
+
+def signature(data, selection):
+    """Resolve stable card IDs and migrate existing name-based selections on read."""
+    for card_id, name in data.get("_showcase", []):
+        if selection == card_id or selection == name:
+            return card_id, name
+    return None
+
+
+async def artwork(bot, member, card_id):
+    cardcollect = bot.get_cog("CardCollect")
+    read = getattr(cardcollect, "character_build_art", None)
+    if read is not None:
+        try:
+            return await asyncio.wait_for(asyncio.to_thread(read, member.guild, card_id), 2)
+        except (TimeoutError, OSError, ValueError):
+            log.debug("Could not read featured card artwork", exc_info=True)
+    return None

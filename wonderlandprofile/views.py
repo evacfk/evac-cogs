@@ -8,7 +8,7 @@ import random
 
 import discord
 
-from . import engine as e, media,renderer
+from . import engine as e, media, providers, renderer
 
 log=logging.getLogger("red.wonderlandprofile")
 
@@ -40,8 +40,8 @@ class Panel(discord.ui.View):
     async def on_error(self,i,error,item):
         await fail(i,error)
 
-    def button(self,label,action,row=0,style=discord.ButtonStyle.secondary):
-        b=discord.ui.Button(label=label,row=row,style=style)
+    def button(self,label,action,row=0,style=discord.ButtonStyle.secondary, *, emoji=None, disabled=False):
+        b=discord.ui.Button(label=label,row=row,style=style,emoji=emoji,disabled=disabled)
         async def click(i):
             await action(i,label)
         b.callback=click
@@ -78,12 +78,19 @@ class Admin(Panel):
         await i.response.edit_message(view=self)
 
 
+TABS = {"Achievements": "🏅", "Collections": "🃏", "Games": "🎮", "Seasons": "🌙"}
+GAME_NAMES = {"Puzzle": "Puzzle", "DailyQuests": "Daily quests", "Duel": "Duels",
+              "MinigameHub": "Minigames", "WonderPet": "WonderPet", "BumpReward": "Server bumps",
+              "HungerGames": "Hunger Games", "Verdict": "Verdict", "Casino": "Casino"}
+
+
 class Public(Panel):
     def __init__(self,cog,uid):
         super().__init__(cog)
         self.uid=uid
-        for label in ("Achievements","Collections","Games","Seasons","Customize"):
-            self.button(label,self.open,style=discord.ButtonStyle.primary if label=="Customize" else discord.ButtonStyle.secondary)
+        for label, emoji in {**TABS, "Customize": "🎨"}.items():
+            self.button(label, self.open, emoji=emoji,
+                        style=discord.ButtonStyle.primary if label=="Customize" else discord.ButtonStyle.secondary)
 
     async def open(self,i,label):
         m=i.guild.get_member(self.uid)
@@ -91,14 +98,14 @@ class Public(Panel):
             raise ValueError("Run .wprofile to customize your own card.")
         await i.response.defer(ephemeral=True,thinking=True)
         state=await self.cog.config.member(m).profile()
-        data=await self.cog.details(m,state)
+        data=await self.cog.details(m,state,archive=m.id == i.user.id)
         if label=="Customize" and self.uid!=i.user.id:
             if not state.get("sharing"):
                 raise ValueError("Only the owner can edit this card. Open .wprofile to edit yours.")
             source=e.shared_style(state.get("style",{}))
             m=i.user
             state=await self.cog.config.member(m).profile()
-            editor=Studio(self.cog,m,state,await self.cog.details(m,state))
+            editor=Studio(self.cog,m,state,await self.cog.details(m,state,archive=True))
             editor.undo.append(editor.style)
             editor.style={**{k:v for k,v in editor.style.items() if k in ("bio","title","pins","signature","slots","frame")},**source}
             editor.notice="Shared theme on your own profile. Save to apply or Cancel to discard."
@@ -109,50 +116,65 @@ class Public(Panel):
             return await editor.refresh(i)
         if self.uid!=i.user.id:
             data=e.visible(data,state.get("hidden",[]))
-        if label=="Achievements":
-            pages=Library(self.cog,i.user.id,data)
-            return await i.edit_original_response(embed=pages.embed(),view=pages)
-        embed=discord.Embed(title=f"{m.display_name} | {label}",color=0x98b8ff)
-        if label=="Seasons":
-            puzzle=self.cog.bot.get_cog("Puzzle")
-            boards=await puzzle.config.guild(i.guild).seasons() if puzzle else {}
-            for month,board in sorted(boards.items(),reverse=True)[:13]:
-                row=board.get(str(m.id))
-                if row:
-                    embed.add_field(name=month,value=f"{row.get('points',0)} pts / {row.get('pieces_collected',0)} pieces / {row.get('puzzles_won',0)} wins",inline=False)
-            embed.description="Puzzle seasons (Pacific)" if puzzle else "Puzzle is unavailable."
-        else:
-            for name,row in data["_groups"].items():
-                if (name=="CardCollect")!=(label=="Collections"):
-                    continue
-                lines=[f"**{k}**  {v}" for k,v in row.items() if not k.startswith("_") and k not in ("Next","Progress")]
-                if lines:
-                    embed.add_field(name=name,value="\n".join(lines)[:650],inline=False)
-        if not embed.fields:
-            embed.description="No results available yet."
-        await i.edit_original_response(embed=embed)
+        browser = Browser(self.cog, i.user.id, m, data, state.get("style", {}), label)
+        await browser.render(i)
 
 
-class Library(Panel):
-    def __init__(self,cog,owner,data):
-        super().__init__(cog,owner)
-        self.data=data
-        self.owned=data["_owned"]
-        self.page=0
-        self.mode="All"
-        self.select("Filter badges",["All","Earned","In progress","Epic","Legendary"],self.navigate)
-        for name in ("Previous","Next"):
-            self.button(name,self.navigate,1)
+class Browser(Panel):
+    """Swap tabs in a single private message with artwork and readable stats."""
+    def __init__(self, cog, viewer, member, data, style, tab):
+        super().__init__(cog, viewer)
+        self.data = data
+        self.owned = data["_owned"]
+        self.page = 0
+        self.mode = "All"
+        self.member = member
+        self.style = style
+        self.tab = tab
+        self.game = None
+        self.gallery = None
+        self.gallery_read = False
+        self.seasons = None
+        self.games = [key for key in GAME_NAMES if data["_groups"].get(key)]
 
-    async def navigate(self,i,label):
-        if label in ("Previous","Next"):
-            self.page+=1 if label=="Next" else -1
-        else:
-            self.mode=label
-            self.page=0
-        await i.response.edit_message(embed=self.embed(),view=self)
+    def build(self):
+        self.clear_items()
+        for tab, emoji in TABS.items():
+            active = tab == self.tab
+            self.button(tab, self.open_tab, emoji=emoji, disabled=active,
+                        style=discord.ButtonStyle.primary if active else discord.ButtonStyle.secondary)
+        if self.tab == "Achievements":
+            self.select(f"Filter · {self.mode}", ["All", "Earned", "In progress", "Epic", "Legendary"],
+                        self.navigate, 1)
+            for label in ("Previous", "Next"):
+                self.button(label, self.navigate, 2)
+        elif self.tab == "Games":
+            self.select(GAME_NAMES.get(self.game, "Choose a game"), [GAME_NAMES[k] for k in self.games],
+                        self.select_game, 1)
 
-    def embed(self):
+    async def open_tab(self, interaction, tab):
+        await interaction.response.defer()
+        async with self.lock:
+            self.tab = tab
+            await self.render(interaction)
+
+    async def select_game(self, interaction, label):
+        await interaction.response.defer()
+        async with self.lock:
+            self.game = next(key for key in self.games if GAME_NAMES[key] == label)
+            await self.render(interaction)
+
+    async def navigate(self, interaction, label):
+        await interaction.response.defer()
+        async with self.lock:
+            if label in ("Previous", "Next"):
+                self.page += 1 if label == "Next" else -1
+            else:
+                self.mode = label
+                self.page = 0
+            await self.render(interaction)
+
+    def achievement_embed(self):
         rows=[n for n in e.order(self.data,self.owned) if self.mode in
               ("All",e.RULES[n].rarity,"Earned" if n in self.owned else "In progress")]
         total=max(1,(len(rows)+5)//6)
@@ -162,9 +184,79 @@ class Library(Panel):
             rule=e.RULES[name]
             metric=self.data.get(rule.metric)
             status="Earned" if name in self.owned else ("Unavailable" if metric is None else f"{metric}/{rule.target}")
+            if metric is not None and name not in self.owned:
+                fill = round(10 * min(1, max(0, metric / rule.target)))
+                status += "\n`" + "━" * fill + "─" * (10-fill) + "`"
             card.add_field(name=name+"  /  "+rule.rarity,value=f"{rule.metric} · {rule.target}    |    {status}",inline=False)
         card.set_footer(text=f"{self.mode} · Page {self.page+1}/{total} · Pin badges in Customize")
         return card
+    async def render(self, interaction):
+        self.build()
+        if self.tab == "Achievements":
+            embed = self.achievement_embed()
+        else:
+            embed = discord.Embed(title=self.tab, color=0x98b8ff)
+        embed.set_author(name=self.member.display_name, icon_url=self.member.display_avatar.url)
+        if self.style.get("accent"):
+            embed.colour = discord.Colour(int(self.style["accent"][1:], 16))
+        attachments = []
+        if self.tab == "Collections":
+            row = self.data["_groups"].get("CardCollect", {})
+            if row:
+                have, total = (int(part) for part in row["Active set"].split("/"))
+                fraction = have / total if total else 0
+                fill = round(fraction * 12)
+                embed.description = (
+                    f"**Active collection · {have:,}/{total:,} ({fraction:.0%})**\n"
+                    f"`{'━' * fill}{'─' * (12-fill)}`"
+                )
+                self.add_stats(embed, row, ["Unique cards", "Copies", "Sets", "Pull streak", "Prismatic"])
+                cards = row.get("_showcase", [])[:3]
+                if cards:
+                    embed.add_field(name="Showcase", value=" · ".join(
+                        discord.utils.escape_markdown(name) for _, name in cards)[:1024], inline=False)
+                    if not self.gallery_read:
+                        art = await asyncio.gather(*(providers.artwork(self.cog.bot, self.member, key) for key, _ in cards))
+                        self.gallery = await asyncio.to_thread(renderer.showcase_sheet,
+                                                               [(name, raw) for (_, name), raw in zip(cards, art)])
+                        self.gallery_read = True
+                    if self.gallery:
+                        attachments.append(discord.File(BytesIO(self.gallery), filename="showcase.png"))
+                        embed.set_image(url="attachment://showcase.png")
+            else:
+                embed.description = "CardCollect data is unavailable."
+        elif self.tab == "Games":
+            if self.games:
+                key = self.game or self.games[0]
+                embed.title = GAME_NAMES[key]
+                self.add_stats(embed, self.data["_groups"][key])
+            else:
+                embed.description = "Game stats are unavailable."
+        elif self.tab == "Seasons":
+            if self.seasons is None:
+                puzzle = self.cog.bot.get_cog("Puzzle")
+                try:
+                    boards = await asyncio.wait_for(puzzle.config.guild(self.member.guild).seasons(), 2) if puzzle else {}
+                    self.seasons = [(month, board[str(self.member.id)])
+                                    for month, board in sorted(boards.items(), reverse=True)
+                                    if str(self.member.id) in board][:13]
+                except Exception:
+                    log.debug("Could not load Puzzle seasons", exc_info=True)
+                    self.seasons = []
+            embed.description = "Puzzle standings by month (Pacific time)." if self.seasons else "No Puzzle seasons to show."
+            for month, row in self.seasons:
+                embed.add_field(name=month, value=(f"**{row.get('points', 0):,} points** · "
+                                f"{row.get('pieces_collected', 0):,} pieces · {row.get('puzzles_won', 0):,} wins"),
+                                inline=False)
+        await interaction.edit_original_response(embed=embed, view=self, attachments=attachments,
+                                                 allowed_mentions=discord.AllowedMentions.none())
+
+    @staticmethod
+    def add_stats(embed, row, keys=None):
+        for key in keys or [k for k in row if not k.startswith("_")]:
+            value = row.get(key)
+            if value is not None:
+                embed.add_field(name=key[:256], value=(f"{value:,}" if isinstance(value, (int, float)) else str(value))[:180], inline=True)
 
 
 COLORS=["name","titlecolor","stats","labels","accent","bar","border"]
@@ -226,7 +318,7 @@ class Studio(Panel):
 
     def build(self):
         self.clear_items()
-        self.select("Studio / "+self.tab,["Background","Adjust","Colors","Typography","Identity","Layout","Statistics","Showcase","Rewards","Looks","Privacy"],self.switch)
+        self.select("Studio / "+self.tab,["Background","Adjust","Colors","Typography","Identity","Layout","Statistics","Showcase","Featured card","Rewards","Looks","Privacy"],self.switch)
         def choices(key,label,items,row=1,count=1):
             async def choose(i,value):
                 await self.change(i,key,value)
@@ -261,8 +353,15 @@ class Studio(Panel):
             badges=self.data["_owned"]
             for idx in range(3):
                 choices("addpin","Pin or unpin a badge / "+str(idx+1),badges[idx*25:idx*25+25],idx+1)
-            if len(badges)<=50:
-                choices("signature","Collector layout signature",self.data.get("_cards",[])[:25],3)
+        elif self.tab == "Featured card":
+            entries = self.data.get("_showcase", [])
+            if entries:
+                labels = {f"{name[:68]} · #{card_id}": card_id for card_id, name in entries[:24]}
+                async def pick_card(interaction, label):
+                    await self.change(interaction, "signature", labels.get(label))
+                self.select("Choose artwork for the Collector layout", ["None", *labels], pick_card, 1)
+            else:
+                buttons(["Add cards with .card showcase add"], 1)
         elif self.tab=="Rewards":
             choices("frame","Unlocked frames",["Default"]+[k for k,v in e.FRAMES.items() if v in self.data["_owned"]])
             choices("earnedtitle","Equip achievement title",self.data["_owned"][:25],2)
@@ -291,6 +390,8 @@ class Studio(Panel):
         await i.response.edit_message(view=self)
 
     async def click(self,i,label):
+        if label == "Add cards with .card showcase add":
+            return await i.response.send_message("Add a card to your CardCollect showcase, then reopen Customize.", ephemeral=True)
         if label=="Requirements":
             return await i.response.send_message("\n".join(f"**{k}**  /  {v}" for k,v in e.FRAMES.items()),ephemeral=True)
         if label=="Next fonts":

@@ -12,7 +12,7 @@ from redbot.core.data_manager import cog_data_path
 from . import engine,providers,renderer,views
 
 log=logging.getLogger("red.wonderlandprofile")
-COG_VERSION="1.0.0"
+COG_VERSION="1.1.0"
 
 
 class WonderlandProfile(commands.Cog):
@@ -20,7 +20,7 @@ class WonderlandProfile(commands.Cog):
     def __init__(self,bot):
         self.bot=bot
         self.config=Config.get_conf(self,identifier=0x575046313030,force_registration=True)
-        self.config.register_member(profile={})
+        self.config.register_member(profile={}, achievements=[])
         self.config.register_guild(uploads=True,custom_text=True)
         self.live=weakref.WeakSet()
         self.locks=weakref.WeakValueDictionary()
@@ -104,13 +104,28 @@ class WonderlandProfile(commands.Cog):
                 style.pop("frame",None)
             name=m.name if style.get("username") else m.display_name
             joined=m.joined_at.strftime("%b %Y") if m.joined_at else "Unknown"
-            result=await asyncio.to_thread(renderer.draw,style,data,name,joined,av,raw,pins)
+            signature = providers.signature(data, style.get("signature"))
+            featured = None
+            if signature and style.get("layout") == "Collector":
+                featured = (signature[1], await providers.artwork(self.bot, m, signature[0]))
+            result = await asyncio.to_thread(renderer.draw, style, data, name, joined, av, raw, pins, featured)
             return discord.File(BytesIO(result),filename="wonderland.png")
 
-    async def details(self,m,state):
-        data=await providers.snapshot(self.bot,m)
-        data["_owned"]=engine.earned(data,state.get("earned",[]))
-        data["Badges"]=len(data["_owned"])
+    async def details(self, m, state, *, archive=False):
+        data = await providers.snapshot(self.bot, m)
+        field = self.config.member(m).achievements
+        legacy = state.get("earned", [])
+        if archive and not getattr(m, "bot", False):
+            lock = self.locks.setdefault((m.guild.id, m.id), asyncio.Lock())
+            async with lock:
+                saved = await field()
+                owned = engine.earned(data, set(saved) | set(legacy))
+                if owned != saved:
+                    await field.set(owned)
+        else:
+            owned = engine.earned(data, set(await field()) | set(legacy))
+        data["_owned"] = owned
+        data["Badges"] = len(owned)
         return data
 
     @commands.group(name="wprofile",invoke_without_command=True)
@@ -121,7 +136,7 @@ class WonderlandProfile(commands.Cog):
         m=member or ctx.author
         async with ctx.typing():
             state=await self.config.member(m).profile()
-            data=await self.details(m,state)
+            data = await self.details(m, state, archive=m.id == ctx.author.id)
             view=views.Public(self,m.id)
             try:
                 file=await self.card(m,state.get("style",{}),engine.visible(data,state.get("hidden",[])),{})

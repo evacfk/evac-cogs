@@ -76,7 +76,8 @@ async def test_studio_pages():
         form=views.Form(editor,key)
         assert 1<=len(form.to_components())<=5
     assert views.Public(cog,1).to_components()
-    assert views.Library(cog,1,data).embed().fields
+    browser = views.Browser(cog, 1, NS(), {**data, "_groups": {}}, {}, "Achievements")
+    assert browser.achievement_embed().fields
 
 
 @pytest.mark.asyncio
@@ -182,3 +183,77 @@ async def test_puzzle_and_cards():
     data=await p.read("CardCollect",cog,NS(guild=1))
     assert data["Unique cards"]==2 and data["Copies"]==3 and data["Active set"]=="1/1"
     assert data["Prismatic"]==1 and data["_cards"]==["Two"]
+
+
+@pytest.mark.asyncio
+async def test_automatic_achievement_archive(config_fr, monkeypatch):
+    from unittest.mock import AsyncMock
+    from wonderlandprofile.wonderlandprofile import WonderlandProfile
+    cog = WonderlandProfile(NS())
+    config_fr.register_member(profile={}, achievements=[])
+    cog.config = config_fr
+    member = NS(id=1, guild=NS(id=2))
+    snapshot = AsyncMock(return_value={"Unique cards": 100})
+    monkeypatch.setattr(p, "snapshot", snapshot)
+    await cog.details(member, {}, archive=False)
+    assert not await config_fr.all_members()
+    first = await cog.details(member, {}, archive=True)
+    assert "Curator" in first["_owned"]
+    snapshot.return_value = {"Unique cards": 10}
+    after_trade = await cog.details(member, {}, archive=True)
+    assert "Curator" in after_trade["_owned"]
+    assert await config_fr.member(member).profile() == {}
+
+
+def test_signature_resolves_owned_card_id():
+    data = {"_showcase": [(1, "Rose"), (2, "Rose")]}
+    assert p.signature(data, 2) == (2, "Rose")
+    assert p.signature(data, "Rose") == (1, "Rose")
+    assert p.signature(data, 3) is None
+
+
+@pytest.mark.asyncio
+async def test_private_browser_attachments_and_navigation():
+    import weakref
+    from unittest.mock import AsyncMock
+    from . import views
+
+    member = NS(id=1, display_name="Explorer", display_avatar=NS(url="https://example.com/avatar.png"))
+    cog = NS(live=weakref.WeakSet(), bot=NS(get_cog=lambda name: NS(
+        character_build_art=lambda guild, card_id: r.pack(Image.new("RGB", (40, 60), "pink"))
+    )))
+    member.guild = NS(id=2)
+    data = {"_owned": [], "_groups": {
+        "CardCollect": {"Active set": "2/8", "Unique cards": 2, "_showcase": [(1, "Rose")]},
+        "Puzzle": {"Puzzle wins": 3},
+    }}
+    interaction = NS(edit_original_response=AsyncMock(), response=NS(defer=AsyncMock()))
+    browser = views.Browser(cog, 2, member, data, {}, "Collections")
+    await browser.render(interaction)
+    result = interaction.edit_original_response.call_args.kwargs
+    assert len(result["attachments"]) == 1
+    assert "25%" in result["embed"].description
+    assert sum(button.disabled for button in browser.children) == 1
+
+    await browser.open_tab(interaction, "Games")
+    result = interaction.edit_original_response.call_args.kwargs
+    assert result["view"] is browser and result["attachments"] == []
+    assert result["embed"].title == "Puzzle"
+    assert result["embed"].fields[0].value == "3"
+
+
+@pytest.mark.asyncio
+async def test_import_levelup_uses_saved_settings(tmp_path):
+    from . import media
+
+    image = r.pack(Image.new("RGB", (30, 40), "blue"))
+    (tmp_path / "look.png").write_bytes(image)
+    member = NS(id=1, guild=NS(id=2))
+    saved = NS(style="gaming", show_displayname=True, blur=True, statcolor="white",
+               namecolor="#554433", barcolor="#40bcda", font="DejaVuSans.ttf",
+               background="upload:look.png")
+    cog = NS(db=NS(configs={2: NS(users={1: saved})}), user_backgrounds=tmp_path)
+    style, artwork, notes = await media.import_style(NS(get_cog=lambda key: cog), member)
+    assert not notes and artwork
+    assert (style["layout"], style["background"], style["font"]) == ("Gaming", "upload", "Book")
+    assert style["bar"] == "#40bcda" and saved.background == "upload:look.png"
