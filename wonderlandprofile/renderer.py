@@ -129,8 +129,25 @@ def draw(style,data,display,joined,avatar,custom,pins,featured=None):
     txt(start,mid+37,s.get("title") or "Member since "+joined,32,655,s["titlecolor"],s.get("titlefont","Bold"),"lm")
     txt(start,mid+81,s.get("bio") or ("Joined "+joined if s.get("title") else ""),25,670,s["labels"],"Book","lm")
     d.line((0,hero,w,hero),accent,3)
-    for px,field in [(195,"Level"),(540,"Rank"),(885,"Prestige")]:
-        txt(px,hero+53,field+" "+("#" if field=="Rank" and field in data else "")+str(data.get(field,"-")),39,310)
+    stats = []
+    if "Level" in data:
+        stats.append(f'Level {data["Level"]}')
+    if "Rank" in data:
+        stats.append(f'Rank #{data["Rank"]}')
+    if data.get("Prestige", 0) > 0:
+        stats.append(f'Prestige {data["Prestige"]}')
+    badges = [*stats, data.get("_tenure", "Join date unknown")]
+    for index, label in enumerate(badges):
+        center = int((index + .5) * w / len(badges))
+        if index == len(stats):
+            pill_width = min(230, w // len(badges) - 28)
+            d.rounded_rectangle((center - pill_width//2, hero+25, center + pill_width//2, hero+79),
+                                radius=23, fill="#253247", outline=accent, width=2)
+            badge = medal(12).resize((38, 38), Image.Resampling.LANCZOS)
+            base.paste(badge, (center - pill_width//2 + 8, hero+33), badge)
+            txt(center+18, hero+52, label, 28, pill_width-56, accent)
+        else:
+            txt(center, hero+53, label, 39, min(310, w//len(badges)-30))
     ratio=data.get("Progress",0)
     d.rounded_rectangle((60,hero+96,1020,hero+115),9,"#344054")
     if ratio:

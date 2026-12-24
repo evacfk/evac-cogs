@@ -1,4 +1,5 @@
 """Pure profile rules. Missing appearance keys mean follow the avatar."""
+from calendar import monthrange
 from colorsys import rgb_to_hsv, hsv_to_rgb
 from collections import Counter
 from dataclasses import dataclass
@@ -135,3 +136,73 @@ def order(data,owned):
 FRAMES={"Crown":"Royalty","Thorns":"Full House","Crystal":"Puzzle Master","Laurel":"Duelist",
         "Starlight":"Starstruck","Aurora":"Prism","Ember":"Ascended","Moon":"Guardian",
         "Clockwork":"Creature of Habit","Lantern":"Wonderland Veteran"}
+
+
+REQUIREMENTS = {
+    "Pieces": "Collect {n} puzzle {unit}.",
+    "Puzzle wins": "Win {n} {unit}.",
+    "Trades": "Complete {n} puzzle {unit}.",
+    "First guesses": "Be first to correctly identify {n} puzzle {unit}.",
+    "Halfway": "Collect at least half the pieces in a puzzle.",
+    "Near misses": "Finish a puzzle round just one piece short.",
+    "Late wins": "Win a puzzle after joining late.",
+    "Team wins": "Contribute a piece to a winning team puzzle.",
+    "Unique cards": "Collect {n} unique {unit}.",
+    "Sets": "Complete {n} card {unit}.",
+    "Prismatic": "Own {n} prismatic {unit}.",
+    "Quest best": "Reach a {n}-day daily quest streak.",
+    "Quest sets": "Complete {n} full daily quest {unit}.",
+    "Pet best": "Reach a {n}-day WonderPet care streak.",
+    "Duel wins": "Win {n} {unit}.",
+    "Arena wins": "Win {n} Hunger Games {unit}.",
+    "Predictions": "Predict {n} Verdict {unit} correctly.",
+    "Bumps": "Bump the server {n} {unit}.",
+    "Minigame wins": "Win {n} chat {unit}.",
+    "Stars": "Receive {n} LevelUp {unit}.",
+    "Messages": "Send {n} {unit} counted by LevelUp.",
+    "Voice hours": "Spend {n} {unit} in voice activity tracked by LevelUp.",
+    "Level": "Reach LevelUp level {n}.",
+    "Prestige": "Reach LevelUp prestige {n}.",
+    "Days here": "Be a server member for {n} {unit}.",
+    "Badges": "Earn {n} achievement {unit}.",
+}
+
+UNITS = {
+    "Pieces": "piece", "Puzzle wins": "puzzle", "Trades": "trade", "First guesses": "image",
+    "Unique cards": "card", "Sets": "set", "Prismatic": "card", "Quest sets": "set",
+    "Duel wins": "duel", "Arena wins": "edition", "Predictions": "result", "Bumps": "time",
+    "Minigame wins": "minigame", "Stars": "star", "Messages": "message", "Voice hours": "hour",
+    "Days here": "day", "Badges": "badge",
+}
+
+
+def badge_requirement(name):
+    rule = RULES[name]
+    unit = UNITS.get(rule.metric, "")
+    if unit and rule.target != 1:
+        unit += "s"
+    return REQUIREMENTS[rule.metric].format(n=f"{rule.target:,}", unit=unit)
+
+
+def next_badges(data, owned):
+    """Suggest reachable milestones with progress, closest first."""
+    suggestions = []
+    seen_metrics = set()
+    for name in order(data, owned):
+        rule = RULES[name]
+        if name in owned or rule.metric in seen_metrics:
+            continue
+        if 0 < data.get(rule.metric, 0) < rule.target:
+            suggestions.append(name)
+            seen_metrics.add(rule.metric)
+    return suggestions
+
+
+def tenure_label(joined, today):
+    if joined is None:
+        return "Join date unknown"
+    anniversary = (joined.month, min(joined.day, monthrange(today.year, joined.month)[1]))
+    years = today.year - joined.year - ((today.month, today.day) < anniversary)
+    if years <= 0:
+        return "New member"
+    return "1 year" if years == 1 else f"{years} years"

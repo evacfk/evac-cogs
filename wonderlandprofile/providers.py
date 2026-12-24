@@ -2,6 +2,9 @@
 import asyncio
 import logging
 from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
+
+from .engine import tenure_label
 
 from redbot.core import bank
 
@@ -114,6 +117,9 @@ async def snapshot(bot,m):
     data={k:v for row in groups.values() for k,v in row.items()}
     if m.joined_at:
         data["Days here"]=(datetime.now(timezone.utc)-m.joined_at).days
+    pacific = ZoneInfo("America/Los_Angeles")
+    joined = m.joined_at.astimezone(pacific).date() if m.joined_at else None
+    data["_tenure"] = tenure_label(joined, datetime.now(pacific).date())
     data["_groups"]=groups
     return data
 

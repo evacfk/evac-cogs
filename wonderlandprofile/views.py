@@ -47,8 +47,10 @@ class Panel(discord.ui.View):
         b.callback=click
         self.add_item(b)
 
-    def select(self,label,values,action,row=0,count=1):
-        options=[discord.SelectOption(label=str(v)[:90],value=str(j)) for j,v in enumerate(values)]
+    def select(self,label,values,action,row=0,count=1, *, descriptions=None):
+        options = [discord.SelectOption(label=str(value)[:90], value=str(index),
+                                        description=descriptions.get(value) if descriptions else None)
+                   for index, value in enumerate(values)]
         if not options:
             return
         menu=discord.ui.Select(placeholder=label,options=options,row=row,max_values=min(count,len(values)))
@@ -180,14 +182,22 @@ class Browser(Panel):
         total=max(1,(len(rows)+5)//6)
         self.page%=total
         card=discord.Embed(title=f"Achievements   {len(self.owned)}/{len(e.RULES)}  ({len(self.owned)/len(e.RULES):.0%})",color=0xfbc572)
+        if self.mode in ("All", "In progress"):
+            upcoming = e.next_badges(self.data, self.owned)[:3]
+            if upcoming:
+                card.description = "**Closest unlocks**\n" + "\n".join(
+                    f"• **{name}** · {e.badge_requirement(name)}" for name in upcoming)
+        if not rows:
+            card.description = "No badges match this filter."
         for name in rows[self.page*6:self.page*6+6]:
             rule=e.RULES[name]
             metric=self.data.get(rule.metric)
-            status="Earned" if name in self.owned else ("Unavailable" if metric is None else f"{metric}/{rule.target}")
+            status = ("✓ Earned" if name in self.owned else
+                      ("Progress unavailable" if metric is None else f"{metric:,} / {rule.target:,}"))
             if metric is not None and name not in self.owned:
                 fill = round(10 * min(1, max(0, metric / rule.target)))
                 status += "\n`" + "━" * fill + "─" * (10-fill) + "`"
-            card.add_field(name=name+"  /  "+rule.rarity,value=f"{rule.metric} · {rule.target}    |    {status}",inline=False)
+            card.add_field(name=name+"  /  "+rule.rarity,value=f"{e.badge_requirement(name)}\n{status}",inline=False)
         card.set_footer(text=f"{self.mode} · Page {self.page+1}/{total} · Pin badges in Customize")
         return card
     async def render(self, interaction):
@@ -350,9 +360,19 @@ class Studio(Panel):
         elif self.tab=="Statistics":
             choices("slots","Choose up to four statistics",e.STATS,1,4)
         elif self.tab=="Showcase":
-            badges=self.data["_owned"]
-            for idx in range(3):
-                choices("addpin","Pin or unpin a badge / "+str(idx+1),badges[idx*25:idx*25+25],idx+1)
+            badges = self.data["_owned"]
+            pinned = self.style.get("pins", badges[:3])
+            descriptions = {
+                name: (("Pinned · " if name in pinned else "") + e.badge_requirement(name))[:100]
+                for name in badges
+            }
+
+            async def pin(interaction, name):
+                await self.change(interaction, "addpin", name)
+
+            for offset in range(0, len(badges), 25):
+                self.select(f"Pin or unpin · {offset+1}–{min(offset+25, len(badges))}",
+                            badges[offset:offset+25], pin, offset//25+1, descriptions=descriptions)
         elif self.tab == "Featured card":
             entries = self.data.get("_showcase", [])
             if entries:
@@ -375,6 +395,8 @@ class Studio(Panel):
             choices("history","Restore a previous appearance",[str(j+1) for j in range(len(self.original.get("history",[])))],3)
         buttons(["Undo","Redo","Cancel"],4)
         self.button("Save",self.click,4,discord.ButtonStyle.success)
+        if self.tab == "Showcase":
+            self.button("Badge guide", self.click, 4, emoji="🏅")
 
     async def refresh(self,i):
         self.build()
@@ -390,6 +412,11 @@ class Studio(Panel):
         await i.response.edit_message(view=self)
 
     async def click(self,i,label):
+        if label == "Badge guide":
+            await i.response.defer(ephemeral=True, thinking=True)
+            browser = Browser(self.cog, self.owner, self.member, self.data, self.style, "Achievements")
+            await browser.render(i)
+            return
         if label == "Add cards with .card showcase add":
             return await i.response.send_message("Add a card to your CardCollect showcase, then reopen Customize.", ephemeral=True)
         if label=="Requirements":

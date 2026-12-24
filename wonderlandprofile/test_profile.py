@@ -257,3 +257,36 @@ async def test_import_levelup_uses_saved_settings(tmp_path):
     assert not notes and artwork
     assert (style["layout"], style["background"], style["font"]) == ("Gaming", "upload", "Book")
     assert style["bar"] == "#40bcda" and saved.background == "upload:look.png"
+
+
+def test_tenure_uses_calendar_anniversary():
+    from datetime import date
+    joined = date(2023, 12, 25)
+    assert e.tenure_label(joined, date(2026, 12, 24)) == "2 years"
+    assert e.tenure_label(joined, date(2026, 12, 25)) == "3 years"
+    assert e.tenure_label(date(2024, 2, 29), date(2025, 2, 28)) == "1 year"
+    assert e.tenure_label(date(2026, 12, 24), date(2026, 12, 25)) == "New member"
+
+
+def test_badge_rules_and_next_unlock():
+    assert e.badge_requirement("Adventurer") == "Reach LevelUp level 25."
+    assert e.badge_requirement("Archivist") == "Collect 250 unique cards."
+    assert all(e.badge_requirement(name).endswith(".") for name in e.RULES)
+    assert e.next_badges({"Level": 24, "Pieces": 20}, ["Apprentice", "First Steps"])[:2] == ["Adventurer", "Dedicated Collector"]
+
+
+@pytest.mark.asyncio
+async def test_showcase_explains_pinned_badges():
+    import weakref
+    from . import views
+
+    cog = NS(live=weakref.WeakSet())
+    member = NS(id=1)
+    studio = views.Studio(cog, member, {"style": {"pins": ["Archivist"]}},
+                          {"_owned": ["Adventurer", "Archivist"]})
+    studio.tab = "Showcase"
+    studio.build()
+    options = studio.children[1].options
+    assert options[0].description == "Reach LevelUp level 25."
+    assert options[1].description == "Pinned · Collect 250 unique cards."
+    assert any(getattr(child, "label", None) == "Badge guide" for child in studio.children)
