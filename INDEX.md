@@ -30,7 +30,7 @@ Use it to answer "does a cog already cover this?" and "what depends on this cog?
 - **verdict** 1.7.3: A daily crowd question (pick, then guess the crowd) and Acrophobia, a quick acronym game once a day.
 - **wonderevents** 1.5.0: Movie and game nights: RSVP buttons, Discord scheduled events, votes, reminders and attendance.
 - **wonderland** 1.14.14: The Wonderland guidebook: .wld command guide, server map and mod cheat sheet, plus the intro form and member stats.
-- **wonderlandprofile** 1.2.0: Avatar-matched member cards, achievements and a private profile studio.
+- **wonderlandprofile** 1.2.1: Avatar-matched member cards, achievements and a private profile studio.
 - **wonderpet** 1.3.3: One server pet raised together in #cuddle: daily free care, coin treats, weekly top carers, evolution.
 
 ## Cogs
@@ -222,7 +222,7 @@ Needs: Pillow · Config scopes: guild
 Data: The guide stores only the channel and message IDs of any published copy.
 
 ### wonderlandprofile
-v1.2.0 · WonderlandProfile · 1422 lines · 23 tests
+v1.2.1 · WonderlandProfile · 1429 lines · 24 tests
 Commands:
 - `.wprofile`: settings
 Links: calls bumpreward, cardcollect, dailyquests, duel, hungergames, minigamehub, puzzle, verdict, wonderpet; optional/external Casino, LevelUp

@@ -290,3 +290,16 @@ async def test_showcase_explains_pinned_badges():
     assert options[0].description == "Reach LevelUp level 25."
     assert options[1].description == "Pinned · Collect 250 unique cards."
     assert any(getattr(child, "label", None) == "Badge guide" for child in studio.children)
+
+
+def test_xp_bar_label_matches_current_level_progress():
+    member = NS(id=1, guild=NS(id=2, get_member=lambda uid: True))
+    conf = NS(
+        users={1: NS(level=33, xp=112317, prestige=0, stars=51, voice=0, messages=32430)},
+        algorithm=NS(get_xp=lambda level: 100 * level**2),
+        prestigedata={},
+        prestigelevel=0,
+    )
+    data = p.level(NS(db=NS(configs={2: conf})), member)
+    assert data["Progress"] == pytest.approx(3417 / 6700)
+    assert r.xp_label(data) == "3,417 / 6,700 XP · 112,317 total"

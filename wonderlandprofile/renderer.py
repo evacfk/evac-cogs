@@ -59,6 +59,14 @@ def short(n):
     return f"{n:,}"
 
 
+def xp_label(data):
+    if "_level_xp" in data:
+        return f'{data["_level_xp"]:,} / {data["_level_goal"]:,} XP · {data["XP"]:,} total'
+    if "XP" in data:
+        return f'{data["XP"]:,} total XP'
+    return "LevelUp unavailable"
+
+
 def draw(style,data,display,joined,avatar,custom,pins,featured=None):
     av=decode(avatar)
     s=e.resolve(av,style)
@@ -152,10 +160,7 @@ def draw(style,data,display,joined,avatar,custom,pins,featured=None):
     d.rounded_rectangle((60,hero+96,1020,hero+115),9,"#344054")
     if ratio:
         d.rounded_rectangle((60,hero+96,60+max(18,int(960*ratio)),hero+115),9,s["bar"])
-    if "XP" in data:
-        txt(540,hero+149,f'{data["XP"]:,} / {data.get("Next",0):,} XP',27,820,s["labels"])
-    else:
-        txt(540,hero+149,"LevelUp unavailable",25,820,s["labels"])
+    txt(540, hero+149, xp_label(data), 27, 820, s["labels"])
     slots=s.get("slots",e.STATS[:4])
     for j,k in enumerate(slots):
         cx=int((j+.5)*w/len(slots))

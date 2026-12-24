@@ -26,8 +26,10 @@ def level(cog,m):
     res={"Level":u.level,"XP":int(u.xp),"Messages":u.messages,"Stars":u.stars,
          "Voice hours":round(u.voice/3600,2),"Prestige":u.prestige}
     get=conf.algorithm.get_xp
-    start,end=get(u.level),get(u.level+1)
-    res.update(Progress=max(0,min(1,(u.xp-start)/max(1,end-start))),Next=end)
+    start = get(u.level)
+    level_goal = max(1, int(get(u.level + 1) - start))
+    level_xp = min(level_goal, max(0, int(u.xp - start)))
+    res.update(Progress=level_xp / level_goal, _level_xp=level_xp, _level_goal=level_goal)
     bonus=get(conf.prestigelevel) if conf.prestigedata and conf.prestigelevel else 0
     score=u.xp+u.prestige*bonus
     rank=1
