@@ -81,3 +81,19 @@ def test_display_name_fits_card():
     assert fit_name("  ", font) == "Player"
     assert font.getlength(fit_name("W" * 32, font)) <= 250
     assert "\n" not in fit_name("a\nb", font)
+
+
+def test_movies_and_outcomes():
+    from verdict.drop_art import ending
+    r = d.make_round(1, "2027-02-02", random.Random(3))
+    assert d.room_name(r) == "Rabbit Drop #1 · Movies"
+    d.expand_movies(r, random.Random(4))
+    assert len(r["items"]) >= 100
+    saved = list(r["items"])
+    d.expand_movies(r)
+    assert r["items"] == saved
+    picks = d.movie_picks(r, [" WALL e ", "dune", "Paddington 2"])
+    assert [saved[i][0] for i in picks] == ["WALL-E", "Dune (2021)", "Paddington 2"]
+    with pytest.raises(ValueError):
+        d.movie_picks(r, ["unknown", "Up", "Coco"])
+    assert len({ending(g,100) for g in (0, 4, 19, -1, -40)}) == 5

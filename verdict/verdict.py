@@ -224,11 +224,11 @@ class Verdict(DropMixin, AcroMixin, commands.Cog):
 
     # -- discussion threads -----------------------------------------------
 
-    async def _open_thread(self, channel, seq: int, question: str):
+    async def _open_thread(self, channel, seq: int, question: str, *, room_name=None):
         """A private, voters-only thread. Never lets a thread problem stop the daily post."""
         try:
             return await channel.create_thread(
-                name=engine.thread_name(seq, question), type=discord.ChannelType.private_thread, invitable=False,
+                name=room_name or engine.thread_name(seq, question), type=discord.ChannelType.private_thread, invitable=False,
                 auto_archive_duration=THREAD_ARCHIVE_MINUTES, reason="Daily Verdict discussion")
         except _DISCORD_ERRORS:
             log.warning("verdict: could not create the discussion thread in %s (needs Create Private Threads)", channel.id)

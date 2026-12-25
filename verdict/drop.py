@@ -9,6 +9,7 @@ import discord
 
 from . import drop_engine as game
 from . import engine
+from .acro import modal_value
 from .drop_art import animate, theme_for
 
 log = logging.getLogger(__name__)
@@ -23,7 +24,9 @@ def controls(r, actions, *, select=False):
                 placeholder="Choose three different options",
                 min_values=3,
                 max_values=3,
-                options=[discord.SelectOption(label=name, value=str(i)) for i, (name, _) in enumerate(r["items"])],
+                options=[
+                    discord.SelectOption(label=name, value=str(i)) for i, (name, _) in enumerate(r["items"][:25])
+                ],
                 custom_id=prefix + "review",
             )
         )
@@ -56,6 +59,18 @@ class DropMixin:
             today = engine.pt_date(time.time() if now_ts is None else now_ts)
             state = await conf.rabbit_drop()
             rounds = state.setdefault("rounds", [])
+            if rounds and not state.get("finished"):
+                current = rounds[-1]
+                if current["thread_id"] and not current.get("named"):
+                    try:
+                        room = await self._get_thread(guild, current["thread_id"])
+                        if room.name == engine.thread_name(current["day"], "Rabbit Drop"):
+                            await room.edit(name=game.room_name(current))
+                    except discord.HTTPException:
+                        log.warning("Could not rename Rabbit Drop room %s", current["thread_id"])
+                    else:
+                        current["named"] = True
+                        await conf.rabbit_drop.set(state)
             if state.get("finished") or (rounds and rounds[-1]["date"] >= today):
                 return
             channel = guild.get_channel(await conf.channel_id() or 0)
@@ -83,6 +98,11 @@ class DropMixin:
             await conf.rabbit_drop.set(state)
 
     async def handle_drop(self, interaction, cid=None):
+        if cid and cid.endswith(":type"):
+            modal = discord.ui.Modal(title="Pick three movies", custom_id=cid[:-4] + "titles", timeout=300)
+            for i in range(3):
+                modal.add_item(discord.ui.TextInput(label=f"Movie {i + 1}", custom_id=f"film{i}", max_length=100))
+            return await interaction.response.send_modal(modal)
         await interaction.response.defer(ephemeral=True, thinking=True)
         guild, user = interaction.guild, interaction.user
         uid = str(user.id)
@@ -126,9 +146,23 @@ class DropMixin:
                 return await send("Shared without your picks.", ephemeral=True)
             if uid not in r["entries"]:
                 if action == "play":
-                    return await send_card(send, game.prompt(r), controls(r, [], select=True), ephemeral=True)
+                    buttons = [("type", "Type three movies")] if r["title"] == "Movie Marathon" else []
+                    return await send_card(send, game.prompt(r), controls(r, buttons, select=True), ephemeral=True)
+                if action == "titles" and r["title"] == "Movie Marathon":
+                    fresh = not r.get("movie_catalog")
+                    game.expand_movies(r)
+                    try:
+                        picks = game.movie_picks(r, [modal_value(interaction.data, f"film{i}") for i in range(3)])
+                    except ValueError as exc:
+                        return await send_card(
+                            send, str(exc), controls(r, [("type", "Try again")]), ephemeral=True
+                        )
+                    if fresh:
+                        await conf.rabbit_drop.set(state)
+                    raw = picks
+                    action = "review"
                 try:
-                    picks = list(map(int, interaction.data.get("values", []) if action == "review" else raw))
+                    picks = list(map(int, interaction.data.get("values", raw) if action == "review" else raw))
                     game.validate(r, picks)
                     if action not in ("review", "lock"):
                         raise ValueError
@@ -147,9 +181,12 @@ class DropMixin:
                 await conf.rabbit_drop.set(state)
             # Only finishers can reach this point. Create the room on first use.
             if not r["thread_id"] and await conf.threads_enabled():
-                room = await self._open_thread(interaction.channel, r["day"], "Rabbit Drop")
+                room = await self._open_thread(
+                    interaction.channel, r["day"], "Rabbit Drop", room_name=game.room_name(r)
+                )
                 if room:
                     r["thread_id"] = room.id
+                    r["named"] = True
                     await conf.rabbit_drop.set(state)
         room_ok = await self._grant_thread(guild, r, user)
         text = f"<@{uid}> · " + game.result(r, uid) + "\n" + game.stats(rounds, uid)

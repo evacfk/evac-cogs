@@ -106,6 +106,73 @@ def fit_name(display_name, font):
     return name
 
 
+def ending(gap, target):
+    if gap == 0:
+        return "Perfect drop!"
+    if gap > 0:
+        return "So close!" if 10 * gap <= target else "Caught by a cloud!"
+    return "Bounced over!" if -10 * gap <= target else "Through the portal!"
+
+
+def landing(draw, sprite, gap, target, progress, color):
+    """Return sprite and centre after the last pick. Progress runs from 0 to 1."""
+    t = progress
+    x = 240
+    y = 148 + 148 * min(1 - gap / target, 1.18)
+    if gap == 0:
+        y -= 68 * 4 * t * (1 - t)
+        for i in range(28):
+            angle = i * pi / 14
+            radius = 75 + 125 * t
+            star(
+                draw,
+                x + radius * cos(angle),
+                y + radius * sin(angle) + 35 * t * t,
+                8,
+                [GOLD, PINK, CREAM, color][i % 4],
+            )
+        if t > 0.5:
+            draw.polygon(
+                [
+                    (216, y - 91),
+                    (228, y - 81),
+                    (240, y - 99),
+                    (252, y - 81),
+                    (264, y - 91),
+                    (259, y - 68),
+                    (221, y - 68),
+                ],
+                GOLD,
+                INK,
+            )
+    elif gap > 0 and gap * 10 <= target:
+        # Swing just above the ring as the last few minutes tick away.
+        x += 72 * sin(2 * pi * t) * (1 - t / 2)
+        y -= 34 * abs(sin(2 * pi * t)) * (1 - t)
+        sprite = sprite.rotate((240 - x) * 0.65, Image.Resampling.BICUBIC)
+        for offset in (-1, 1):
+            star(draw, x + offset * 64, y, 12, GOLD)
+    elif gap > 0:
+        x -= 100 * t
+        y -= 24 * sin(pi * t)
+        for dx, dy, radius in [(-39, 8, 18), (36, 7, 21), (0, 5, 29)]:
+            draw.ellipse((x + dx - radius, y + 67 + dy - radius, x + dx + radius, y + 67 + dy + radius), CREAM)
+        sprite = sprite.rotate(16 * sin(pi * t), Image.Resampling.BICUBIC)
+    elif -gap * 10 <= target:
+        x += 104 * t
+        y -= 103 * 4 * t * (1 - t) + 32 * t
+        sprite = sprite.rotate(-360 * t, Image.Resampling.BICUBIC)
+        draw.arc((138 - 40 * t, 332, 342 + 40 * t, 376), 0, 180, PINK, 4)
+    else:
+        size = max(1, round(150 * (1 - t) ** 1.5))
+        sprite = sprite.rotate(-540 * t, Image.Resampling.BICUBIC).resize((size, size), Image.Resampling.LANCZOS)
+        y += (354 - y) * t
+        for i in range(12):
+            a = i * pi / 6 + 5 * t
+            star(draw, 240 + (130 - 55 * t) * cos(a), 354 + (76 - 52 * t) * sin(a), 7, color)
+    return sprite, round(x), round(y)
+
+
 def animate(r, uid, theme=DEFAULT, display_name="Player"):
     try:
         name_font = ImageFont.truetype("DejaVuSans-Bold.ttf", 18)
@@ -161,16 +228,15 @@ def animate(r, uid, theme=DEFAULT, display_name="Player"):
     )
     palette.putdata(colors)
     palette = palette.quantize(128)
-    for f in range(43):
+    for f in range(53):
         stage = min(f // 12, 2)
         name, value = r["items"][picks[stage]]
         t = min(f - stage * 12, 12) / 12
         left = remaining(r, picks[:stage]) - round(value * (1 - cos(pi * t)) / 2)
         depth = 1 - left / target
-        x = 240 + round(52 * sin(f * pi / 12)) if f < 36 else 240
+        x = 240 + round((20 + 85 * value / target) * sin(f * pi / 12)) if f < 36 else 240
         y = 148 + round(148 * min(depth, 1.18))
-        if f > 36:
-            y -= round(10 * sin((f - 36) * pi / 6))
+
         im = sky.copy()
         draw = ImageDraw.Draw(im)
         for a, b, size, c in stars:
@@ -191,12 +257,9 @@ def animate(r, uid, theme=DEFAULT, display_name="Player"):
             star(draw, x + (-1) ** i * (35 + i * 6), y - 26 - i * 7, 4 + (i + f) % 5, color)
         sprite = rabbit(color, f in (11, 30), round(3 * sin(f * pi / 6)))
         sprite = sprite.rotate(9 * cos(f * pi / 12) if f < 36 else 0, Image.Resampling.BICUBIC)
-        im.paste(sprite, (x - 75, y - 75), sprite)
-        if f >= 36 and gap == 0:
-            for i in range(20):
-                a = i * pi / 10
-                radius = 68 + 5 * (f - 36)
-                star(draw, 240 + radius * cos(a), y + radius * sin(a), 8, [GOLD, PINK, CREAM, color][i % 4])
+        if f >= 36:
+            sprite, x, y = landing(draw, sprite, gap, target, (f - 36) / 16, color)
+        im.paste(sprite, (x - sprite.width // 2, y - sprite.height // 2), sprite)
         draw.rectangle((0, 0, 480, 75), "#191432")
         draw.text((22, 21), "W O N D E R L A N D", font=small, fill="#ffc2e3", anchor="lm")
         draw.text((21, 49), "Rabbit Drop", font=large, fill=CREAM, anchor="lm", stroke_width=1)
@@ -209,15 +272,9 @@ def animate(r, uid, theme=DEFAULT, display_name="Player"):
         draw.text((20, 405), f"TARGET   {target} {r['unit']}", font=small, fill="#cdbefa", anchor="lm")
         for j in range(3):
             draw.rounded_rectangle((369 + j * 32, 401, 394 + j * 32, 408), 4, color if j <= stage else "#504466")
-        label = (
-            f"{name}   -{value}"
-            if f < 36
-            else "Perfect drop!"
-            if gap == 0
-            else "Landed!"
-            if gap > 0
-            else "Too far!"
-        )
+        while name and medium.getlength(f"{name}   -{value}") > 305:
+            name = name[:-1]
+        label = f"{name}   -{value}" if f < 36 else ending(gap, target)
         draw.text((20, 437), label, font=medium, fill=CREAM, anchor="lm")
         draw.text(
             (460, 437),
@@ -228,5 +285,5 @@ def animate(r, uid, theme=DEFAULT, display_name="Player"):
         )
         frames.append(im.quantize(palette=palette, dither=Image.Dither.NONE))
     buf = BytesIO()
-    frames[0].save(buf, "GIF", save_all=True, append_images=frames[1:], duration=[90] * 42 + [2500], loop=0)
+    frames[0].save(buf, "GIF", save_all=True, append_images=frames[1:], duration=[80] * 52 + [2500], loop=0)
     return buf.getvalue()

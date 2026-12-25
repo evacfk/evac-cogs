@@ -236,7 +236,7 @@ def reveal(r):
         names = [f"<@{u}>" for v, u in valid if v == best]
         text += f"\n🏆 {len(names)} at the top · " + ", ".join(names[:8]) + "\n" + result(r, uid)
     played = {tuple(sorted(p)) for p in r["entries"].values()}
-    for p in combinations(range(len(r["items"])), 3):
+    for p in combinations(range(min(25, len(r["items"]))), 3):
         if p not in played and remaining(r, p) == 0:
             text += "\nUnclaimed perfect trio · " + " + ".join(r["items"][i][0] for i in p)
             break
@@ -271,3 +271,136 @@ def summary(rounds):
         f"{sum(n > 1 for n in visits.values())} came back · {sum(visits.values())} entries · "
         f"{sum(len(r['shared']) for r in rounds)} shares · {sum(hits(r) >= GOAL for r in rounds)} team goals"
     )
+
+
+def room_name(r):
+    category = {"Movie Marathon": "Movies", "Market Run": "Shopping", "Flight Club": "Flights"}
+    return f"Rabbit Drop #{r['day']} · {category.get(r['title'], r['title'])}"
+
+
+# Standard theatrical editions in minutes. Each round freezes its own trailer bonuses.
+EXTRA_MOVIES = {
+    "Paddington": 95,
+    "Paddington 2": 103,
+    "The Wild Robot": 102,
+    "Inside Out": 95,
+    "Inside Out 2": 96,
+    "Wreck-It Ralph": 101,
+    "Zootopia": 108,
+    "Encanto": 102,
+    "Toy Story 2": 92,
+    "Toy Story 3": 103,
+    "Toy Story 4": 100,
+    "Shrek 2": 93,
+    "Kung Fu Panda": 92,
+    "How to Train Your Dragon (2010)": 98,
+    "The Iron Giant": 86,
+    "Monsters, Inc.": 92,
+    "Cars": 117,
+    "Brave": 93,
+    "Luca": 95,
+    "Soul": 100,
+    "The Lego Movie": 100,
+    "Coraline": 100,
+    "The Nightmare Before Christmas": 76,
+    "My Neighbor Totoro": 86,
+    "Princess Mononoke": 133,
+    "Your Name": 106,
+    "Howl's Moving Castle": 119,
+    "Ponyo": 101,
+    "Akira": 124,
+    "Kiki's Delivery Service": 103,
+    "The Little Mermaid (1989)": 83,
+    "Beauty and the Beast (1991)": 84,
+    "Mulan (1998)": 88,
+    "Aladdin (1992)": 90,
+    "Lilo & Stitch (2002)": 85,
+    "Alice in Wonderland (1951)": 75,
+    "Back to the Future": 116,
+    "The Goonies": 114,
+    "Home Alone": 103,
+    "Elf": 97,
+    "The Truman Show": 103,
+    "The Mask": 101,
+    "Clueless": 97,
+    "Legally Blonde": 96,
+    "The Devil Wears Prada": 109,
+    "The Notebook": 123,
+    "La La Land": 128,
+    "Wicked (2024)": 160,
+    "The Sound of Music": 172,
+    "The Wizard of Oz": 102,
+    "The Greatest Showman": 105,
+    "The Hunger Games": 142,
+    "Harry Potter and the Sorcerer's Stone": 152,
+    "The Fellowship of the Ring": 178,
+    "The Two Towers": 179,
+    "The Return of the King": 201,
+    "Star Wars (1977)": 121,
+    "The Empire Strikes Back": 124,
+    "Return of the Jedi": 131,
+    "Avengers: Endgame": 181,
+    "Avengers: Infinity War": 149,
+    "Iron Man": 126,
+    "Black Panther": 134,
+    "Guardians of the Galaxy": 121,
+    "Spider-Man (2002)": 121,
+    "Spider-Man: Into the Spider-Verse": 117,
+    "Spider-Man: No Way Home": 148,
+    "Batman Begins": 140,
+    "The Dark Knight Rises": 165,
+    "Joker (2019)": 122,
+    "Dune: Part Two": 166,
+    "Arrival": 116,
+    "The Martian": 144,
+    "Gravity": 91,
+    "Blade Runner 2049": 164,
+    "Mad Max: Fury Road": 120,
+    "Top Gun: Maverick": 130,
+    "The Godfather": 175,
+    "Pulp Fiction": 154,
+    "Forrest Gump": 142,
+    "Fight Club": 139,
+    "The Shawshank Redemption": 142,
+    "Parasite": 132,
+    "Whiplash": 106,
+    "Get Out": 104,
+    "Us (2019)": 116,
+    "Nope": 130,
+    "Scream (1996)": 111,
+    "A Quiet Place": 90,
+    "The Shining (US)": 146,
+    "The Conjuring": 112,
+    "It (2017)": 135,
+    "Saw (2004)": 103,
+}
+
+
+def expand_movies(r, rng=None):
+    if r["title"] != "Movie Marathon" or r.get("movie_catalog"):
+        return
+    rng = rng or SystemRandom()
+    existing = {name for name, _ in r["items"]}
+    catalog = {**DECKS[0][4], **EXTRA_MOVIES}
+    # Append only. Existing selections and open confirmation buttons use positional IDs.
+    for name, minutes in catalog.items():
+        if name not in existing:
+            r["items"].append([name, minutes + rng.randint(0, DECKS[0][3])])
+    r["movie_catalog"] = True
+
+
+def movie_picks(r, titles):
+    def key(title):
+        return "".join(c for c in title.casefold() if c.isalnum())
+
+    lookup = {}
+    for i, (name, _) in enumerate(r["items"]):
+        lookup[key(name)] = i
+        lookup[key(name.split(" (")[0])] = i
+    picks = []
+    for number, title in enumerate(titles, 1):
+        if key(title) not in lookup:
+            raise ValueError(f"Movie {number} isn't in today's catalog. Check the title or try another movie.")
+        picks.append(lookup[key(title)])
+    validate(r, picks)
+    return picks

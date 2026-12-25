@@ -760,6 +760,7 @@ async def test_drop_private_review_race_and_share(env, monkeypatch):
     await asyncio.gather(act("lock:0:1:2"),act("lock:3:4:5"))
     assert (await env.conf.rabbit_drop())["rounds"][0]["entries"] == {"42":[0,1,2]}
     assert len(env.chan.threads) == 1
+    assert env.chan.threads[0].name == "Rabbit Drop #1 · Movies"
     assert "1 player" in await act("board")
     def offline(*args):
         raise OSError("no GIF")
@@ -791,3 +792,32 @@ async def test_pacific_midnight_both_posts_preserve_old_acro_anchor(env):
         assert "/rabbitdrop" in env.chan.sent[-1].content
     assert len(env.chan.sent) == 4
     assert await env.conf.post_hour() == 9
+
+
+async def test_drop_legacy_thread_and_movie_form(env, monkeypatch):
+    from unittest.mock import AsyncMock
+    from verdict import drop
+
+    monkeypatch.setattr(drop, "time", types.SimpleNamespace(time=lambda: ts(2026, 6, 7)))
+    await env.cog._drop_tick(env.g)
+    room = await env.chan.create_thread(name="Verdict #1: Rabbit Drop")
+    room.edit = AsyncMock()
+    async with env.conf.rabbit_drop() as state:
+        state["rounds"][0]["thread_id"] = room.id
+    await env.cog._drop_tick(env.g)
+    room.edit.assert_awaited_once_with(name="Rabbit Drop #1 · Movies")
+    prefix = "verdict:drop:2026-06-07:"
+    click = Click(env.g, Member(env.g, 33), prefix+"type")
+    click.channel_id = env.chan.id
+    click.response.send_modal = AsyncMock()
+    await env.cog.handle_drop(click, prefix+"type")
+    modal = click.response.send_modal.await_args.args[0]
+    assert modal.custom_id == prefix+"titles"
+    click.response.defer = AsyncMock()
+    click.data = {"components": [{"custom_id": f"film{i}", "value": title}
+                                for i, title in enumerate(["Paddington 2", "WALL E", "Dune"])]}
+    await env.cog.handle_drop(click, modal.custom_id)
+    assert "Paddington 2 + WALL-E + Dune (2021)" in click.followups[-1]
+    r = (await env.conf.rabbit_drop())["rounds"][0]
+    assert not r["entries"] and len(r["items"]) > 25
+    assert len(drop.controls(r, [], select=True).children[0].options) == 25
