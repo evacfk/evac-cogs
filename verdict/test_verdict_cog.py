@@ -761,11 +761,13 @@ async def test_drop_private_review_race_and_share(env, monkeypatch):
     assert (await env.conf.rabbit_drop())["rounds"][0]["entries"] == {"42":[0,1,2]}
     assert len(env.chan.threads) == 1
     assert env.chan.threads[0].name == "Rabbit Drop #1 · Movies"
-    assert len(env.chan.sent) == 2
-    post = env.chan.sent[-1]
+    room = env.chan.threads[0]
+    assert len(env.chan.sent) == len(room.sent) == 1
+    assert user in room.members
+    post = room.sent[0]
     assert post.kw["file"].filename == "drop.gif"
     r = (await env.conf.rabbit_drop())["rounds"][0]
-    assert r["posts"]["42"] == [env.chan.id, post.id, True]
+    assert r["posts"]["42"] == [room.id, post.id, True]
     assert all(name not in post.content for name, _ in r["items"][:3])
     assert "1 player" in await act("board")
     def offline(*args):
@@ -773,7 +775,7 @@ async def test_drop_private_review_race_and_share(env, monkeypatch):
     monkeypatch.setattr(drop, "animate", offline)
     assert "Curious Rabbit" in await act("play")
     await asyncio.gather(act("share"),act("share"))
-    assert len(env.chan.sent) == 2
+    assert len(env.chan.sent) == len(room.sent) == 1
     now = ts(2026, 6, 8)
     assert "isn't open" in await act("lock:1:2:3")
     await env.cog.red_delete_data_for_user(requester="discord_deleted_user",user_id=42)
@@ -835,14 +837,14 @@ async def test_drop_attachment_denied_falls_back_once(env, monkeypatch):
     monkeypatch.setattr(drop, "time", types.SimpleNamespace(time=lambda: ts(2026, 6, 7)))
     monkeypatch.setattr(drop, "animate", lambda *args, **kwargs: b"gif")
     await env.cog._drop_tick(env.g)
-    original = env.chan.send
+    original = tk.FakeThread.send
 
-    async def send(text, **kwargs):
+    async def send(room, text, **kwargs):
         if "file" in kwargs:
             raise tk.http_error("Forbidden")
-        return await original(text, **kwargs)
+        return await original(room, text, **kwargs)
 
-    monkeypatch.setattr(env.chan, "send", send)
+    monkeypatch.setattr(tk.FakeThread, "send", send)
     cid = "verdict:drop:2026-06-07:lock:0:1:2"
     click = Click(env.g, Member(env.g, 14), cid)
     click.channel_id, click.channel = env.chan.id, env.chan
@@ -850,7 +852,30 @@ async def test_drop_attachment_denied_falls_back_once(env, monkeypatch):
     click.followup.send = AsyncMock()
     for _ in range(2):
         await env.cog.handle_drop(click, cid)
-        assert len(env.chan.sent) == 2
+        room = env.chan.threads[0]
+        assert len(env.chan.sent) == len(room.sent) == 1
         button = click.followup.send.await_args.kwargs["view"].children[-1]
         assert button.label == "View my score"
-        assert button.url == f"https://discord.com/channels/{env.g.id}/{env.chan.id}/{env.chan.sent[-1].id}"
+        assert button.url == f"https://discord.com/channels/{env.g.id}/{room.id}/{room.sent[-1].id}"
+
+
+async def test_drop_without_thread_saves_score_privately(env, monkeypatch):
+    from unittest.mock import AsyncMock
+    from verdict import drop
+
+    monkeypatch.setattr(drop, "time", types.SimpleNamespace(time=lambda: ts(2026, 6, 7)))
+    monkeypatch.setattr(drop, "animate", lambda *args, **kwargs: b"gif")
+    await env.conf.threads_enabled.set(False)
+    await env.cog._drop_tick(env.g)
+    cid = "verdict:drop:2026-06-07:lock:0:1:2"
+    click = Click(env.g, Member(env.g, 14), cid)
+    click.channel_id, click.channel = env.chan.id, env.chan
+    click.response.defer = AsyncMock()
+    click.followup.send = AsyncMock()
+    await env.cog.handle_drop(click, cid)
+    assert len(env.chan.sent) == 1
+    r = (await env.conf.rabbit_drop())["rounds"][0]
+    assert r["entries"]["14"] == [0, 1, 2]
+    assert r["posts"]["14"] is None
+    assert click.followup.send.await_args.kwargs["ephemeral"]
+    assert click.followup.send.await_args.kwargs["file"].filename == "drop.gif"

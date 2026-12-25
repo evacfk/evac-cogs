@@ -139,7 +139,7 @@ PAGES = (
         Entry(".hg wager", "open your private wager panel in #bot-commands during the predictions pilot. "
               "Minimum 10,000 Wondercoins, 10% burn on settled pools. Free picks are on the Training Scores post.",
               requires=("hg wager",)),
-        Entry("/rabbitdrop", "Rabbit Drop in the Verdict channel. Select three or type movie titles on movie days, then lock in once before midnight Pacific. Scores and GIFs post automatically.",
+        Entry("/rabbitdrop", "Rabbit Drop in the Verdict channel. Select three or type movie titles on movie days, then lock in once before midnight Pacific. Scores and GIFs post in the round’s thread.",
               requires=("rabbitdrop",)),
         Entry(".verdict top", "this month's best crowd-readers", requires=("verdict top",)),
         Entry("/verdict suggest <question> | <a> | <b>", "suggest a daily question, privately (2-4 options)", requires=("verdict suggest",)),

@@ -27,10 +27,10 @@ Use it to answer "does a cog already cover this?" and "what depends on this cog?
 - **secrethunt** 1.16.0: Retired Secret Hunt: a one-time command that unpins everything the hunt pinned.
 - **serverpulse** 1.8.1: Server activity analytics: busy/quiet hours, reports, heatmap, live board, digests, and an approval-gated weekly recap.
 - **tgfeed** tg-v4: Telegram forum group photos/videos -> Discord channels, media only, read-only and throttled.
-- **verdict** 1.11.0: Daily Verdict crowd questions, Acrophobia and the 14-day Rabbit Drop pilot.
+- **verdict** 1.11.1: Daily Verdict crowd questions, Acrophobia and the 14-day Rabbit Drop pilot.
 - **wonderdecay** 1.1.0: Wondercoin decay for inactive members, with a protected floor.
 - **wonderevents** 1.5.0: Movie and game nights: RSVP buttons, Discord scheduled events, votes, reminders and attendance.
-- **wonderland** 1.14.20: The Wonderland guidebook: .wld command guide, server map and mod cheat sheet, plus the intro form and member stats.
+- **wonderland** 1.14.21: The Wonderland guidebook: .wld command guide, server map and mod cheat sheet, plus the intro form and member stats.
 - **wonderlandprofile** 1.5.0: Avatar-matched member cards, achievements and a private profile studio.
 - **wonderpet** 1.4.0: One server pet raised together in #cuddle: daily free care, coin treats, weekly top carers, evolution.
 
@@ -196,7 +196,7 @@ Needs: telethon · Config scopes: global
 Data: This cog stores no end-user data.
 
 ### verdict
-v1.11.0 · Verdict · 5266 lines · 142 tests
+v1.11.1 · Verdict · 5268 lines · 143 tests
 Commands:
 - `.verdict`: add, post, queue, remove, results, settings, suggest, top, version
 - Standalone: `.rabbitdrop`
@@ -221,7 +221,7 @@ Needs: no extra pip packages · Config scopes: guild, member
 Data: This cog stores, per event, the user IDs of members who RSVP'd and how many minutes each member spent in voice while the event ran, plus a staff member's chosen timezone…
 
 ### wonderland
-v1.14.20 · IntroCleanup, IntroForm, MyStats, Wonderland · 4944 lines · 313 tests
+v1.14.21 · IntroCleanup, IntroForm, MyStats, Wonderland · 4944 lines · 313 tests
 Commands:
 - `.introcleanup|ic`: settings, sweep
 - `.introform`: panel, prune, settings

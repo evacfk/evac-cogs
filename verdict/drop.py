@@ -163,7 +163,7 @@ class DropMixin:
                     key = "lock:" + ":".join(map(str, picks))
                     return await send_card(
                         send,
-                        f"**{names}**\nThis is your only attempt. Your score and GIF will post in this channel. Ready?",
+                        f"**{names}**\nThis is your only attempt. Your score and GIF will post in the round’s thread. Ready?",
                         controls(r, [(key, "Lock in"), ("play", "Change picks")]),
                         ephemeral=True,
                     )
@@ -193,6 +193,8 @@ class DropMixin:
             except Exception:
                 log.exception("Rabbit Drop result delivery failed in %s", guild.id)
                 text += "\nScore saved. Reopen /rabbitdrop to retry posting."
+        if uid in posts and post is None and not room_ok and not r["thread_id"]:
+            text += "\nScore saved. The round thread is unavailable."
         if post:
             channel_id, message_id, animated = post
             view.add_item(
@@ -202,7 +204,7 @@ class DropMixin:
                 )
             )
         attachments = {}
-        if uid not in posts:
+        if post is None:
             data = await self._drop_animation(user, r, uid, public=False)
             if data:
                 attachments["file"] = discord.File(BytesIO(data), "drop.gif")
@@ -218,6 +220,8 @@ class DropMixin:
 
     async def _publish_drop(self, interaction, r, uid):
         guild = interaction.guild
+        if not r["thread_id"]:
+            return None
         data = await self._drop_animation(interaction.user, r, uid, public=True)
 
         # Re-read after rendering so racing clicks and other players cannot overwrite results.
@@ -228,23 +232,21 @@ class DropMixin:
             posts = current.get("posts", {})
             if current["date"] != r["date"] or uid not in posts or posts[uid]:
                 return posts.get(uid) if current["date"] == r["date"] else None
-            channel = guild.get_channel(await conf.channel_id())
+            if not current["thread_id"]:
+                return None
+            room = await self._get_thread(guild, current["thread_id"])
             text = f"<@{uid}> · " + game.result(current, uid, private=False)
             # Discord can deduplicate a recent retry if delivery succeeded before a timeout.
             nonce = uuid5(NAMESPACE_URL, f"rabbitdrop/{guild.id}/{current['date']}/{uid}").hex[:24]
             kwargs = {"file": discord.File(BytesIO(data), "drop.gif")} if data else {}
             try:
-                message = await send_card(
-                    channel.send, text, controls(current, [("play", "Beat my score")]), nonce=nonce, **kwargs
-                )
+                message = await send_card(room.send, text, nonce=nonce, **kwargs)
             except discord.Forbidden:
                 if not data:
                     raise
                 data = None
-                message = await send_card(
-                    channel.send, text, controls(current, [("play", "Beat my score")]), nonce=nonce
-                )
-            posts[uid] = [channel.id, message.id, bool(data)]
+                message = await send_card(room.send, text, nonce=nonce)
+            posts[uid] = [room.id, message.id, bool(data)]
             current["shared"].append(uid)
             await conf.rabbit_drop.set(state)
             return posts[uid]
