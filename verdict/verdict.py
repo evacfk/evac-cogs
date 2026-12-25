@@ -375,6 +375,9 @@ class Verdict(DropMixin, AcroMixin, commands.Cog):
             played, correct = await mconf.played(), await mconf.correct()
             await mconf.played.set(played + 1)
             await mconf.correct.set(correct + (1 if uid in readers else 0))
+            dispatch = getattr(getattr(self, "bot", None), "dispatch", None)
+            if dispatch is not None and uid in readers:
+                dispatch("wonderland_badge_progress", guild.id, int(uid), {"Predictions": correct + 1})
             streak = await mconf.streak()
             if await mconf.last_seq() == cur["seq"] and streak in STREAK_MILESTONES:
                 milestones.append(f"<@{uid}> ({streak})")

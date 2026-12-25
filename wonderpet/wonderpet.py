@@ -330,12 +330,16 @@ class WonderPet(commands.Cog):
 
     # -- buttons --------------------------------------------------------------
 
-    async def _touch_streak(self, mconf, today: str) -> int:
+    async def _touch_streak(self, member, mconf, today: str) -> int:
         """Count today as a care day for this member. Returns the streak to show."""
         state = engine.bump_streak(await mconf.all(), today)
         await mconf.streak.set(state["streak"])
         await mconf.best_streak.set(state["best_streak"])
         await mconf.last_care.set(state["last_care"])
+        dispatch = getattr(getattr(self, "bot", None), "dispatch", None)
+        if dispatch is not None:
+            dispatch("wonderland_badge_progress", member.guild.id, member.id,
+                     {"Pet best": state["best_streak"]})
         return state["streak"]
 
     async def handle_action(self, interaction, kind: str) -> None:
@@ -369,7 +373,7 @@ class WonderPet(commands.Cog):
                 week = engine.record_week(s["week_carers"], now, member.id)
                 await gconf.week_carers.set(week)
                 await mconf.daily.set(daily)
-                streak = await self._touch_streak(mconf, today)
+                streak = await self._touch_streak(member, mconf, today)
                 msgs = await self._process(guild, s, pet, events, now)
                 reply = (f"{embeds.pet_emoji(pet)} You {_VERBS[kind]} {pet['name']} ({engine.ACTION_METER[kind]} "
                          f"{before} to {after}). That was your free care for today. Treats are still open."
@@ -431,7 +435,7 @@ class WonderPet(commands.Cog):
             events += engine.advance(pet, now)
             await gconf.week_carers.set(engine.record_week(s["week_carers"], now, member.id))
             await mconf.daily.set(daily)
-            streak = await self._touch_streak(mconf, today)
+            streak = await self._touch_streak(member, mconf, today)
             msgs = await self._process(guild, s, pet, events, now)
             s = await gconf.all()
         label, emoji, _m, _mult = TREATS[key]

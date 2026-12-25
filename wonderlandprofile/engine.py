@@ -120,13 +120,57 @@ for metric, targets, names in [
         RULES[name]=Rule(metric,target,["Common","Rare","Epic","Legendary"][tier])
 
 
+def level_badge_key(level):
+    """Keep the keys already stored for existing badges and use levels for new ones."""
+    return LEVEL_ROLES.get(level, (f"level:{level}", ""))[0]
+
+
+def achievement_rules(data=None, archived=()):
+    configured = (data or {}).get("_roles", {})
+    rules = {
+        key: rule for key, rule in RULES.items()
+        if rule.metric != "Level" or not configured or rule.target in configured or key in archived
+    }
+    levels = set(configured)
+    levels.update(int(key[6:]) for key in archived if key.startswith("level:") and key[6:].isdigit())
+    for level in sorted(levels - LEVEL_ROLES.keys()):
+        if level > 0:
+            rules[level_badge_key(level)] = Rule("Level", level, "Rare")
+    return rules
+
+
+def badge_identity(key, data=None):
+    rule = achievement_rules(data, (key,)).get(key)
+    if not rule or rule.metric != "Level":
+        return key, ""
+    return (data or {}).get("_roles", {}).get(
+        rule.target, LEVEL_ROLES.get(rule.target, (f"Level {rule.target}", ""))
+    )
+
+
+def showcase_pins(style, data):
+    owned = data["_owned"]
+    pins = [key for key in style.get("pins", owned[:3]) if key in owned]
+    if not style.get("highest_pins"):
+        return pins[:3]
+    rules = achievement_rules(data, owned)
+    strongest = {}
+    for key in owned:
+        rule = rules[key]
+        if rule.metric not in strongest or rule.target > rules[strongest[rule.metric]].target:
+            strongest[rule.metric] = key
+    return list(dict.fromkeys(strongest[rules[key].metric] for key in pins))[:3]
+
+
 def earned(data, previous=()):
     archived = set(previous) | set(data.get("_badges", ()))
     observed_level = max([data.get("Level", 0), *(
         LEGACY_LEVEL_BADGES.get(name, 0) for name in archived
     )])
-    result = archived & RULES.keys()
-    for name,rule in RULES.items():
+    rules = achievement_rules(data, archived)
+    result = archived & rules.keys()
+    # Evaluate the cumulative badge count after all activity milestones.
+    for name, rule in sorted(rules.items(), key=lambda item: item[1].metric == "Badges"):
         value = data.get(rule.metric, 0)
         if rule.metric == "Badges":
             value = len(result)
@@ -134,7 +178,7 @@ def earned(data, previous=()):
             value = observed_level
         if value>=rule.target:
             result.add(name)
-    return sorted(result & RULES.keys())
+    return sorted(result)
 
 
 def visible(data,privacy):
@@ -160,10 +204,11 @@ def shared_style(style):
 
 
 def order(data,owned):
+    rules = achievement_rules(data, owned)
     def key(name):
-        rule=RULES[name]
+        rule=rules[name]
         return (name in owned,-data.get(rule.metric,-1)/rule.target,name)
-    return sorted(RULES,key=key)
+    return sorted(rules,key=key)
 
 FRAMES={"Crown":"Wonderland Icon","Thorns":"Full House","Crystal":"Puzzle Master","Laurel":"Duelist",
         "Starlight":"Starstruck","Aurora":"Prism","Ember":"Ascended","Moon":"Guardian",
@@ -208,8 +253,8 @@ UNITS = {
 }
 
 
-def badge_requirement(name):
-    rule = RULES[name]
+def badge_requirement(name, data=None):
+    rule = achievement_rules(data, (name,))[name]
     unit = UNITS.get(rule.metric, "")
     if unit and rule.target != 1:
         unit += "s"
@@ -220,8 +265,9 @@ def next_badges(data, owned):
     """Suggest reachable milestones with progress, closest first."""
     suggestions = []
     seen_metrics = set()
+    rules = achievement_rules(data, owned)
     for name in order(data, owned):
-        rule = RULES[name]
+        rule = rules[name]
         if name in owned or rule.metric in seen_metrics:
             continue
         if 0 < data.get(rule.metric, 0) < rule.target:
@@ -256,17 +302,18 @@ def role_badge_style(style, owned):
     return updated
 
 
-def banner_role(level):
-    if level in LEVEL_ROLES:
-        return level, LEVEL_ROLES[level]
+def banner_role(level, configured=None):
+    roles = configured or LEVEL_ROLES
+    if level in roles:
+        return level, roles[level]
     # Early banners point to Cotton Core. Level 5 still gets its own unlock banner.
-    return next(((target, role) for target, role in LEVEL_ROLES.items()
+    return next(((target, role) for target, role in sorted(roles.items())
                  if target > level and target >= 10), None)
 
 
-def banner_lines(level, rank):
+def banner_lines(level, rank, configured=None):
     rank_line = f"Server Rank #{rank:,}" if rank is not None else None
-    role = banner_role(level)
+    role = banner_role(level, configured)
     if not role:
         return rank_line, None
     target, (name, _) = role

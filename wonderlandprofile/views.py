@@ -50,8 +50,8 @@ class Panel(discord.ui.View):
         b.callback=click
         self.add_item(b)
 
-    def select(self,label,values,action,row=0,count=1, *, descriptions=None, control_key=None):
-        options = [discord.SelectOption(label=str(value)[:90], value=str(index),
+    def select(self,label,values,action,row=0,count=1, *, descriptions=None, control_key=None, display=None):
+        options = [discord.SelectOption(label=str(display(value) if display else value)[:90], value=str(index),
                                         description=descriptions.get(value) if descriptions else None)
                    for index, value in enumerate(values)]
         if not options:
@@ -92,6 +92,60 @@ GAME_NAMES = {"Puzzle": "Puzzle", "DailyQuests": "Daily quests", "Duel": "Duels"
               "HungerGames": "Hunger Games", "Verdict": "Verdict", "Casino": "Casino"}
 
 
+PRIVATE_STATS = ("Bank", "Casino", "Duel", "LevelUp")
+
+
+def hidden_sections(state):
+    # Existing saved looks have already had access to the Privacy tab.
+    return state.get("hidden", [] if state else PRIVATE_STATS)
+
+
+class PrivacyPreview(Panel):
+    def __init__(self, cog, owner):
+        super().__init__(cog, owner)
+        self.button("Review privacy privately", self.open, emoji="🔒")
+
+    async def open(self, interaction, label):
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        member = interaction.user
+        state = await self.cog.config.member(member).profile()
+        data = await self.cog.details(member, state, archive=True)
+        studio = Studio(self.cog, member, state, data)
+        studio.tab = "Privacy"
+        studio.notice = "Choose which stats to share, then Save. Open .wprofile again to post your card."
+        await studio.refresh(interaction)
+
+
+class OpenProfile(discord.ui.DynamicItem[discord.ui.Button], template=r"wprofile:open:(?P<uid>[0-9]+)"):
+    """Restore the banner button from its member ID after a reload."""
+
+    def __init__(self, uid):
+        super().__init__(discord.ui.Button(label="Open profile", emoji="🪪", custom_id=f"wprofile:open:{uid}"))
+        self.uid = uid
+
+    @classmethod
+    async def from_custom_id(cls, interaction, item, match):
+        return cls(int(match["uid"]))
+
+    async def callback(self, interaction):
+        cog = interaction.client.get_cog("WonderlandProfile")
+        member = interaction.guild.get_member(self.uid) if interaction.guild else None
+        if not cog or not member:
+            await interaction.response.send_message("That server profile is unavailable.", ephemeral=True)
+            return
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        state = await cog.config.member(member).profile()
+        data = await cog.details(member, state)
+        data = e.visible(data, hidden_sections(state))
+        try:
+            card = await cog.card(member, state.get("style", {}), data, {}, preview=True)
+        except (OSError, ValueError, discord.HTTPException):
+            await interaction.edit_original_response(content="Couldn't render the card. The detail tabs are available.",
+                                                     view=Public(cog, member.id))
+        else:
+            await interaction.edit_original_response(attachments=[card], view=Public(cog, member.id))
+
+
 class Public(Panel):
     def __init__(self,cog,uid):
         super().__init__(cog)
@@ -123,7 +177,7 @@ class Public(Panel):
             editor=Studio(self.cog,m,state,data)
             return await editor.refresh(i)
         if self.uid!=i.user.id:
-            data=e.visible(data,state.get("hidden",[]))
+            data=e.visible(data,hidden_sections(state))
         browser = Browser(self.cog, i.user.id, m, data, state.get("style", {}), label)
         await browser.render(i)
 
@@ -183,27 +237,29 @@ class Browser(Panel):
             await self.render(interaction)
 
     def achievement_embed(self):
+        rules = e.achievement_rules(self.data, self.owned)
         rows=[n for n in e.order(self.data,self.owned) if self.mode in
-              ("All",e.RULES[n].rarity,"Earned" if n in self.owned else "In progress")]
+              ("All",rules[n].rarity,"Earned" if n in self.owned else "In progress")]
         total=max(1,(len(rows)+5)//6)
         self.page%=total
-        card=discord.Embed(title=f"Achievements   {len(self.owned)}/{len(e.RULES)}  ({len(self.owned)/len(e.RULES):.0%})",color=0xfbc572)
+        card=discord.Embed(title=f"Achievements   {len(self.owned)}/{len(rules)}  ({len(self.owned)/len(rules):.0%})",color=0xfbc572)
         if self.mode in ("All", "In progress"):
             upcoming = e.next_badges(self.data, self.owned)[:3]
             if upcoming:
                 card.description = "**Closest unlocks**\n" + "\n".join(
-                    f"• **{name}** · {e.badge_requirement(name)}" for name in upcoming)
+                    f"• **{e.badge_identity(name, self.data)[0]}** · {e.badge_requirement(name, self.data)}" for name in upcoming)
         if not rows:
             card.description = "No badges match this filter."
         for name in rows[self.page*6:self.page*6+6]:
-            rule=e.RULES[name]
+            rule=rules[name]
             metric=self.data.get(rule.metric)
             status = ("✓ Earned" if name in self.owned else
                       ("Progress unavailable" if metric is None else f"{metric:,} / {rule.target:,}"))
             if metric is not None and name not in self.owned:
                 fill = round(10 * min(1, max(0, metric / rule.target)))
                 status += "\n`" + "━" * fill + "─" * (10-fill) + "`"
-            card.add_field(name=name+"  /  "+rule.rarity,value=f"{e.badge_requirement(name)}\n{status}",inline=False)
+            credit, emoji = e.badge_identity(name, self.data)
+            card.add_field(name=f"{emoji} {credit} / {rule.rarity}".strip(),value=f"{e.badge_requirement(name, self.data)}\n{status}",inline=False)
         card.set_footer(text=f"{self.mode} · Page {self.page+1}/{total} · Pin badges in Customize")
         return card
     async def render(self, interaction):
@@ -323,7 +379,7 @@ class Studio(Panel):
         self.data=data
         self.style = e.role_badge_style(state.get("style", {}), data["_owned"])
         self.badge_page = 0
-        self.hidden=list(state.get("hidden",[]))
+        self.hidden = list(hidden_sections(state))
         self.sharing=state.get("sharing",False)
         self.presets=deepcopy(state.get("presets",{}))
         self.undo=[]
@@ -372,7 +428,7 @@ class Studio(Panel):
             badges = self.data["_owned"]
             pinned = self.style.get("pins", badges[:3])
             descriptions = {
-                name: (("Pinned · " if name in pinned else "") + e.badge_requirement(name))[:100]
+                name: (("Pinned · " if name in pinned else "") + e.badge_requirement(name, self.data))[:100]
                 for name in badges
             }
 
@@ -382,9 +438,11 @@ class Studio(Panel):
             start = self.badge_page * 50
             for row, offset in enumerate(range(start, min(start + 50, len(badges)), 25), start=1):
                 self.select(f"Pin or unpin · {offset+1}–{min(offset+25, len(badges))}",
-                            badges[offset:offset+25], pin, row, descriptions=descriptions)
+                            badges[offset:offset+25], pin, row, descriptions=descriptions,
+                            display=lambda name: e.badge_identity(name, self.data)[0])
             if len(badges) > 50:
                 buttons(["More badges"], 3)
+            buttons(["Keep original tiers" if self.style.get("highest_pins") else "Use highest tiers"], 3)
         elif self.tab == "Featured card":
             entries = self.data.get("_showcase", [])
             if entries:
@@ -396,7 +454,10 @@ class Studio(Panel):
                 buttons(["Add cards with .card showcase add"], 1)
         elif self.tab=="Rewards":
             choices("frame","Unlocked frames",["Default"]+[k for k,v in e.FRAMES.items() if v in self.data["_owned"]])
-            choices("earnedtitle","Equip achievement title",self.data["_owned"][:25],2)
+            async def equip_title(interaction, key):
+                await self.change(interaction, "earnedtitle", key)
+            self.select("Equip achievement title", self.data["_owned"][:25], equip_title, 2,
+                        display=lambda name: e.badge_identity(name, self.data)[0])
             buttons(["Requirements"],3)
         elif self.tab=="Privacy":
             buttons([("Show " if k in self.hidden else "Hide ")+k for k in ("Bank","Casino","Duel","LevelUp")],1)
@@ -541,8 +602,11 @@ class Studio(Panel):
                     s["background"]="gradient"
             elif key=="Match title":
                 s["titlefont"]=s.get("font","Royal")
+            elif key in ("Keep original tiers", "Use highest tiers"):
+                s["highest_pins"] = key == "Use highest tiers"
+                self.notice = "Pins from the same achievement line can share one slot."
             elif key=="earnedtitle":
-                s["title"]=val
+                s["title"] = val
             elif key=="scene":
                 s["background"]=e.SCENES.index(val)
             elif key in ("Banner","Random"):

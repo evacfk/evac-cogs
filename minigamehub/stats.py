@@ -24,8 +24,12 @@ async def record_result(config: Config, member, game_key: str, good: bool) -> in
             entry["bad"] += 1
             entry["streak"] = 0
         streak = entry["streak"]
+        wins = sum(row["good"] for row in games.values()) if good else 0
     guild = getattr(member, "guild", None)
     if good and guild is not None and hasattr(config, "guild"):
+        dispatch = getattr(getattr(member, "_state", None), "dispatch", None)
+        if dispatch is not None:
+            dispatch("wonderland_badge_progress", guild.id, member.id, {"Minigame wins": wins})
         await bump_game(config, guild, game_key, won_by=member.id)
     return streak
 

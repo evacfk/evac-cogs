@@ -189,7 +189,7 @@ async def test_puzzle_and_cards():
 async def test_automatic_achievement_archive(config_fr, monkeypatch):
     from unittest.mock import AsyncMock
     from wonderlandprofile.wonderlandprofile import WonderlandProfile
-    cog = WonderlandProfile(NS())
+    cog = WonderlandProfile(NS(get_cog=lambda name: None))
     config_fr.register_member(profile={}, achievements=[])
     cog.config = config_fr
     member = NS(id=1, guild=NS(id=2))
@@ -439,7 +439,7 @@ async def test_levelup_archives_badges_when_announcements_are_disabled(config_fr
     config_fr.register_guild(levelup_channel=None)
     guild = NS(id=11)
     member = NS(id=7, bot=False, guild=guild)
-    cog = WonderlandProfile(NS())
+    cog = WonderlandProfile(NS(get_cog=lambda name: None))
     cog.config = config_fr
     stored = config_fr.member(member)
     style = {"style": {"pins": ["Guardian"]}, "earned": ["Guardian"]}
@@ -456,3 +456,84 @@ async def test_levelup_archives_badges_when_announcements_are_disabled(config_fr
     monkeypatch.setattr(p, "snapshot", AsyncMock(return_value={"Level": 2}))
     data = await cog.details(member, style)
     assert "Dream Chaser" in data["_owned"]
+
+
+def test_role_names_sync_without_losing_earned_milestones():
+    role = NS(name="Level 1 | 🌱 Clover Sprout")
+    guild = NS(id=1, get_role=lambda role_id: role)
+    levelup = NS(db=NS(configs={1: NS(users={}, levelroles={1: 123, 12: 456})}))
+    member = NS(id=2, guild=guild)
+    current = p.level_roles(levelup, member)
+    assert e.badge_identity("Mint Sprout", {"_roles": current}) == ("Clover Sprout", "🌱")
+    assert e.banner_lines(1, 6, current)[1] == "Badge unlocked · Clover Sprout"
+    earned = e.earned({"Level": 12, "_roles": current})
+    assert "level:12" in earned and "Mint Sprout" in earned
+    assert "level:12" in e.earned({}, earned)
+
+
+def test_highest_pins_are_optional_and_do_not_overwrite_the_originals():
+    data = {"_owned": ["Mint Sprout", "Cotton Core", "Dream Chaser", "Guardian"]}
+    style = {"pins": ["Mint Sprout", "Cotton Core", "Guardian"], "highest_pins": True}
+    assert e.showcase_pins(style, data) == ["Dream Chaser", "Guardian"]
+    assert style["pins"] == ["Mint Sprout", "Cotton Core", "Guardian"]
+    style["highest_pins"] = False
+    assert e.showcase_pins(style, data) == style["pins"]
+
+
+@pytest.mark.asyncio
+async def test_banner_button_uses_private_preview_and_applies_privacy():
+    from unittest.mock import AsyncMock
+    from . import views
+
+    member = NS(id=7)
+    data = {"Coins": 123, "_owned": [], "_groups": {"Bank": {"Coins": 123}}}
+    cog = NS(config=NS(member=lambda user: NS(profile=AsyncMock(return_value={}))),
+             live=__import__("weakref").WeakSet(), details=AsyncMock(return_value=data),
+             card=AsyncMock(return_value=NS()))
+    interaction = NS(
+        client=NS(get_cog=lambda name: cog), guild=NS(get_member=lambda uid: member),
+        response=NS(defer=AsyncMock()), edit_original_response=AsyncMock(),
+    )
+    button = views.OpenProfile(7)
+    await button.callback(interaction)
+    assert button.item.custom_id == "wprofile:open:7"
+    interaction.response.defer.assert_awaited_once_with(ephemeral=True, thinking=True)
+    assert "Coins" not in cog.card.call_args.args[2]
+
+
+@pytest.mark.asyncio
+async def test_game_snapshot_archives_without_opening_profile(config_fr):
+    from .wonderlandprofile import WonderlandProfile
+    config_fr.register_member(profile={}, achievements=[])
+    cog = WonderlandProfile(NS())
+    cog.config = config_fr
+    await asyncio.gather(
+        cog.on_wonderland_badge_progress(11, 7, {"Unique cards": 250}),
+        cog.on_wonderland_badge_progress(11, 7, {"Duel wins": 10}),
+        cog.on_wonderland_badge_progress(11, 7, {"Unique cards": 249}),
+    )
+    saved = await config_fr.member_from_ids(11, 7).achievements()
+    assert {"Archivist", "Duelist"} <= set(saved)
+
+
+@pytest.mark.asyncio
+async def test_first_profile_offers_privacy_before_public_image():
+    from contextlib import asynccontextmanager
+    from unittest.mock import AsyncMock
+    import weakref
+    from . import views
+    from .wonderlandprofile import WonderlandProfile
+
+    @asynccontextmanager
+    async def typing():
+        yield
+
+    member = NS(id=7)
+    ctx = NS(author=member, typing=typing, send=AsyncMock())
+    cog = NS(
+        config=NS(member=lambda user: NS(profile=AsyncMock(return_value={}))),
+        details=AsyncMock(), card=AsyncMock(), live=weakref.WeakSet(),
+    )
+    await WonderlandProfile.wprofile.callback(cog, ctx)
+    cog.card.assert_not_awaited()
+    assert isinstance(ctx.send.call_args.kwargs["view"], views.PrivacyPreview)

@@ -1,6 +1,7 @@
 """Import images once. Only public HTTPS destinations and bounded downloads."""
 import asyncio
 import ipaddress
+import re
 from pathlib import Path
 import aiohttp
 from yarl import URL
@@ -95,3 +96,25 @@ async def import_style(bot,m):
         notes.append("background")
         raw=None
     return style,raw,notes
+
+
+async def role_emoji_art(emoji):
+    """Read a missing role glyph from the Discord CDN or the pinned Twemoji set."""
+    if not emoji:
+        return None
+    custom = re.fullmatch(r"<a?:[A-Za-z0-9_]+:([0-9]+)>", emoji)
+    if custom:
+        url = f"https://cdn.discordapp.com/emojis/{custom[1]}.png?size=96"
+    elif emoji.startswith("<"):
+        return None
+    else:
+        code = "-".join(f"{ord(char):x}" for char in emoji.replace("\ufe0f", ""))
+        path = renderer.ASSETS / "role-emoji" / f"{code}.png"
+        if path.is_file():
+            return None
+        url = f"https://cdn.jsdelivr.net/gh/jdecked/twemoji@v16.0.1/assets/72x72/{code}.png"
+    try:
+        raw = await asyncio.wait_for(download(url), 2)
+        return raw if len(raw) <= 128 * 1024 else None
+    except (OSError, ValueError, aiohttp.ClientError):
+        return None

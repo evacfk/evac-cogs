@@ -9,10 +9,10 @@ from pathlib import Path
 import discord
 from redbot.core import Config,commands
 from redbot.core.data_manager import cog_data_path
-from . import engine,providers,renderer,views
+from . import engine, media, providers, renderer, views
 
 log=logging.getLogger("red.wonderlandprofile")
-COG_VERSION="1.4.2"
+COG_VERSION="1.5.0"
 
 
 class WonderlandProfile(commands.Cog):
@@ -25,11 +25,14 @@ class WonderlandProfile(commands.Cog):
         self.live=weakref.WeakSet()
         self.locks=weakref.WeakValueDictionary()
         self.workers=asyncio.Semaphore(3)
+        self.role_emoji_cache = {}
 
     async def cog_load(self):
+        self.bot.add_dynamic_items(views.OpenProfile)
         await asyncio.to_thread(renderer.discover_fonts,self.bot.get_cog("LevelUp"))
 
     def cog_unload(self):
+        self.bot.remove_dynamic_items(views.OpenProfile)
         for v in list(self.live):
             v.stop()
 
@@ -104,6 +107,18 @@ class WonderlandProfile(commands.Cog):
             style["background"]=random.randrange(40)
         return av, raw
 
+    async def role_emoji_art(self, emoji):
+        if not emoji:
+            return None
+        if emoji not in self.role_emoji_cache:
+            result = await media.role_emoji_art(emoji)
+            if result is not None:
+                if len(self.role_emoji_cache) >= 80:
+                    self.role_emoji_cache.pop(next(iter(self.role_emoji_cache)))
+                self.role_emoji_cache[emoji] = result
+            return result
+        return self.role_emoji_cache[emoji]
+
     async def card(self,m,style,data,images, *, preview=False, art_cache=None):
         async with self.workers:
             settings=await self.config.guild(m.guild).all()
@@ -112,7 +127,12 @@ class WonderlandProfile(commands.Cog):
                 for key in ("title","bio"):
                     style.pop(key,None)
             av, raw = await self.appearance_art(m, style, images, settings["uploads"], art_cache)
-            pins=[n for n in style.get("pins",data["_owned"][:3]) if n in data["_owned"]]
+            pins = engine.showcase_pins(style, data)
+            data = dict(data, _emoji_art=dict(zip(pins, await asyncio.gather(*(
+                self.role_emoji_art(engine.badge_identity(key, data)[1]) for key in pins
+            )), strict=True)))
+            if style.get("title") in data["_owned"]:
+                style["title"] = engine.badge_identity(style["title"], data)[0]
             if engine.FRAMES.get(style.get("frame")) not in data["_owned"]:
                 style.pop("frame",None)
             name=m.name if style.get("username") else m.display_name
@@ -128,9 +148,12 @@ class WonderlandProfile(commands.Cog):
             return discord.File(BytesIO(result), filename=filename)
 
     async def archive_achievements(self, member, data, *, legacy=None):
-        lock = self.locks.setdefault((member.guild.id, member.id), asyncio.Lock())
+        return await self.archive_member(member.guild.id, member.id, data, legacy=legacy)
+
+    async def archive_member(self, guild_id, user_id, data, *, legacy=None):
+        lock = self.locks.setdefault((guild_id, user_id), asyncio.Lock())
         async with lock:
-            stored = self.config.member(member)
+            stored = self.config.member_from_ids(guild_id, user_id)
             if legacy is None:
                 legacy = (await stored.profile()).get("earned", [])
             saved = await stored.achievements()
@@ -159,10 +182,14 @@ class WonderlandProfile(commands.Cog):
         m=member or ctx.author
         async with ctx.typing():
             state=await self.config.member(m).profile()
+            if m.id == ctx.author.id and not state:
+                await ctx.send("Review who can see your stats before posting your first card.",
+                               view=views.PrivacyPreview(self, m.id))
+                return
             data = await self.details(m, state, archive=m.id == ctx.author.id)
             view=views.Public(self,m.id)
             try:
-                file=await self.card(m,state.get("style",{}),engine.visible(data,state.get("hidden",[])),{})
+                file=await self.card(m,state.get("style",{}),engine.visible(data,views.hidden_sections(state)),{})
                 await ctx.send(file=file,view=view)
             except Exception:
                 log.exception("Couldn't display the full card")
@@ -188,18 +215,22 @@ class WonderlandProfile(commands.Cog):
             return None, None
 
         name = member.name if style.get("username") else member.display_name
-        rank_line, badge = engine.banner_lines(level, rank)
+        roles = providers.level_roles(self.bot.get_cog("LevelUp"), member)
+        rank_line, badge = engine.banner_lines(level, rank, roles)
         description = f"{name} reached Level {level:,}"
         if rank_line:
             description += f" · {rank_line}"
         if badge:
-            _, (_, emoji) = engine.banner_role(level)
+            _, (_, emoji) = engine.banner_role(level, roles)
             description += f" · {emoji} {badge}"
         async with self.workers:
             try:
                 uploads = await self.config.guild(member.guild).uploads()
                 avatar, art = await self.appearance_art(member, style, {}, uploads)
-                raw = await asyncio.to_thread(renderer.draw_levelup, style, name, level, rank, avatar, art)
+                emoji_art = await self.role_emoji_art(emoji) if badge else None
+                raw = await asyncio.to_thread(
+                    renderer.draw_levelup, style, name, level, rank, avatar, art, roles, emoji_art
+                )
             except (OSError, ValueError, discord.HTTPException):
                 log.warning("Could not render a Wonderland level-up banner", exc_info=True)
                 return description, None
@@ -207,12 +238,18 @@ class WonderlandProfile(commands.Cog):
                                          description=description[:1024])
 
     @commands.Cog.listener()
+    async def on_wonderland_badge_progress(self, guild_id, user_id, metrics):
+        """Archive a committed snapshot without looking the member up again."""
+        await self.archive_member(guild_id, user_id, metrics)
+
+    @commands.Cog.listener()
     async def on_member_levelup(self, *, guild, member, new_level, channel=None, message=None):
         """Consume Vrt-Cogs LevelUp's public level-up event."""
         if member.bot or not isinstance(new_level, int) or new_level < 1:
             return
         try:
-            await self.archive_achievements(member, {"Level": new_level})
+            roles = providers.level_roles(self.bot.get_cog("LevelUp"), member)
+            await self.archive_achievements(member, {"Level": new_level, "_roles": roles})
         except Exception:
             log.exception("Could not save level %s badges for member %s in guild %s",
                           new_level, member.id, guild.id)
@@ -231,12 +268,14 @@ class WonderlandProfile(commands.Cog):
             if description is None:
                 return
             mentions = discord.AllowedMentions.none()
+            view = discord.ui.View(timeout=None)
+            view.add_item(views.OpenProfile(member.id))
             if banner and target.permissions_for(guild.me).attach_files:
-                await target.send(file=banner, allowed_mentions=mentions)
+                await target.send(file=banner, view=view, allowed_mentions=mentions)
             else:
                 if banner:
                     banner.close()
-                await target.send(discord.utils.escape_markdown(description), allowed_mentions=mentions)
+                await target.send(discord.utils.escape_markdown(description), view=view, allowed_mentions=mentions)
         except discord.HTTPException:
             log.warning("Could not post a Wonderland level-up in guild %s", guild.id, exc_info=True)
 

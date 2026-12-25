@@ -16,7 +16,7 @@ from .settings_panel import PanelError, open_panel
 
 log = logging.getLogger("red.evac-cogs.bumpreward")
 
-COG_VERSION = "1.1.0"  # bumped on every deploy so `.bumpreward version` can confirm the new build is live
+COG_VERSION = "1.2.0"  # bumped on every deploy so `.bumpreward version` can confirm the new build is live
 
 DEFAULT_ROLE_ID = 461511961494945812  # Bumper role pinged on reminders
 SEEN_LIMIT = 100
@@ -340,6 +340,9 @@ class BumpReward(commands.Cog):
         await conf.daily.set({"date": today, "counts": counts})
         await conf.weekly.set(engine.add_bump(await conf.weekly(), engine.week_key(now), member.id))
         await conf.monthly.set(engine.add_bump(await conf.monthly(), engine.month_key(now), member.id))
+        dispatch = getattr(getattr(self, "bot", None), "dispatch", None)
+        if dispatch is not None:
+            dispatch("wonderland_badge_progress", guild.id, member.id, {"Bumps": total})
 
         currency = await bank.get_currency_name(guild)
         failure = None

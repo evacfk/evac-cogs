@@ -10,29 +10,29 @@ Use it to answer "does a cog already cover this?" and "what depends on this cog?
 
 - **afterdark** 1.9.1: Gated Rabbit Hole access: permanent rabbit button + invitations, interest opt-ins, inactivity cleanup, exclude list.
 - **blackjacktable** 1.2.0: Multiplayer blackjack table (.wonderjack)
-- **bumpreward** 1.1.0: Currency rewards, streaks, auto reminders and a daily board for Disboard bumps.
-- **cardcollect** 2.34.0: Ambient anime-character card collecting: pick the card you want from each drop and the draw decides.
+- **bumpreward** 1.2.0: Currency rewards, streaks, auto reminders and a daily board for Disboard bumps.
+- **cardcollect** 2.35.0: Ambient anime-character card collecting: pick the card you want from each drop and the draw decides.
 - **celebrations** 1.2.1: Birthdays (hoisted role, wondercoin gift, posts), join-anniversary shout-outs and year club roles.
 - **characterbuild** 2.5.1: A ten-trait draft powered by your card collection
-- **dailyquests** 1.4.2: Daily quests with streak badges, XP and weekly prizes
-- **duel** 2.2.0: 1v1 best-of-3 wagered duels with moves, side bets and a ladder
+- **dailyquests** 1.6.0: Daily quests with streak badges, XP and weekly prizes
+- **duel** 2.3.0: 1v1 best-of-3 wagered duels with moves, side bets and a ladder
 - **gamble** 1.12.3: Per-user gambling threads plus the Wondercasino hub menu.
-- **hungergames** 1.8.0: A weekly Hunger Games: Reaping, training challenges, live arena broadcasts and Wondercoin sponsorship.
+- **hungergames** 1.9.0: A weekly Hunger Games: Reaping, training challenges, live arena broadcasts and Wondercoin sponsorship.
 - **lumi** 1.4.1: Lumi in voice for Wonderland.
 - **lurker** 2.7.0: Auto-hide inactive members behind a Lurker role.
-- **minigamehub** 1.7.0: Unified, config-driven minigame spawner (pet/mathdrop/hunt/lootdrop).
-- **puzzle** 2.1.0: Image-reveal puzzle game with an auto-rotating image pool.
+- **minigamehub** 1.8.0: Unified, config-driven minigame spawner (pet/mathdrop/hunt/lootdrop).
+- **puzzle** 2.2.0: Image-reveal puzzle game with an auto-rotating image pool.
 - **redditfeed** source-v10: Config-driven subreddit-to-channel image feed (Arctic Shift-backed, swappable source).
 - **rejoinwatch** 1.1.0: Tracks voluntary leaves; warns rejoiners and flags repeat leavers to mods with a ban button.
 - **secrethunt** 1.16.0: Retired Secret Hunt: a one-time command that unpins everything the hunt pinned.
 - **serverpulse** 1.8.1: Server activity analytics: busy/quiet hours, reports, heatmap, live board, digests, and an approval-gated weekly recap.
 - **tgfeed** tg-v4: Telegram forum group photos/videos -> Discord channels, media only, read-only and throttled.
-- **verdict** 1.10.0: Daily Verdict crowd questions, Acrophobia and the 14-day Rabbit Drop pilot.
+- **verdict** 1.11.0: Daily Verdict crowd questions, Acrophobia and the 14-day Rabbit Drop pilot.
 - **wonderdecay** 1.1.0: Wondercoin decay for inactive members, with a protected floor.
 - **wonderevents** 1.5.0: Movie and game nights: RSVP buttons, Discord scheduled events, votes, reminders and attendance.
 - **wonderland** 1.14.20: The Wonderland guidebook: .wld command guide, server map and mod cheat sheet, plus the intro form and member stats.
-- **wonderlandprofile** 1.4.2: Avatar-matched member cards, achievements and a private profile studio.
-- **wonderpet** 1.3.3: One server pet raised together in #cuddle: daily free care, coin treats, weekly top carers, evolution.
+- **wonderlandprofile** 1.5.0: Avatar-matched member cards, achievements and a private profile studio.
+- **wonderpet** 1.4.0: One server pet raised together in #cuddle: daily free care, coin treats, weekly top carers, evolution.
 
 ## Cogs
 
@@ -54,7 +54,7 @@ Needs: no extra pip packages · Config scopes: guild
 Data: Stores member and channel IDs, stakes and amounts owed for unfinished rounds.
 
 ### bumpreward
-v1.1.0 · BumpReward · 821 lines · 70 tests
+v1.2.0 · BumpReward · 824 lines · 70 tests
 Commands:
 - `.bumpreward`: debug, nexttimer, replay, seed, settings, status, top, version
 Links: called by wonderland, wonderlandprofile
@@ -62,7 +62,7 @@ Needs: no extra pip packages · Config scopes: guild, member
 Data: Stores per-member bump counts, streak and last bump date.
 
 ### cardcollect
-v2.34.0 · CardCollect · 9976 lines · 424 tests
+v2.35.0 · CardCollect · 9991 lines · 424 tests
 Commands:
 - `.card|cards`: addcard, daily, diagnostics, duplicates{confirm}, find, give, grant, importseries, leaderboard, sell, settings, showcase{add, remove}, trade
 Links: calls characterbuild; called by characterbuild, dailyquests, duel, minigamehub, wonderland, wonderlandprofile
@@ -88,7 +88,7 @@ Needs: Pillow>=10.1 · Config scopes: member
 Data: Retains character traits discovered before the test preview.
 
 ### dailyquests
-v1.4.2 · DailyQuests · 2105 lines · 86 tests
+v1.6.0 · DailyQuests · 2113 lines · 86 tests
 Commands:
 - `.dailyquests`: version
 Links: calls cardcollect, gamble, lurker, verdict; optional/external Economy, ExtendedEconomy, Heist, LevelUp; called by gamble, wonderland, wonderlandprofile
@@ -96,7 +96,7 @@ Needs: no extra pip packages · Config scopes: guild, member
 Data: Daily quests store, per member, today's quests and progress, coins and XP earned today, their streak, best streak, full-set count, this week's active days and the last d…
 
 ### duel
-v2.2.0 · Duel · 1964 lines · 83 tests
+v2.3.0 · Duel · 1969 lines · 83 tests
 Commands:
 - `.duelset`: version
 - Standalone: `.duel`, `.duelstats`
@@ -115,7 +115,7 @@ Needs: Pillow · Config scopes: guild
 Data: The pixel canvas stores, per guild in the cog's data folder: every painted pixel (position, colour, the owner's user ID, price, time, and any text up to 100 characters),…
 
 ### hungergames
-v1.8.0 · HungerGames · 5064 lines · 131 tests
+v1.9.0 · HungerGames · 5068 lines · 131 tests
 Commands:
 - `.hg|hungergames`: admin, version, wager
 Links: calls lurker, serverpulse; called by wonderlandprofile
@@ -140,7 +140,7 @@ Needs: no extra pip packages · Config scopes: guild, member
 Data: This cog stores member IDs, role IDs, last-activity timestamps, and display names of members flagged or restored since the last mod report.
 
 ### minigamehub
-v1.7.0 · MinigameHub · 4538 lines · 54 tests
+v1.8.0 · MinigameHub · 4542 lines · 54 tests
 Commands:
 - `.minigamehub|mgh`: adaptive{show}, diagnostics{reset}, game{list, settings}, huntanimals, huntsafe{add, list, penalty, reaction, remove, reward, text, word}, leaderboard, scenario{add, export, import, list, remove}, schedule, settings, stats, test, version, wipedata, wipestats
 - Standalone: `.dropcoins`
@@ -149,7 +149,7 @@ Needs: no extra pip packages · Config scopes: guild, member
 Data: This cog stores per-user game statistics (wins, streaks, daily payout totals) and per-guild configuration.
 
 ### puzzle
-v2.1.0 · Puzzle · 3007 lines · 44 tests
+v2.2.0 · Puzzle · 3021 lines · 44 tests
 Commands:
 - `.puzzle`: addimage, delimage, gallery, images, leaderboard, migratepool, mypieces, next, retire, settings, skip, start, status, stop, testrun, teststop, unretire, version
 Links: called by wonderland, wonderlandprofile
@@ -196,7 +196,7 @@ Needs: telethon · Config scopes: global
 Data: This cog stores no end-user data.
 
 ### verdict
-v1.10.0 · Verdict · 5263 lines · 142 tests
+v1.11.0 · Verdict · 5266 lines · 142 tests
 Commands:
 - `.verdict`: add, post, queue, remove, results, settings, suggest, top, version
 - Standalone: `.rabbitdrop`
@@ -232,7 +232,7 @@ Needs: Pillow · Config scopes: guild
 Data: The guide stores only the channel and message IDs of any published copy.
 
 ### wonderlandprofile
-v1.4.2 · WonderlandProfile · 1744 lines · 31 tests
+v1.5.0 · WonderlandProfile · 1946 lines · 36 tests
 Commands:
 - `.wprofile`: levelups{preview}, settings
 Links: calls bumpreward, cardcollect, dailyquests, duel, hungergames, minigamehub, puzzle, verdict, wonderpet; optional/external Casino, LevelUp
@@ -240,7 +240,7 @@ Needs: Pillow>=10.1 · Config scopes: guild, member
 Data: Stores saved appearance choices, uploaded backgrounds, previous looks, presets and claimed achievements per member and guild.
 
 ### wonderpet
-v1.3.3 · WonderPet · 1282 lines · 54 tests
+v1.4.0 · WonderPet · 1286 lines · 54 tests
 Commands:
 - `.wonderpet`: art, card, carers, history, me, name, newegg, settings, version
 Links: called by wonderland, wonderlandprofile

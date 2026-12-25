@@ -16,10 +16,24 @@ ROSTER_DELAY = 2  # seconds; keeps a burst of claims to one message edit
 class Gameplay:
     async def save_progress(self, guild, a, closing=False):
         conf = self.config.guild(guild)
+        participants = set(a["inventories"]) | set(a.get("guesses", {}))
         async with conf.lifetime_stats() as stats, conf.seasons() as seasons:
+            previous = {uid: dict(stats.get(uid, {})) for uid in participants}
             e.record(a, stats, seasons, time.time(), closing)
+            changed = {uid: dict(stats[uid]) for uid in participants
+                       if uid in stats and stats[uid] != previous[uid]}
         if not closing:
             await conf.active.set(a)
+        dispatch = getattr(getattr(self, "bot", None), "dispatch", None)
+        if dispatch is not None:
+            for uid, row in changed.items():
+                dispatch("wonderland_badge_progress", guild.id, int(uid), {
+                    "_badges": e.badges(row),
+                    "Pieces": row.get("pieces_collected", 0),
+                    "Puzzle wins": row.get("puzzles_won", 0),
+                    "Trades": row.get("trades", 0),
+                    "First guesses": row.get("detective", 0),
+                })
 
     async def get_puzzle_profile(self, member):
         """Read-only, guild-scoped entry point for Wonderland profile integrations."""

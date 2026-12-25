@@ -170,7 +170,16 @@ def world(monkeypatch):
 
     monkeypatch.setattr(module, "RoundView", ScriptedRound)
     cog, group = make(side_bets=False)
-    cog.bot.dispatch = lambda event, *a: cog.hits.append((event, a[0].id, a[1], a[2]))
+    cog.badge_hits = []
+
+    def dispatch(event, *args):
+        if event == "wonderland_badge_progress":
+            cog.badge_hits.append(args)
+        elif event == "wonderland_quest":
+            member, key, amount = args
+            cog.hits.append((event, member.id, key, amount))
+
+    cog.bot.dispatch = dispatch
     cog.hits = []
     channel = Channel(players)
     return SimpleNamespace(cog=cog, group=group, bank=fake, players=players, channel=channel,
@@ -368,6 +377,7 @@ async def test_the_fight_record_and_ladder_are_updated(world):
     w = world
     w.round.script = win_for_challenger()
     await fight(w)
+    assert w.cog.badge_hits == [(w.channel.guild.id, w.players[1].id, {"Duel wins": 1})]
     a, b = w.cog.config.member(w.players[1]).store, w.cog.config.member(w.players[2]).store
     assert (a["wins"], a["losses"], a["coins_won"], a["streak"], a["best_streak"]) == (1, 0, 90, 1, 1)
     assert (b["wins"], b["losses"], b["coins_lost"], b["streak"]) == (0, 1, 100, 0)

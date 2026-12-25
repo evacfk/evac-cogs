@@ -701,11 +701,19 @@ class QuestsMixin:
             new, set_done = Q.settle(state, conf["targets"])
             paid = await self._q_pay(member, state, new, conf)
             paid += await self._q_extras(member, state, conf, new, day)
-            await mconf.quests.set(state)
+            await self._save_quest_milestones(member, mconf, state, set_done)
             progress = int(state["progress"].get(key, 0))
         if new:
             await self._q_bump(guild, day, done={k: 1 for k in new}, sets=int(set_done), paid=paid)
         return progress
+
+    async def _save_quest_milestones(self, member, mconf, state, set_done):
+        await mconf.quests.set(state)
+        dispatch = getattr(getattr(self, "bot", None), "dispatch", None)
+        if set_done and dispatch is not None:
+            dispatch("wonderland_badge_progress", member.guild.id, member.id, {
+                "Quest sets": state.get("sets", 0), "Quest best": state.get("best_streak", 0),
+            })
 
     async def _q_counters(self, member) -> Optional[dict]:
         """The Heist cog's lifetime tallies for this member as {"heist": heists ended, "getaway": clean wins}, or None.
@@ -761,7 +769,7 @@ class QuestsMixin:
             first_open = count_open and not state["opened"]
             if count_open:
                 state["opened"] = True
-            await mconf.quests.set(state)
+            await self._save_quest_milestones(member, mconf, state, set_done)
         if count_open or new or offered:
             await self._q_bump(guild, day, opens=int(first_open), clicks=int(count_open),
                                both=int(first_open and state["payday"]), offered=offered,

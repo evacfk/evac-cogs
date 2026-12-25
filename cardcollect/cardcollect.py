@@ -295,8 +295,20 @@ class CardCollect(winter.WinterActions, TradeUpActions, commands.Cog):
         """Return locally stored artwork for a character in the snapshot."""
         return self._read_card_image(guild, card_id)
 
-    async def _save_member_state(self, member: discord.Member, state: MemberState):
+    async def _save_member_state(self, member: discord.Member, state: MemberState, *, publish=True):
         await self.config.member(member).set(state.to_dict())
+        if publish:
+            self._publish_collection_milestones(member.guild.id, member.id, state)
+
+    def _publish_collection_milestones(self, guild_id, user_id, state):
+        dispatch = getattr(getattr(self, "bot", None), "dispatch", None)
+        if dispatch is not None:
+            unique_cards = set(state.collection)
+            dispatch("wonderland_badge_progress", guild_id, user_id, {
+                "Unique cards": len(unique_cards),
+                "Sets": len(state.sets_claimed),
+                "Prismatic": sum(state.finish_of(card_id) == 2 for card_id in unique_cards),
+            })
 
     async def _tier_breakdown_line(self, guild: discord.Guild, collection: List[int]) -> Optional[str]:
         """'Collection: N common, N rare, N epic, N legendary (N total)' for
@@ -634,6 +646,7 @@ class CardCollect(winter.WinterActions, TradeUpActions, commands.Cog):
 
     async def _save_member_state_by_id(self, guild: discord.Guild, user_id: int, state: MemberState):
         await self.config.member_from_ids(guild.id, user_id).set(state.to_dict())
+        self._publish_collection_milestones(guild.id, user_id, state)
 
     def _grant_card(self, state: MemberState, card: Card, sell_prices: dict) -> Tuple[str, Optional[int]]:
         """Give a member a card they won or pulled: a new copy, a tradeable
@@ -2403,13 +2416,13 @@ class CardCollect(winter.WinterActions, TradeUpActions, commands.Cog):
                     done = await self._complete_set(guild, receiver, states[receiver.id], card, outcome)
                     if done is not None:
                         set_lines.append(f"\U0001f3c6 {receiver.mention} completed the **{done[0]}** set: +{done[1]:,} wondercoin!")
-                await self._save_member_state(a, states[a.id])
-                await self._save_member_state(b, states[b.id])
+                await self._save_member_state(a, states[a.id], publish=False)
+                await self._save_member_state(b, states[b.id], publish=False)
             except Exception:
                 log.exception("cardcollect: a trade between %s and %s failed; refunding", a.id, b.id)
                 for member in (a, b):  # put both collections back exactly as they were
                     try:
-                        await self._save_member_state(member, MemberState.from_dict(originals[member.id]))
+                        await self._save_member_state(member, MemberState.from_dict(originals[member.id]), publish=False)
                     except Exception:
                         log.exception("cardcollect: could not restore %s's collection after a failed trade", member.id)
                 for giver, amount in paid:
@@ -2421,6 +2434,8 @@ class CardCollect(winter.WinterActions, TradeUpActions, commands.Cog):
             for giver, offer, receiver in sides:
                 if offer["coins"]:
                     await bank.deposit_credits(receiver, offer["coins"])
+            for member in (a, b):
+                self._publish_collection_milestones(guild.id, member.id, states[member.id])
         await self._bump_stats(guild, trades=1)
         tokens = [f"{receiver.display_name} already had 2 copies of **{card.name}**, so it became a duplicate token "
                   "(for upgrades, or `.card sell`)"

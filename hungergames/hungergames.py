@@ -873,6 +873,10 @@ class HungerGames(Predictions, commands.Cog):
             await conf.hall.set(hall)
         state["recorded"] = True
         await conf.current.set(ed)
+        dispatch = getattr(getattr(self, "bot", None), "dispatch", None)
+        if dispatch is not None and uid in state["targets"]:
+            dispatch("wonderland_badge_progress", guild.id, int(uid),
+                     {"Arena wins": state["targets"][uid]["wins"]})
 
     async def _crown(self, guild, s, ed):
         uid = ed["victor"]

@@ -91,7 +91,7 @@ def _parse_amount(text: Optional[str]) -> Optional[int]:
 class Duel(MatchMixin, commands.Cog):
     """Wagered best-of-3 duels: pick a move each round, side bets, a monthly ladder, matchmaking."""
 
-    __version__ = "2.2.0"
+    __version__ = "2.3.0"
 
     def __init__(self, bot):
         self.bot = bot
@@ -540,12 +540,17 @@ class Duel(MatchMixin, commands.Cog):
             if amount >= floor:
                 for data, opp in ((w, loser), (l, winner)):
                     data["qrecent"].setdefault(str(opp.id), []).append(now)
-            return {
+            wins = w["wins"]
+            result = {
                 "w": (old_w, w["rating"], w["games"]), "l": (old_l, l["rating"], l["games"]),
                 "factor": factor, "streak": w["streak"],
                 # the daily quest counts a wager worth the quest floor, once per pair per day
                 "quest": counts,
             }
+        dispatch = getattr(getattr(self, "bot", None), "dispatch", None)
+        if dispatch is not None:
+            dispatch("wonderland_badge_progress", guild.id, winner.id, {"Duel wins": wins})
+        return result
 
     async def _bump_stats(self, guild, player_ids, *, burned: int, via: str, bets: int, bet_volume: int):
         today = engine.day_key()

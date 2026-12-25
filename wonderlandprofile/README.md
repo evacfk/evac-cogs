@@ -28,3 +28,11 @@ Level badge names, thresholds and emoji mirror Wonderland's LevelUp roles. A ban
 Use `.wprofile levelups preview [@member]` in a staff channel to preview the next level with current rank. This leaves XP and announcements alone. Use `.wprofile levelups #channel` to choose where the custom announcements go, or `.wprofile levelups off` to disable them. Banners require a LevelUp version that dispatches `member_levelup`. They respect the member's LevelUp notification opt-out and Wonderland LevelUp privacy setting. They do not ping the member.
 
 If the old LevelUp announcement also posts to that channel, remove its fixed notification channel with `.levelset levelchannel` once the new banner is ready. If normal LevelUp announcements are enabled in the source channel, exclude the banner channel using `.levelset ignore notify #channel` if it is not already excluded.
+
+## Profile privacy and live badges
+
+Your first `.wprofile` opens a private privacy review before you can post your card publicly. Coins, casino and duel stats, and LevelUp activity start hidden for unreviewed profiles. Existing saved privacy choices carry over. Use **Customize > Showcase > Use highest tiers** to show the highest earned badge in each pinned achievement line. Selecting **Keep original tiers** restores the original pins.
+
+Level badge names and emoji follow the guild's mapped LevelUp roles. Configured roles are used when available and the bundled Wonderland ladder serves as the fallback. A rename keeps the same milestone and pinned badge. On new banners, **Open profile** opens a private card and respects the member's visibility choices.
+
+CardCollect, Puzzle, Duel, MinigameHub, DailyQuests, WonderPet, HungerGames, Verdict and BumpReward now send saved member progress to the profile. Pending changes are not badge evidence. LevelUp activity milestones such as voice time and stars still reconcile when the member opens their profile.

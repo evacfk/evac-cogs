@@ -167,7 +167,8 @@ def draw(style,data,display,joined,avatar,custom,pins,featured=None, *, preview=
         txt(cx,hero+223,short(data.get(k,"-")),44,230)
         txt(cx,hero+270,k,28,245,s["labels"],"Book")
     d.line((55,h-175,w-55,h-175),"#45546c",2)
-    entries = [(label, badge_art(label)) for label in pins[:3]]
+    entries = [(e.badge_identity(key, data)[0], badge_art(key, e.badge_identity(key, data)[1], data.get("_emoji_art", {}).get(key)))
+               for key in pins[:3]]
     if featured:
         label, artwork = featured
         entries = [(label, card_tile(artwork, (126, 100)) or medal(1))] + entries[:2]
@@ -215,12 +216,18 @@ def medal(index):
 
 
 @lru_cache(maxsize=24)
-def badge_art(label):
-    emoji = e.LEVEL_EMOJIS.get(label)
-    if emoji:
-        path = ASSETS / "role-emoji" / f"{ord(emoji):x}.png"
-        with Image.open(path) as image:
-            return image.convert("RGBA")
+def badge_art(label, emoji=None, artwork=None):
+    if artwork:
+        tile = card_tile(artwork, (72, 72))
+        if tile is not None:
+            return tile
+    if emoji is None:
+        emoji = e.LEVEL_EMOJIS.get(label, "")
+    if emoji and not emoji.startswith("<"):
+        path = ASSETS / "role-emoji" / f"{ord(emoji[0]):x}.png"
+        if path.is_file():
+            with Image.open(path) as image:
+                return image.convert("RGBA")
     return medal(icon(label))
 
 
@@ -288,7 +295,7 @@ def showcase_sheet(cards):
     return pack(image)
 
 
-def draw_levelup(style, name, level, rank, avatar, custom):
+def draw_levelup(style, name, level, rank, avatar, custom, roles=None, emoji_art=None):
     width, height = 1080, 390
     av = decode(avatar)
     look = e.resolve(av, style)
@@ -330,7 +337,7 @@ def draw_levelup(style, name, level, rank, avatar, custom):
         draw.text((x, y), text, font=face_font, fill=color, anchor="lm",
                   stroke_width=1, stroke_fill="#080f20")
 
-    rank_line, badge = e.banner_lines(level, rank)
+    rank_line, badge = e.banner_lines(level, rank, roles)
     label(66, "W O N D E R L A N D", 24, "#f3f6ff")
     label(119, name.replace("\n", " ")[:40], 46, "#ffffff", "Royal")
     label(192, f"Reached Level {level:,}", 64, "#ffffff", "Royal")
@@ -338,8 +345,8 @@ def draw_levelup(style, name, level, rank, avatar, custom):
         label(254, rank_line, 32, "#e5edff")
     if badge:
         draw.line((292, 288, 1025, 288), fill=accent, width=2)
-        _, (badge_name, _) = e.banner_role(level)
-        icon = badge_art(badge_name).resize((42, 42), Image.Resampling.LANCZOS)
+        target, (_, emoji) = e.banner_role(level, roles)
+        icon = badge_art(e.level_badge_key(target), emoji, emoji_art).resize((42, 42), Image.Resampling.LANCZOS)
         canvas.paste(icon, (292, 307), icon)
         label(328, badge, 29, "#f3f6ff", x=349, max_width=675)
     return pack(canvas)

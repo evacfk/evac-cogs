@@ -19,6 +19,27 @@ def existing(cog,m):
     return None,None
 
 
+def level_roles(cog, member):
+    conf, _ = existing(cog, member)
+    roles = {}
+    for threshold, role_id in getattr(conf, "levelroles", {}).items():
+        if not isinstance(threshold, int) or threshold < 1:
+            continue
+        role = member.guild.get_role(role_id)
+        if role is None:
+            continue
+        name = role.name.strip()
+        prefix, delimiter, suffix = name.partition("|")
+        if delimiter and prefix.strip().lower().startswith("level "):
+            name = suffix.strip()
+        token, _, title = name.partition(" ")
+        emoji = ""
+        if title and (token.startswith(("<:", "<a:")) or (ord(token[0]) > 127 and not token[0].isalnum())):
+            emoji, name = token, title.strip()
+        roles[threshold] = (name or f"Level {threshold}", emoji)
+    return roles
+
+
 def level(cog,m):
     conf,u=existing(cog,m)
     if u is None:
@@ -122,6 +143,7 @@ async def snapshot(bot,m):
     pacific = ZoneInfo("America/Los_Angeles")
     joined = m.joined_at.astimezone(pacific).date() if m.joined_at else None
     data["_tenure"] = tenure_label(joined, datetime.now(pacific).date())
+    data["_roles"] = level_roles(pairs["LevelUp"], m)
     data["_groups"]=groups
     return data
 
