@@ -4,6 +4,7 @@ import asyncio
 import logging
 import time
 from io import BytesIO
+from uuid import NAMESPACE_URL, uuid5
 
 import discord
 
@@ -133,17 +134,6 @@ class DropMixin:
                 return await send_card(send, game.board(r), ephemeral=True)
             if action == "stats":
                 return await send(game.stats(rounds, uid), ephemeral=True)
-            if action == "share":
-                if uid not in r["entries"] or uid in r["shared"]:
-                    return await send("One share per person after lock-in.", ephemeral=True)
-                await send_card(
-                    interaction.channel.send,
-                    f"<@{uid}> · " + game.result(r, uid, False),
-                    controls(r, [("play", "Beat my score")]),
-                )
-                r["shared"].append(uid)
-                await conf.rabbit_drop.set(state)
-                return await send("Shared without your picks.", ephemeral=True)
             if uid not in r["entries"]:
                 if action == "play":
                     buttons = [("type", "Type three movies")] if r["title"] == "Movie Marathon" else []
@@ -173,11 +163,12 @@ class DropMixin:
                     key = "lock:" + ":".join(map(str, picks))
                     return await send_card(
                         send,
-                        f"**{names}**\nThis is your only attempt. Ready?",
+                        f"**{names}**\nThis is your only attempt. Your score and GIF will post in this channel. Ready?",
                         controls(r, [(key, "Lock in"), ("play", "Change picks")]),
                         ephemeral=True,
                     )
                 game.record(r, uid, picks)
+                r.setdefault("posts", {})[uid] = None
                 await conf.rabbit_drop.set(state)
             # Only finishers can reach this point. Create the room on first use.
             if not r["thread_id"] and await conf.threads_enabled():
@@ -192,15 +183,68 @@ class DropMixin:
         text = f"<@{uid}> · " + game.result(r, uid) + "\n" + game.stats(rounds, uid)
         if room_ok:
             text += f"\nDiscuss your picks in <#{r['thread_id']}>."
-        actions = [("board", "Leaderboard")]
-        if uid not in r["shared"]:
-            actions.append(("share", "Share score"))
+        view = controls(r, [("board", "Leaderboard")])
+        posts = r.get("posts", {})
+        post = posts.get(uid)
+        # Entries predating automatic sharing have no key and stay private.
+        if uid in posts and post is None:
+            try:
+                post = await self._publish_drop(interaction, r, uid)
+            except Exception:
+                log.exception("Rabbit Drop result delivery failed in %s", guild.id)
+                text += "\nScore saved. Reopen /rabbitdrop to retry posting."
+        if post:
+            channel_id, message_id, animated = post
+            view.add_item(
+                discord.ui.Button(
+                    label="View my GIF" if animated else "View my score",
+                    url=f"https://discord.com/channels/{guild.id}/{channel_id}/{message_id}",
+                )
+            )
+        attachments = {}
+        if uid not in posts:
+            data = await self._drop_animation(user, r, uid, public=False)
+            if data:
+                attachments["file"] = discord.File(BytesIO(data), "drop.gif")
+        await send_card(send, text, view, ephemeral=True, **attachments)
+
+    async def _drop_animation(self, user, r, uid, *, public):
         try:
             theme = theme_for((role.name, role.color.value) for role in user.roles)
-            data = await asyncio.to_thread(animate, r, uid, theme, user.display_name)
-            await send_card(
-                send, text, controls(r, actions), file=discord.File(BytesIO(data), "drop.gif"), ephemeral=True
-            )
+            return await asyncio.to_thread(animate, r, uid, theme, user.display_name, public=public)
         except Exception:
-            log.exception("Rabbit Drop animation failed for guild %s", guild.id)
-            await send_card(send, text, controls(r, actions), ephemeral=True)
+            log.exception("Rabbit Drop animation failed for guild %s", user.guild.id)
+            return None
+
+    async def _publish_drop(self, interaction, r, uid):
+        guild = interaction.guild
+        data = await self._drop_animation(interaction.user, r, uid, public=True)
+
+        # Re-read after rendering so racing clicks and other players cannot overwrite results.
+        async with self._lock(guild.id):
+            conf = self.config.guild(guild)
+            state = await conf.rabbit_drop()
+            current = state["rounds"][-1]
+            posts = current.get("posts", {})
+            if current["date"] != r["date"] or uid not in posts or posts[uid]:
+                return posts.get(uid) if current["date"] == r["date"] else None
+            channel = guild.get_channel(await conf.channel_id())
+            text = f"<@{uid}> · " + game.result(current, uid, private=False)
+            # Discord can deduplicate a recent retry if delivery succeeded before a timeout.
+            nonce = uuid5(NAMESPACE_URL, f"rabbitdrop/{guild.id}/{current['date']}/{uid}").hex[:24]
+            kwargs = {"file": discord.File(BytesIO(data), "drop.gif")} if data else {}
+            try:
+                message = await send_card(
+                    channel.send, text, controls(current, [("play", "Beat my score")]), nonce=nonce, **kwargs
+                )
+            except discord.Forbidden:
+                if not data:
+                    raise
+                data = None
+                message = await send_card(
+                    channel.send, text, controls(current, [("play", "Beat my score")]), nonce=nonce
+                )
+            posts[uid] = [channel.id, message.id, bool(data)]
+            current["shared"].append(uid)
+            await conf.rabbit_drop.set(state)
+            return posts[uid]

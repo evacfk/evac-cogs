@@ -173,7 +173,7 @@ def landing(draw, sprite, gap, target, progress, color):
     return sprite, round(x), round(y)
 
 
-def animate(r, uid, theme=DEFAULT, display_name="Player"):
+def animate(r, uid, theme=DEFAULT, display_name="Player", *, public=False):
     try:
         name_font = ImageFont.truetype("DejaVuSans-Bold.ttf", 18)
     except OSError:
@@ -230,11 +230,21 @@ def animate(r, uid, theme=DEFAULT, display_name="Player"):
     palette = palette.quantize(128)
     for f in range(53):
         stage = min(f // 12, 2)
-        name, value = r["items"][picks[stage]]
-        t = min(f - stage * 12, 12) / 12
-        left = remaining(r, picks[:stage]) - round(value * (1 - cos(pi * t)) / 2)
+        if public:
+            # Every detail of the public trajectory depends only on the total.
+            value = target - gap
+            t = min(f, 36) / 36
+            left = target - round(value * (1 - cos(pi * t)) / 2)
+            label = r["title"]
+        else:
+            name, value = r["items"][picks[stage]]
+            t = min(f - stage * 12, 12) / 12
+            left = remaining(r, picks[:stage]) - round(value * (1 - cos(pi * t)) / 2)
+            while name and medium.getlength(f"{name}   -{value}") > 305:
+                name = name[:-1]
+            label = f"{name}   -{value}"
         depth = 1 - left / target
-        x = 240 + round((20 + 85 * value / target) * sin(f * pi / 12)) if f < 36 else 240
+        x = 240 + round((20 + 85 * min(value / target, 1.25)) * sin(f * pi / 12)) if f < 36 else 240
         y = 148 + round(148 * min(depth, 1.18))
 
         im = sky.copy()
@@ -272,9 +282,8 @@ def animate(r, uid, theme=DEFAULT, display_name="Player"):
         draw.text((20, 405), f"TARGET   {target} {r['unit']}", font=small, fill="#cdbefa", anchor="lm")
         for j in range(3):
             draw.rounded_rectangle((369 + j * 32, 401, 394 + j * 32, 408), 4, color if j <= stage else "#504466")
-        while name and medium.getlength(f"{name}   -{value}") > 305:
-            name = name[:-1]
-        label = f"{name}   -{value}" if f < 36 else ending(gap, target)
+        if f >= 36:
+            label = ending(gap, target)
         draw.text((20, 437), label, font=medium, fill=CREAM, anchor="lm")
         draw.text(
             (460, 437),

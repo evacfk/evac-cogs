@@ -76,6 +76,7 @@ class Verdict(DropMixin, AcroMixin, commands.Cog):
                 async with conf.rabbit_drop() as pilot:
                     for r in pilot.get("rounds", []):
                         r["entries"].pop(uid, None)
+                        r.get("posts", {}).pop(uid, None)
                         if uid in r["shared"]:
                             r["shared"].remove(uid)
                 cur = await conf.current()

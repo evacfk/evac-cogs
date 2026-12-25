@@ -85,6 +85,7 @@ def test_display_name_fits_card():
 
 def test_movies_and_outcomes():
     from verdict.drop_art import ending
+
     r = d.make_round(1, "2027-02-02", random.Random(3))
     assert d.room_name(r) == "Rabbit Drop #1 · Movies"
     d.expand_movies(r, random.Random(4))
@@ -96,4 +97,15 @@ def test_movies_and_outcomes():
     assert [saved[i][0] for i in picks] == ["WALL-E", "Dune (2021)", "Paddington 2"]
     with pytest.raises(ValueError):
         d.movie_picks(r, ["unknown", "Up", "Coco"])
-    assert len({ending(g,100) for g in (0, 4, 19, -1, -40)}) == 5
+    assert len({ending(g, 100) for g in (0, 4, 19, -1, -40)}) == 5
+
+
+def test_exact_movie_catalog_and_public_animation():
+    r = d.make_round(1, "2026-12-01", random.Random(3))
+    assert "trailer" not in d.prompt(r).lower()
+    d.expand_movies(r)
+    assert dict(r["items"]) == {**d.DECKS[0][4], **d.EXTRA_MOVIES}
+    r["items"] = [["First", 20], ["Second", 30], ["Third", 50], ["Fourth", 40], ["Fifth", 40]]
+    d.record(r, "1", [0, 1, 2])
+    d.record(r, "2", [0, 3, 4])
+    assert animate(r, "1", public=True) == animate(r, "2", public=True)

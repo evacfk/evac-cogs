@@ -5,51 +5,18 @@ from datetime import date
 from itertools import combinations
 from random import SystemRandom
 
+from .drop_movies import EXTRA_MOVIES, MOVIES
+
 DAYS = 14
 GOAL = 5
-# Approximate runtimes, fictional shop prices and approximate distances from LA in 100 mi.
+# Catalog runtimes, fictional shop prices and approximate distances from LA in 100 mi.
 DECKS = (
     (
         "Movie Marathon",
         "min",
-        "Movie lengths include 0–10 extra minutes of trailers each.",
-        10,
-        {
-            "Shrek": 90,
-            "Up": 96,
-            "The Lion King (1994)": 88,
-            "Titanic": 194,
-            "Interstellar": 169,
-            "Jaws": 124,
-            "Toy Story": 81,
-            "Frozen": 102,
-            "Coco": 105,
-            "Ratatouille": 111,
-            "Inception": 148,
-            "Barbie": 114,
-            "Oppenheimer": 180,
-            "Mean Girls (2004)": 97,
-            "The Matrix": 136,
-            "Finding Nemo": 100,
-            "Jurassic Park": 127,
-            "Twilight": 122,
-            "Avatar (2009)": 162,
-            "Spirited Away": 125,
-            "Alien": 117,
-            "The Avengers (2012)": 143,
-            "Dune (2021)": 155,
-            "WALL-E": 98,
-            "The Incredibles": 115,
-            "Tangled": 100,
-            "The Batman (2022)": 176,
-            "Moana": 107,
-            "The Dark Knight": 152,
-            "Casablanca": 102,
-            "Puss in Boots": 90,
-            "Knives Out": 130,
-            "The Princess Bride": 98,
-            "Gladiator": 155,
-        },
+        "Use the listed editions’ runtimes in minutes.",
+        0,
+        MOVIES,
     ),
     (
         "Market Run",
@@ -155,6 +122,7 @@ def make_round(day, today, rng=None):
         "target": target,
         "entries": {},
         "shared": [],
+        "posts": {},
         "thread_id": None,
     }
 
@@ -194,7 +162,7 @@ def prompt(r):
         f"🐇 **Rabbit Drop · {r['day']}/{DAYS} · {r['title']}**\n"
         f"Pick three to get as close to **{r['target']} {r['unit']}** as you can without going over. "
         f"{r['clue']}\nType **`/rabbitdrop`** or tap Play. One lock-in per person until midnight Pacific. "
-        "Same hidden values for everyone. Play by instinct and save spoilers for the finishers’ thread.\n"
+        "Your score and animation post here automatically. Play by instinct and save spoilers for the finishers’ thread.\n"
         f"Team goal · {GOAL} players within 10% under or exactly on target. Top picks revealed tomorrow."
     )
 
@@ -213,7 +181,9 @@ def board(r):
 def result(r, uid, private=True):
     picks = r["entries"][uid]
     gap = remaining(r, picks)
-    outcome = f"#{rank(r, uid)} · {gap} short" if gap > 0 else (f"{-gap} over" if gap else "Perfect! 🎯")
+    outcome = f"{gap} short" if gap > 0 else (f"{-gap} over" if gap else "Perfect! 🎯")
+    if private and gap > 0:
+        outcome = f"#{rank(r, uid)} · {outcome}"
     text = f"🐇 Rabbit Drop #{r['day']} · {r['target'] - gap}/{r['target']} {r['unit']} · {outcome}"
     if private:
         text += "\n" + " · ".join(f"{r['items'][i][0]} ({r['items'][i][1]})" for i in picks)
@@ -278,114 +248,15 @@ def room_name(r):
     return f"Rabbit Drop #{r['day']} · {category.get(r['title'], r['title'])}"
 
 
-# Standard theatrical editions in minutes. Each round freezes its own trailer bonuses.
-EXTRA_MOVIES = {
-    "Paddington": 95,
-    "Paddington 2": 103,
-    "The Wild Robot": 102,
-    "Inside Out": 95,
-    "Inside Out 2": 96,
-    "Wreck-It Ralph": 101,
-    "Zootopia": 108,
-    "Encanto": 102,
-    "Toy Story 2": 92,
-    "Toy Story 3": 103,
-    "Toy Story 4": 100,
-    "Shrek 2": 93,
-    "Kung Fu Panda": 92,
-    "How to Train Your Dragon (2010)": 98,
-    "The Iron Giant": 86,
-    "Monsters, Inc.": 92,
-    "Cars": 117,
-    "Brave": 93,
-    "Luca": 95,
-    "Soul": 100,
-    "The Lego Movie": 100,
-    "Coraline": 100,
-    "The Nightmare Before Christmas": 76,
-    "My Neighbor Totoro": 86,
-    "Princess Mononoke": 133,
-    "Your Name": 106,
-    "Howl's Moving Castle": 119,
-    "Ponyo": 101,
-    "Akira": 124,
-    "Kiki's Delivery Service": 103,
-    "The Little Mermaid (1989)": 83,
-    "Beauty and the Beast (1991)": 84,
-    "Mulan (1998)": 88,
-    "Aladdin (1992)": 90,
-    "Lilo & Stitch (2002)": 85,
-    "Alice in Wonderland (1951)": 75,
-    "Back to the Future": 116,
-    "The Goonies": 114,
-    "Home Alone": 103,
-    "Elf": 97,
-    "The Truman Show": 103,
-    "The Mask": 101,
-    "Clueless": 97,
-    "Legally Blonde": 96,
-    "The Devil Wears Prada": 109,
-    "The Notebook": 123,
-    "La La Land": 128,
-    "Wicked (2024)": 160,
-    "The Sound of Music": 172,
-    "The Wizard of Oz": 102,
-    "The Greatest Showman": 105,
-    "The Hunger Games": 142,
-    "Harry Potter and the Sorcerer's Stone": 152,
-    "The Fellowship of the Ring": 178,
-    "The Two Towers": 179,
-    "The Return of the King": 201,
-    "Star Wars (1977)": 121,
-    "The Empire Strikes Back": 124,
-    "Return of the Jedi": 131,
-    "Avengers: Endgame": 181,
-    "Avengers: Infinity War": 149,
-    "Iron Man": 126,
-    "Black Panther": 134,
-    "Guardians of the Galaxy": 121,
-    "Spider-Man (2002)": 121,
-    "Spider-Man: Into the Spider-Verse": 117,
-    "Spider-Man: No Way Home": 148,
-    "Batman Begins": 140,
-    "The Dark Knight Rises": 165,
-    "Joker (2019)": 122,
-    "Dune: Part Two": 166,
-    "Arrival": 116,
-    "The Martian": 144,
-    "Gravity": 91,
-    "Blade Runner 2049": 164,
-    "Mad Max: Fury Road": 120,
-    "Top Gun: Maverick": 130,
-    "The Godfather": 175,
-    "Pulp Fiction": 154,
-    "Forrest Gump": 142,
-    "Fight Club": 139,
-    "The Shawshank Redemption": 142,
-    "Parasite": 132,
-    "Whiplash": 106,
-    "Get Out": 104,
-    "Us (2019)": 116,
-    "Nope": 130,
-    "Scream (1996)": 111,
-    "A Quiet Place": 90,
-    "The Shining (US)": 146,
-    "The Conjuring": 112,
-    "It (2017)": 135,
-    "Saw (2004)": 103,
-}
-
-
 def expand_movies(r, rng=None):
     if r["title"] != "Movie Marathon" or r.get("movie_catalog"):
         return
-    rng = rng or SystemRandom()
     existing = {name for name, _ in r["items"]}
     catalog = {**DECKS[0][4], **EXTRA_MOVIES}
     # Append only. Existing selections and open confirmation buttons use positional IDs.
     for name, minutes in catalog.items():
         if name not in existing:
-            r["items"].append([name, minutes + rng.randint(0, DECKS[0][3])])
+            r["items"].append([name, minutes])
     r["movie_catalog"] = True
 
 

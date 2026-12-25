@@ -761,6 +761,12 @@ async def test_drop_private_review_race_and_share(env, monkeypatch):
     assert (await env.conf.rabbit_drop())["rounds"][0]["entries"] == {"42":[0,1,2]}
     assert len(env.chan.threads) == 1
     assert env.chan.threads[0].name == "Rabbit Drop #1 · Movies"
+    assert len(env.chan.sent) == 2
+    post = env.chan.sent[-1]
+    assert post.kw["file"].filename == "drop.gif"
+    r = (await env.conf.rabbit_drop())["rounds"][0]
+    assert r["posts"]["42"] == [env.chan.id, post.id, True]
+    assert all(name not in post.content for name, _ in r["items"][:3])
     assert "1 player" in await act("board")
     def offline(*args):
         raise OSError("no GIF")
@@ -772,7 +778,7 @@ async def test_drop_private_review_race_and_share(env, monkeypatch):
     assert "isn't open" in await act("lock:1:2:3")
     await env.cog.red_delete_data_for_user(requester="discord_deleted_user",user_id=42)
     r = (await env.conf.rabbit_drop())["rounds"][0]
-    assert not r["entries"] and not r["shared"]
+    assert not r["entries"] and not r["shared"] and not r["posts"]
 
 
 async def test_drop_pause(env):
@@ -821,3 +827,30 @@ async def test_drop_legacy_thread_and_movie_form(env, monkeypatch):
     r = (await env.conf.rabbit_drop())["rounds"][0]
     assert not r["entries"] and len(r["items"]) > 25
     assert len(drop.controls(r, [], select=True).children[0].options) == 25
+
+
+async def test_drop_attachment_denied_falls_back_once(env, monkeypatch):
+    from verdict import drop
+    from unittest.mock import AsyncMock
+    monkeypatch.setattr(drop, "time", types.SimpleNamespace(time=lambda: ts(2026, 6, 7)))
+    monkeypatch.setattr(drop, "animate", lambda *args, **kwargs: b"gif")
+    await env.cog._drop_tick(env.g)
+    original = env.chan.send
+
+    async def send(text, **kwargs):
+        if "file" in kwargs:
+            raise tk.http_error("Forbidden")
+        return await original(text, **kwargs)
+
+    monkeypatch.setattr(env.chan, "send", send)
+    cid = "verdict:drop:2026-06-07:lock:0:1:2"
+    click = Click(env.g, Member(env.g, 14), cid)
+    click.channel_id, click.channel = env.chan.id, env.chan
+    click.response.defer = AsyncMock()
+    click.followup.send = AsyncMock()
+    for _ in range(2):
+        await env.cog.handle_drop(click, cid)
+        assert len(env.chan.sent) == 2
+        button = click.followup.send.await_args.kwargs["view"].children[-1]
+        assert button.label == "View my score"
+        assert button.url == f"https://discord.com/channels/{env.g.id}/{env.chan.id}/{env.chan.sent[-1].id}"
