@@ -40,6 +40,7 @@ Checked on 2026-12-16. Some stub suites skip integration tests. Use C for full R
 | serverpulse | A | Allow local loopback for the mock HTTP server. 9 tests fail in B and C: they read stub-only attributes (`embed.footer_text`, `modal.box`, `.callback`). `test_dashboard.py` also needs `jinja2` |
 | tgfeed | A or B | |
 | verdict | B or C | Errors in A |
+| wonderdecay | C | Real Red commands with a faked bank |
 | wonderevents | A, B or C | |
 | wonderland | C | Needs Red’s config_fr fixture |
 | wonderlandprofile | C | Real Red commands, Discord views and Pillow rendering |

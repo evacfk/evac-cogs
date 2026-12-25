@@ -1,0 +1,12 @@
+{
+    "name": "WonderDecay",
+    "short": "Wondercoin decay for inactive members, with a protected floor.",
+    "description": "Balances above a floor decay daily after a set number of days without messages, reactions or voice. Includes a history backfill and a one-time catch-up decay, each with a preview and a separate confirm. Based on vertyco's BankDecay (MIT).",
+    "end_user_data_statement": "This cog stores each member's ID, last activity time and whether they were warned about decay. It is deleted on a Red data-deletion request.",
+    "install_msg": "Disabled by default. Run `.bankdecay backfill`, then `.bankdecay backfill confirm`, then `.bankdecay view`.",
+    "author": ["evacfk", "vertyco (original BankDecay)"],
+    "min_bot_version": "3.5.0",
+    "hidden": false,
+    "disabled": false,
+    "type": "COG"
+}
