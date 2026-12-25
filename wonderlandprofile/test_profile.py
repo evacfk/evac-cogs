@@ -267,6 +267,12 @@ def test_tenure_uses_calendar_anniversary():
     assert e.tenure_label(date(2024, 2, 29), date(2025, 2, 28)) == "1 year"
     assert e.tenure_label(date(2026, 12, 24), date(2026, 12, 25)) == "New member"
 
+    assert e.tenure_label(date(2026, 9, 24), date(2026, 10, 23)) == "New member"
+    assert e.tenure_label(date(2026, 9, 24), date(2026, 10, 24)) == "1 month"
+    assert e.tenure_label(date(2026, 9, 24), date(2026, 12, 24)) == "3 months"
+    assert e.tenure_label(date(2025, 12, 25), date(2026, 12, 24)) == "11 months"
+    assert e.tenure_label(date(2026, 1, 31), date(2026, 2, 28)) == "1 month"
+
 
 def test_badge_rules_and_next_unlock():
     assert e.badge_requirement("Adventurer") == "Reach LevelUp level 25."

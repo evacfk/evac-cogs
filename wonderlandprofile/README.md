@@ -1,6 +1,6 @@
 # Wonderland Profile
 
-Open `.wprofile` or `.wprofile @member`. The original LevelUp profile stays available. Opening your own profile saves newly observed achievements automatically. Viewing someone else's profile is read-only. Cards already posted are snapshots. Reopen the command to see the latest avatar and statistics. Interactive controls expire after ten minutes. Every card displays a tenure badge based on the member's current server join date. Prestige appears after the first prestige.
+Open `.wprofile` or `.wprofile @member`. The original LevelUp profile stays available. Opening your own profile saves newly observed achievements automatically. Viewing someone else's profile is read-only. Cards already posted are snapshots. Reopen the command to see the latest avatar and statistics. Interactive controls expire after ten minutes. The tenure badge shows New member under one month, completed months under a year, or completed years. It uses the member's current server join date. Prestige appears after the first prestige.
 
 ## Get started
 

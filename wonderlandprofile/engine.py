@@ -201,10 +201,15 @@ def next_badges(data, owned):
 def tenure_label(joined, today):
     if joined is None:
         return "Join date unknown"
-    anniversary = (joined.month, min(joined.day, monthrange(today.year, joined.month)[1]))
-    years = today.year - joined.year - ((today.month, today.day) < anniversary)
-    if years <= 0:
+    months = (today.year - joined.year) * 12 + today.month - joined.month
+    anniversary_day = min(joined.day, monthrange(today.year, today.month)[1])
+    if today.day < anniversary_day:
+        months -= 1
+    if months < 1:
         return "New member"
+    if months < 12:
+        return "1 month" if months == 1 else f"{months} months"
+    years = months // 12
     return "1 year" if years == 1 else f"{years} years"
 
 
