@@ -139,9 +139,7 @@ PAGES = (
         Entry(".hg wager", "open your private wager panel in #bot-commands during the predictions pilot. "
               "Minimum 10,000 Wondercoins, 10% burn on settled pools. Free picks are on the Training Scores post.",
               requires=("hg wager",)),
-        Entry(".verdict top", "this month's best crowd-readers and Acrophobia wins. Acrophobia is a daily word game in #qotd "
-              "that opens at 10am Pacific, an hour after the daily question: tap Submit before ~2pm and write one word per letter in "
-              "order, then vote for your favourite until ~6pm (never your own). The winner takes the wondercoin prize", requires=("verdict top",)),
+        Entry(".verdict top", "this month's best crowd-readers", requires=("verdict top",)),
         Entry("/verdict suggest <question> | <a> | <b>", "suggest a daily question, privately (2-4 options)", requires=("verdict suggest",)),
         Entry(".bumpreward top", "top server bumpers", requires=("bumpreward top",)),
         Entry(".lumi compliment [@member]", "hear a warm compliment in Lumi's voice", requires=("lumi compliment",)),
