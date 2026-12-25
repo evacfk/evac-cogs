@@ -25,6 +25,7 @@ from redbot.core import Config, commands
 from . import acro_engine, embeds, engine
 from . import panel as panel_specs
 from .acro import AcroMixin
+from .drop import DropMixin
 from .settings_panel import PanelError, open_panel
 from .constants import (
     COG_VERSION, CONFIG_IDENTIFIER, CROSS, DEFAULT_GUILD, DEFAULT_MEMBER, KEEP_HISTORY, KEEP_MONTHS, MAX_PENDING_PER_USER,
@@ -48,7 +49,7 @@ def build_view(kind: str, qid: str, options: list[str]):
     return view
 
 
-class Verdict(AcroMixin, commands.Cog):
+class Verdict(DropMixin, AcroMixin, commands.Cog):
     """A daily crowd question: pick your answer, then guess what everyone else picks."""
 
     def __init__(self, bot):
@@ -72,6 +73,11 @@ class Verdict(AcroMixin, commands.Cog):
             await self.config.member_from_ids(guild.id, user_id).clear()
             async with self._lock(guild.id):
                 conf = self.config.guild(guild)
+                async with conf.rabbit_drop() as pilot:
+                    for r in pilot.get("rounds", []):
+                        r["entries"].pop(uid, None)
+                        if uid in r["shared"]:
+                            r["shared"].remove(uid)
                 cur = await conf.current()
                 if cur:
                     cur["answers"].pop(uid, None)
@@ -133,6 +139,10 @@ class Verdict(AcroMixin, commands.Cog):
                     raise
                 except Exception:
                     log.exception("verdict: Acrophobia tick failed for guild %s", guild.id)
+                try:
+                    await self._drop_tick(guild)
+                except Exception:
+                    log.exception("verdict: Rabbit Drop tick failed for guild %s", guild.id)
             # an open Acrophobia round ends its phases on the clock, so check a bit more often while one is open
             await asyncio.sleep(15 if self._acro_active else TICK_SECONDS)
 
@@ -433,6 +443,8 @@ class Verdict(AcroMixin, commands.Cog):
             return
         handler = self.handle_acro if str(cid).startswith("verdict:acro:") else self.handle_click
         try:
+            if str(cid).startswith("verdict:drop:"):
+                return await self.handle_drop(interaction, str(cid))
             await handler(interaction, str(cid))
         except Exception:
             log.exception("verdict: button handler failed")
@@ -552,6 +564,13 @@ class Verdict(AcroMixin, commands.Cog):
             f"\N{FIRE} Streak: {await m.streak()} (best {await m.best_streak()})\n"
             f"\N{BRAIN} Crowd guesses right: {correct}/{played} ({acc})" + acro,
             allowed_mentions=discord.AllowedMentions.none())
+
+    @verdict.command(name="rabbitdrop")
+    async def verdict_rabbitdrop(self, ctx: commands.Context):
+        """Play today's Rabbit Drop or revisit your score in the Verdict channel."""
+        if not ctx.interaction:
+            return await ctx.send("Use `/verdict rabbitdrop` for private picks or tap Play on today's post.")
+        await self.handle_drop(ctx.interaction)
 
     @verdict.command(name="version", with_app_command=False)
     async def verdict_version(self, ctx: commands.Context):

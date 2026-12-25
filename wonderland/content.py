@@ -139,6 +139,8 @@ PAGES = (
         Entry(".hg wager", "open your private wager panel in #bot-commands during the predictions pilot. "
               "Minimum 10,000 Wondercoins, 10% burn on settled pools. Free picks are on the Training Scores post.",
               requires=("hg wager",)),
+        Entry("/verdict rabbitdrop", "Rabbit Drop in the Verdict channel. Pick three, confirm once and see your score before midnight Pacific.",
+              requires=("verdict rabbitdrop",)),
         Entry(".verdict top", "this month's best crowd-readers", requires=("verdict top",)),
         Entry("/verdict suggest <question> | <a> | <b>", "suggest a daily question, privately (2-4 options)", requires=("verdict suggest",)),
         Entry(".bumpreward top", "top server bumpers", requires=("bumpreward top",)),

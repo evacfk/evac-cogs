@@ -1,0 +1,168 @@
+"""Rabbit Drop pilot. All component IDs are handled by Verdict's restart-safe listener."""
+
+import asyncio
+import logging
+import time
+from io import BytesIO
+
+import discord
+
+from . import drop_engine as game
+from . import engine
+from .drop_art import animate
+
+log = logging.getLogger(__name__)
+
+
+def controls(r, actions, *, select=False):
+    view = discord.ui.View(timeout=None)
+    prefix = f"verdict:drop:{r['date']}:"
+    if select:
+        view.add_item(
+            discord.ui.Select(
+                placeholder="Choose three different options",
+                min_values=3,
+                max_values=3,
+                options=[discord.SelectOption(label=name, value=str(i)) for i, (name, _) in enumerate(r["items"])],
+                custom_id=prefix + "review",
+            )
+        )
+    for action, label in actions:
+        view.add_item(discord.ui.Button(label=label, custom_id=prefix + action, style=discord.ButtonStyle.primary))
+    return view
+
+
+async def send_card(send, text, view=None, **kwargs):
+    try:
+        if view:
+            kwargs["view"] = view
+        return await send(text, allowed_mentions=discord.AllowedMentions.none(), **kwargs)
+    finally:
+        if view:
+            view.stop()
+
+
+class DropMixin:
+    async def _apply_drop(self, guild, member, on):
+        async with self._lock(guild.id):
+            await self.config.guild(guild).drop_enabled.set(bool(on))
+        return "Rabbit Drop enabled for remaining rounds." if on else "Rabbit Drop paused."
+
+    async def _drop_tick(self, guild, now_ts=None):
+        conf = self.config.guild(guild)
+        async with self._lock(guild.id):
+            if not await conf.drop_enabled() or not await conf.enabled():
+                return
+            today = engine.pt_date(time.time() if now_ts is None else now_ts)
+            state = await conf.rabbit_drop()
+            rounds = state.setdefault("rounds", [])
+            if state.get("finished") or (rounds and rounds[-1]["date"] >= today):
+                return
+            channel = guild.get_channel(await conf.channel_id() or 0)
+            if not channel:
+                return
+            recap = ""
+            if rounds:
+                old = rounds[-1]
+                recap = "\n\n" + game.reveal(old)
+                if old["thread_id"] and not (await self._lock_thread(guild, old["thread_id"]))[0]:
+                    async with conf.thread_cleanup() as cleanup:
+                        if old["thread_id"] not in cleanup:
+                            cleanup.append(old["thread_id"])
+            if len(rounds) == game.DAYS:
+                await send_card(channel.send, game.summary(rounds) + recap)
+                state["finished"] = True
+            else:
+                r = game.make_round(len(rounds) + 1, today)
+                await send_card(
+                    channel.send,
+                    game.prompt(r) + recap,
+                    controls(r, [("play", "Play"), ("board", "Leaderboard"), ("stats", "My badges")]),
+                )
+                rounds.append(r)
+            await conf.rabbit_drop.set(state)
+
+    async def handle_drop(self, interaction, cid=None):
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        guild, user = interaction.guild, interaction.user
+        uid = str(user.id)
+        conf = self.config.guild(guild)
+        send = interaction.followup.send
+        if (
+            not await conf.drop_enabled()
+            or not await conf.enabled()
+            or interaction.channel_id != await conf.channel_id()
+        ):
+            return await send("Play in the daily Verdict channel while Verdict is enabled.", ephemeral=True)
+        if user.bot or await self._acro_is_lurker(user):
+            return await send("Rabbit Drop is for active members.", ephemeral=True)
+        if cid:
+            _, _, stamp, action, *raw = cid.split(":")
+        else:
+            stamp, action, raw = None, "play", []
+        async with self._lock(guild.id):
+            state = await conf.rabbit_drop()
+            rounds = state.get("rounds", [])
+            if state.get("finished"):
+                return await send(game.summary(rounds) + "\n" + game.stats(rounds, uid), ephemeral=True)
+            today = engine.pt_date(time.time())
+            if not rounds or rounds[-1]["date"] != today or (stamp and stamp != today):
+                return await send("This drop isn't open. Use today's Verdict channel post.", ephemeral=True)
+            r = rounds[-1]
+            if action == "board":
+                return await send_card(send, game.board(r), ephemeral=True)
+            if action == "stats":
+                return await send(game.stats(rounds, uid), ephemeral=True)
+            if action == "share":
+                if uid not in r["entries"] or uid in r["shared"]:
+                    return await send("One share per person after lock-in.", ephemeral=True)
+                await send_card(
+                    interaction.channel.send,
+                    f"<@{uid}> · " + game.result(r, uid, False),
+                    controls(r, [("play", "Beat my score")]),
+                )
+                r["shared"].append(uid)
+                await conf.rabbit_drop.set(state)
+                return await send("Shared without your picks.", ephemeral=True)
+            if uid not in r["entries"]:
+                if action == "play":
+                    return await send_card(send, game.prompt(r), controls(r, [], select=True), ephemeral=True)
+                try:
+                    picks = list(map(int, interaction.data.get("values", []) if action == "review" else raw))
+                    game.validate(r, picks)
+                    if action not in ("review", "lock"):
+                        raise ValueError
+                except ValueError:
+                    return await send("Choose three different items using today's menu.", ephemeral=True)
+                if action == "review":
+                    names = " + ".join(r["items"][i][0] for i in picks)
+                    key = "lock:" + ":".join(map(str, picks))
+                    return await send_card(
+                        send,
+                        f"**{names}**\nThis is your only attempt. Ready?",
+                        controls(r, [(key, "Lock in"), ("play", "Change picks")]),
+                        ephemeral=True,
+                    )
+                game.record(r, uid, picks)
+                await conf.rabbit_drop.set(state)
+            # Only finishers can reach this point. Create the room on first use.
+            if not r["thread_id"] and await conf.threads_enabled():
+                room = await self._open_thread(interaction.channel, r["day"], "Rabbit Drop")
+                if room:
+                    r["thread_id"] = room.id
+                    await conf.rabbit_drop.set(state)
+        room_ok = await self._grant_thread(guild, r, user)
+        text = game.result(r, uid) + "\n" + game.stats(rounds, uid)
+        if room_ok:
+            text += f"\nDiscuss your picks in <#{r['thread_id']}>."
+        actions = [("board", "Leaderboard")]
+        if uid not in r["shared"]:
+            actions.append(("share", "Share score"))
+        try:
+            data = await asyncio.to_thread(animate, r, uid)
+            await send_card(
+                send, text, controls(r, actions), file=discord.File(BytesIO(data), "drop.gif"), ephemeral=True
+            )
+        except Exception:
+            log.exception("Rabbit Drop animation failed for guild %s", guild.id)
+            await send_card(send, text, controls(r, actions), ephemeral=True)

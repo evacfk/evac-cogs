@@ -78,6 +78,8 @@ def build_specs():
              fmt=_role_fmt("no ping"), clearable=True, help="Pinged on each daily post. Clear to stop pinging."),
         Spec("threads", "Discussion threads", "Daily post", "toggle", get=_conf("threads_enabled"),
              apply=_apply("_apply_threads"), help="A voters-only discussion thread per question."),
+        Spec("drop_enabled", "Rabbit Drop pilot", "Daily post", "toggle", get=_conf("drop_enabled"),
+             apply=_apply("_apply_drop"), help="Runs 14 rounds alongside the daily question. Pause without losing scores."),
         Spec("review_channel", "Review channel", "Suggestions & title", "channel", get=_conf("review_channel_id"),
              apply=_apply("_apply_review_channel"), fmt=_channel_fmt, channel_types=("text",),
              help="Private channel where member suggestions wait for a tick or cross. Must not be visible to @everyone."),

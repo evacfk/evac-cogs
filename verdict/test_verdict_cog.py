@@ -669,7 +669,7 @@ async def test_settings_opens_the_panel_for_admins_and_prints_for_mods(env, monk
     admin_ctx = Ctx(env, Member(env.g, 62, roles=[types.SimpleNamespace(id=426696709780013066)]))
     admin_ctx.author.guild_permissions = types.SimpleNamespace(administrator=False, manage_guild=True)
     await cmd(env, "verdict_settings")(env.cog, admin_ctx)
-    assert opened == [("Daily Verdict", ["enabled", "channel", "hour", "ping_role", "threads", "review_channel",
+    assert opened == [("Daily Verdict", ["enabled", "channel", "hour", "ping_role", "threads", "drop_enabled", "review_channel",
                                          "approvers", "mind_reader_role", "acro_enabled", "acro_prize",
                                          "acro_themes", "acro_start", "acro_cancel"])]
     nobody = Ctx(env, Member(env.g, 63))
@@ -698,13 +698,13 @@ async def test_suggest_replies_are_ephemeral_so_slash_users_keep_it_private(env)
     assert len(ctx.kws) == 3 and all(k.get("ephemeral") is True for k in ctx.kws)
 
 
-def test_only_suggest_is_a_slash_command():
-    """Real discord.py: the group exposes one app command, `suggest`; the staff and info commands stay prefix-only."""
+def test_public_slash_commands():
+    """Real discord.py: the group exposes `rabbitdrop` and `suggest`; the staff and info commands stay prefix-only."""
     import pathlib, re
     src = (pathlib.Path(__file__).parent / "verdict.py").read_text()
     assert '@commands.hybrid_group(name="verdict"' in src
     slash = re.findall(r'@verdict\.command\(name="(\w+)"(?!, with_app_command=False)\)', src)
-    assert slash == ["suggest"]
+    assert slash == ["rabbitdrop", "suggest"]
     assert len(re.findall(r'with_app_command=False', src)) == 8
 
 
@@ -712,3 +712,66 @@ def test_daily_post_points_to_private_suggest():
     from verdict import embeds
     e = embeds.question_embed({"seq": 1, "question": "Q?", "options": ["a", "b"]})
     assert "/verdict suggest" in e.footer.text
+
+
+async def test_drop_pilot(env):
+    import asyncio
+    tick = env.cog._drop_tick
+    await env.conf.threads_enabled.set(False)
+    await asyncio.gather(*(tick(env.g, ts(2026, 3, 7)) for _ in range(2)))
+    assert len(env.chan.sent) == 1
+    assert "/verdict rabbitdrop" in env.chan.sent[0].content
+    for day in range(8, 23):
+        await tick(env.g, ts(2026, 3, day, 0))
+    state = await env.conf.rabbit_drop()
+    assert len(state["rounds"]) == 14 and state["finished"]
+    assert len(env.chan.sent) == 15
+
+
+async def test_drop_private_review_race_and_share(env, monkeypatch):
+    import asyncio
+    from unittest.mock import AsyncMock
+    from verdict import drop
+    now = ts(2026, 6, 7)
+    monkeypatch.setattr(drop, "time", types.SimpleNamespace(time=lambda: now))
+    await env.cog._drop_tick(env.g)
+    user = Member(env.g, 42)
+
+    async def act(action):
+        cid = "verdict:drop:2026-06-07:" + action
+        click = Click(env.g, user, cid)
+        click.channel_id, click.channel = env.chan.id, env.chan
+        click.response.defer = AsyncMock()
+        click.data["values"] = ["0","1","2"]
+        async def receive(text, **kw):
+            assert kw["ephemeral"]
+            assert "view" not in kw or kw["view"] is not None
+            click.followups.append(text)
+        click.followup.send = receive
+        await env.cog.handle_drop(click,cid)
+        return click.followups[0]
+
+    assert "Pick three" in await act("play")
+    assert "only attempt" in await act("review")
+    assert not (await env.conf.rabbit_drop())["rounds"][0]["entries"]
+    await asyncio.gather(act("lock:0:1:2"),act("lock:3:4:5"))
+    assert (await env.conf.rabbit_drop())["rounds"][0]["entries"] == {"42":[0,1,2]}
+    assert len(env.chan.threads) == 1
+    assert "1 player" in await act("board")
+    def offline(*args):
+        raise OSError("no GIF")
+    monkeypatch.setattr(drop, "animate", offline)
+    assert "Curious Rabbit" in await act("play")
+    await asyncio.gather(act("share"),act("share"))
+    assert len(env.chan.sent) == 2
+    now = ts(2026, 6, 8)
+    assert "isn't open" in await act("lock:1:2:3")
+    await env.cog.red_delete_data_for_user(requester="discord_deleted_user",user_id=42)
+    r = (await env.conf.rabbit_drop())["rounds"][0]
+    assert not r["entries"] and not r["shared"]
+
+
+async def test_drop_pause(env):
+    await env.cog._apply_drop(env.g, None, False)
+    await env.cog._drop_tick(env.g)
+    assert not env.chan.sent

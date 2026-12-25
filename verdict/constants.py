@@ -1,7 +1,7 @@
 """Config defaults and fixed values for verdict (Daily Verdict)."""
 from zoneinfo import ZoneInfo
 
-COG_VERSION = "1.7.3"
+COG_VERSION = "1.8.0"
 CONFIG_IDENTIFIER = 0x7E4D1C70
 HOME_TZ = ZoneInfo("America/Los_Angeles")
 
@@ -55,6 +55,8 @@ DEFAULT_THEMES = [
 ]
 
 DEFAULT_GUILD = {
+    "rabbit_drop": {},
+    "drop_enabled": True,
     "enabled": False,
     "channel_id": None,           # where the daily question is posted (#cuddle)
     "review_channel_id": None,    # private channel where member submissions wait for approval
