@@ -1,6 +1,6 @@
 """Acrophobia: the second Verdict round type, a quick acronym game.
 
-Once a day, an hour after the daily question posts (10am Pacific), the bot posts three random letters in the same channel.
+Once a day, at its original time (default 10am Pacific), the bot posts three random letters in the same channel.
 Members tap Submit and write one word per letter (each starting with its letter, in order), anonymously. After 4 hours
 the entries go up numbered for a 4 hour vote (one vote each, never for your own). The winner gets wondercoin from a
 capped daily faucet.
@@ -96,7 +96,7 @@ class AcroMixin:
         await self._acro_schedule(guild, now_ts)
 
     async def _acro_schedule(self, guild, now_ts: float) -> None:
-        """One round a day, opening an hour after the daily question (the Daily Verdict post hour)."""
+        """One round a day, keeping the original start time independently of Verdict."""
         conf = self.config.guild(guild)
         if not ae.start_due(now_ts, min(23, await conf.post_hour() + ACRO_START_OFFSET_HOURS), await conf.acro_auto_date(), ACRO_START_GRACE_SECONDS):
             return
@@ -447,9 +447,9 @@ class AcroMixin:
         lines = [f"Acrophobia is **{'on' if s['acro_enabled'] else 'off'}** · one round a day · "
                  f"prize {s['acro_prize']:,} · daily cap {s['acro_daily_cap']:,}", state]
         if s["acro_enabled"] and not cur and s["acro_auto_date"] != engine.pt_date(now_ts):
-            hour = s["post_hour"]
+            hour = min(23, s["post_hour"] + ACRO_START_OFFSET_HOURS)
             lines.append(f"Next automatic round: today at {hour % 12 or 12}{'am' if hour < 12 else 'pm'} PT if it's still ahead, "
-                         "otherwise tomorrow (an hour after the daily question).")
+                         "otherwise tomorrow.")
         paid = s["acro_paid"]
         today_paid = paid["amount"] if paid.get("date") == engine.pt_date(now_ts) else 0
         lines.append(f"Paid today: {today_paid:,} of {s['acro_daily_cap']:,}")
@@ -535,7 +535,7 @@ class AcroMixin:
         await conf.acro_enabled.set(bool(on))
         if on and not await conf.acro_launch_ts():
             await conf.acro_launch_ts.set(time.time())
-        return "Acrophobia is on. A round opens every day an hour after the daily question." if on else "Acrophobia is off. An open round still finishes."
+        return "Acrophobia is on. A round opens every day." if on else "Acrophobia is off. An open round still finishes."
 
     async def _apply_acro_prize(self, guild, member, values) -> str:
         try:

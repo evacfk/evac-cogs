@@ -1,6 +1,6 @@
 """Daily Verdict: one crowd question a day, "your answer" plus "guess the crowd".
 
-- posts one question a day in the chat channel (default 9am Pacific) with 2-4 buttons;
+- posts one question a day in the chat channel (default midnight Pacific) with 2-4 buttons;
 - each member taps their own answer, then guesses what most people will pick;
 - the next day's post carries yesterday's result, and the old post becomes the final tally listing who picked what;
 - each question gets a private discussion thread; the bot adds a member to it only once both their taps are in,
@@ -153,7 +153,7 @@ class Verdict(DropMixin, AcroMixin, commands.Cog):
             return
         if engine.pt_date(now_ts) == await conf.last_post_date():
             return
-        if engine.pt_hour(now_ts) < await conf.post_hour():
+        if engine.pt_hour(now_ts) < await conf.question_hour():
             return
         await self.post_daily(guild, now_ts)
 
@@ -186,7 +186,7 @@ class Verdict(DropMixin, AcroMixin, commands.Cog):
             new = {"qid": f"{seq}x{int(now_ts)}", "seq": seq, "question": q["question"], "options": q["options"],
                    "submitter_id": q.get("submitter_id"), "message_id": None, "channel_id": channel.id,
                    "thread_id": thread.id if thread else None, "posted_ts": now_ts, "answers": {}, "predictions": {}}
-            hour = await conf.post_hour()
+            hour = await conf.question_hour()
             role = guild.get_role(await conf.ping_role_id() or 0)
             view = build_view("a", new["qid"], new["options"])
             try:
@@ -565,11 +565,12 @@ class Verdict(DropMixin, AcroMixin, commands.Cog):
             f"\N{BRAIN} Crowd guesses right: {correct}/{played} ({acc})" + acro,
             allowed_mentions=discord.AllowedMentions.none())
 
-    @verdict.command(name="rabbitdrop")
+    @commands.hybrid_command(name="rabbitdrop")
+    @commands.guild_only()
     async def verdict_rabbitdrop(self, ctx: commands.Context):
         """Play today's Rabbit Drop or revisit your score in the Verdict channel."""
         if not ctx.interaction:
-            return await ctx.send("Use `/verdict rabbitdrop` for private picks or tap Play on today's post.")
+            return await ctx.send("Use `/rabbitdrop` for private picks or tap Play on today's post.")
         await self.handle_drop(ctx.interaction)
 
     @verdict.command(name="version", with_app_command=False)
@@ -746,7 +747,7 @@ class Verdict(DropMixin, AcroMixin, commands.Cog):
             raise PanelError("Enter an hour from 0 to 23.")
         if not 0 <= hour <= 23:
             raise PanelError("Pick an hour from 0 to 23.")
-        await self.config.guild(guild).post_hour.set(hour)
+        await self.config.guild(guild).question_hour.set(hour)
         return f"Daily question at {hour}:00 Pacific."
 
     async def _apply_ping_role(self, guild, member, role) -> str:
@@ -775,7 +776,7 @@ class Verdict(DropMixin, AcroMixin, commands.Cog):
         ch = lambda i: f"<#{i}>" if i else "not set"  # noqa: E731
         await ctx.send(
             f"**Daily Verdict v{COG_VERSION}** {'(on)' if s['enabled'] else '(off)'}\n"
-            f"Channel: {ch(s['channel_id'])} · Review: {ch(s['review_channel_id'])} · Hour: {s['post_hour']}:00 PT\n"
+            f"Channel: {ch(s['channel_id'])} · Review: {ch(s['review_channel_id'])} · Hour: {s['question_hour']}:00 PT\n"
             f"Queued: {len(s['queue'])} · Waiting approval: {len(s['pending'])} · Posted so far: {s['seq']}\n"
             f"Discussion threads: {'on' if s['threads_enabled'] else 'off'}",
             allowed_mentions=discord.AllowedMentions.none(), **await self._acro_panel(ctx.guild, time.time()))

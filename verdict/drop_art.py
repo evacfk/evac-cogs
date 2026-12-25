@@ -4,72 +4,229 @@ from io import BytesIO
 from math import cos, pi, sin
 from random import Random
 
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageColor, ImageDraw, ImageFont
 
+from .constants import DROP_LEVELS
 from .drop_engine import remaining
 
+DEFAULT = ("Wonderland", "#ff85bd")
 
-def animate(r, uid):
+
+def theme_for(roles):
+    best, theme = 0, DEFAULT
+    for name, color in roles:
+        prefix, _, title = name.partition("|")
+        for level, (label, fallback) in DROP_LEVELS.items():
+            if level > best and prefix.strip() == f"Level {level}" and title.strip().endswith(label):
+                best = level
+                theme = label, f"#{color:06x}" if color else fallback
+    return theme
+
+
+INK, CREAM, GOLD, PINK = "#281739", "#fff8f3", "#ffdb72", "#ff89bc"
+
+
+def star(draw, x, y, s, c):
+    draw.polygon(
+        [
+            (x + s * cos(i * pi / 4) * (0.32 if i % 2 else 1), y + s * sin(i * pi / 4) * (0.32 if i % 2 else 1))
+            for i in range(8)
+        ],
+        c,
+    )
+
+
+def rabbit(color, blink, wave):
+    # Oversample the sprite for smooth outlines at Discord's thumbnail size.
+    im = Image.new("RGBA", (300, 300))
+    pen = ImageDraw.Draw(im)
+
+    def oval(x, y, w, h, fill=CREAM, edge=INK):
+        pen.ellipse((2 * (x - w), 2 * (y - h), 2 * (x + w), 2 * (y + h)), fill, edge, 5)
+
+    for side in (-1, 1):
+        x = 75 + side * (22 + wave)
+        oval(x, 43, 12, 34)
+        oval(x, 43, 6, 25, "#ffb0c7", None)
+    oval(75, 105, 30, 27, "#ffe4ea")
+    for side in (-1, 1):
+        oval(75 + side * 32, 98 + wave, 11, 10)
+        oval(75 + side * 22, 119, 12, 14)
+        oval(75 + side * 22, 121, 6, 7, "#ffbad3", None)
+    oval(75, 75, 45, 33, "#ffdfeb")
+    oval(75, 73, 43, 30, CREAM, None)
+    for side in (-1, 1):
+        x = 75 + side * 18
+        oval(x + side * 7, 85, 8, 4, "#ffacc4", None)
+        if blink:
+            pen.arc((2 * x - 10, 151, 2 * x + 10, 161), 180, 360, INK, 4)
+        else:
+            oval(x, 76, 5, 7, INK, None)
+            oval(x - 1, 74, 2, 2, "white", None)
+        pen.arc((145 + side * 5, 159, 155 + side * 5, 170), 0, 180, INK, 3)
+        pen.polygon([(150, 220), (150 + 34 * side, 201), (150 + 34 * side, 239), (150, 227)], color, INK, 4)
+    oval(75, 110, 6, 6, color)
+    oval(75, 80, 3, 2, "#cf6687", None)
+    star(pen, 206, 112, 16, GOLD)
+    star(pen, 206, 112, 7, CREAM)
+    return im.resize((150, 150), Image.Resampling.LANCZOS)
+
+
+def backdrop():
+    im = Image.new("RGB", (480, 464), INK)
+    pen = ImageDraw.Draw(im)
+    for y in range(76, 390):
+        t = (y - 76) / 314
+        pen.line((0, y, 480, y), fill=(int(34 + 92 * t * t), int(24 + 40 * t), int(81 + 105 * t)))
+    # Crescent and layers of cotton candy clouds.
+    moon = Image.new("L", (60, 60))
+    mask = ImageDraw.Draw(moon)
+    mask.ellipse((0, 0, 59, 59), 255)
+    mask.ellipse((16, -9, 69, 46), 0)
+    im.paste(GOLD, (46, 105, 106, 165), moon)
+    for i, c in enumerate(("#7753bc", "#ac7fe5", "#f1b2dc")):
+        for side in (0, 480):
+            for j in range(6):
+                x = abs(side - j * 37)
+                y = 269 + 22 * i + j * 21 + 15 * sin(j * 2 + i)
+                pen.ellipse((x - 43, y - 43, x + 43, y + 43), c)
+                pen.rectangle((x - 42, y, x + 42, 464), c)
+    return im
+
+
+def fit_name(display_name, font):
+    # The full name remains available in Discord even if the host lacks a glyph.
+    missing = bytes(font.getmask("\u0378"))
+    visible = "".join(c for c in display_name if c.isspace() or bytes(font.getmask(c)) != missing)
+    name = " ".join(visible.split()) or "Player"
+    if font.getlength(name) > 250:
+        while name and font.getlength(name + "...") > 250:
+            name = name[:-1]
+        name += "..."
+    return name
+
+
+def animate(r, uid, theme=DEFAULT, display_name="Player"):
+    try:
+        name_font = ImageFont.truetype("DejaVuSans-Bold.ttf", 18)
+    except OSError:
+        name_font = ImageFont.load_default(size=19)
+    player = fit_name(display_name, name_font)
+    title, color = theme
     picks = r["entries"][uid]
     gap = remaining(r, picks)
     target = r["target"]
     frames = []
     rng = Random(42)
-    stars = [(rng.randrange(70, 290), rng.randrange(280), rng.choice([1, 2])) for _ in range(55)]
-    font = ImageFont.load_default(size=18)
-    small = ImageFont.load_default(size=14)
-    white, mint, gold = "#fff3e4", "#6df4ca", "#ffca66"
-    accent = gold if gap == 0 else mint if gap > 0 else "#ff8098"
-    for f in range(37):
+    stars = [
+        (
+            rng.randrange(480),
+            rng.randrange(305),
+            rng.choice([2, 3, 5, 7]),
+            rng.choice([CREAM, GOLD, PINK, "#7edfff"]),
+        )
+        for _ in range(54)
+    ]
+    small, medium, large = [ImageFont.load_default(size=n) for n in (15, 19, 26)]
+    sky = backdrop()
+    # Keep the gradient and role colour stable throughout the animation.
+    palette = Image.new("RGB", (16, 16))
+    colors = [sky.getpixel((240, y)) for y in range(76, 376, 3)]
+    colors.extend(
+        ImageColor.getrgb(c)
+        for c in [
+            INK,
+            CREAM,
+            GOLD,
+            PINK,
+            color,
+            "#191432",
+            "#34244d",
+            "#cdbefa",
+            "#ffc2e3",
+            "#7edfff",
+            "#504466",
+            "#392565",
+            "#7753bc",
+            "#ac7fe5",
+            "#f1b2dc",
+            "#ffb0c7",
+            "#ffe4ea",
+            "#ffbad3",
+            "#ffdfeb",
+            "#ffacc4",
+            "#cf6687",
+            "#ffffff",
+        ]
+    )
+    palette.putdata(colors)
+    palette = palette.quantize(128)
+    for f in range(43):
         stage = min(f // 12, 2)
         name, value = r["items"][picks[stage]]
-        left = remaining(r, picks[:stage]) - round(value * (1 - cos(pi * (f - stage * 12) / 12)) / 2)
+        t = min(f - stage * 12, 12) / 12
+        left = remaining(r, picks[:stage]) - round(value * (1 - cos(pi * t)) / 2)
         depth = 1 - left / target
-        y = 76 + round(162 * min(depth, 1.18))
-        x = 180 + round(32 * sin(f * pi / 12))
-        im = Image.new("RGB", (360, 320), "#100e28")
+        x = 240 + round(52 * sin(f * pi / 12)) if f < 36 else 240
+        y = 148 + round(148 * min(depth, 1.18))
+        if f > 36:
+            y -= round(10 * sin((f - 36) * pi / 6))
+        im = sky.copy()
         draw = ImageDraw.Draw(im)
-        for width, color in [(148, "#36265e"), (135, "#6443a0"), (129, "#241747"), (109, "#161032")]:
-            for j in range(-1, 6):
-                t = j * 64 - int(depth * 256) % 64
-                draw.ellipse((180 - width, t - 55, 180 + width, t + 55), fill=color)
-        for a, b, size in stars:
-            b = (b - int(depth * 320)) % 280
-            draw.ellipse((a, b, a + size, b + size), fill="#9384cc")
-        draw.line((48, 261, 312, 261), fill=mint, width=3)
-        for dx in (-10, 10):
-            draw.ellipse((x + dx - 6, y - 35, x + dx + 6, y - 7), fill=white)
-            draw.ellipse((x + dx - 3, y - 30, x + dx + 3, y - 14), fill="#fa91ac")
-        draw.ellipse((x - 16, y - 3, x + 16, y + 21), fill=white)
-        draw.ellipse((x - 21, y - 17, x + 21, y + 12), fill=white)
-        for dx in (-9, 9):
-            draw.ellipse((x + dx - 2, y - 6, x + dx + 2, y - 1), fill="#241747")
-            draw.ellipse((x + dx - 5, y + 15, x + dx + 5, y + 22), fill="#f8cbd4")
-        draw.polygon([(x - 3, y), (x + 3, y), (x, y + 4)], fill="#e46991")
-        draw.polygon([(x - 13, y + 8), (x + 13, y + 17), (x + 13, y + 8), (x - 13, y + 17)], fill=accent)
-        if gap == 0 and f >= 32:
-            for n in range(18):
-                a = 2 * pi * n / 18
-                radius = 28 + (f - 32) * 8
-                draw.line(
-                    (
-                        x + radius * cos(a),
-                        y + radius * sin(a),
-                        x + (radius + 9) * cos(a),
-                        y + (radius + 9) * sin(a),
-                    ),
-                    fill=gold,
-                    width=3,
-                )
-        draw.rectangle((0, 0, 360, 44), fill="#100e28")
-        draw.text((180, 22), f"RABBIT DROP    /    {target} {r['unit']}", font=font, fill=white, anchor="mm")
-        draw.rectangle((0, 279, 360, 320), fill="#100e28")
-        label = f"{name}   -{value}" if f < 36 else "PERFECT!" if not gap else "LANDED" if gap > 0 else "TOO FAR"
-        draw.text((14, 299), label, fill=white, font=small, anchor="lm")
-        draw.text(
-            (345, 299), f"{abs(left)} {'left' if left >= 0 else 'over'}", fill=accent, font=font, anchor="rm"
+        for a, b, size, c in stars:
+            star(draw, a, 76 + (b - int(depth * size * 16)) % 305, size, c)
+        # A spiral lollipop and a floating arcade heart.
+        cy = 160 + round(6 * sin(f / 5))
+        draw.line((400, cy, 381, cy + 48), CREAM, 5)
+        draw.ellipse((378, cy - 22, 422, cy + 22), PINK, CREAM, 3)
+        draw.line([(400 + 0.16 * i * cos(i / 8), cy + 0.16 * i * sin(i / 8)) for i in range(112)], CREAM, 4)
+        for row, bits in enumerate(("0110110", "1111111", "1111111", "0111110", "0011100", "0001000")):
+            for col, bit in enumerate(bits):
+                if bit == "1":
+                    h = 202 + row * 4 + round(5 * cos(f / 5))
+                    draw.rectangle((111 + col * 4, h, 114 + col * 4, h + 3), color)
+        draw.ellipse((149, 344, 331, 364), "#392565", color, 4)
+        draw.ellipse((168, 350, 312, 358), color)
+        for i in range(6):
+            star(draw, x + (-1) ** i * (35 + i * 6), y - 26 - i * 7, 4 + (i + f) % 5, color)
+        sprite = rabbit(color, f in (11, 30), round(3 * sin(f * pi / 6)))
+        sprite = sprite.rotate(9 * cos(f * pi / 12) if f < 36 else 0, Image.Resampling.BICUBIC)
+        im.paste(sprite, (x - 75, y - 75), sprite)
+        if f >= 36 and gap == 0:
+            for i in range(20):
+                a = i * pi / 10
+                radius = 68 + 5 * (f - 36)
+                star(draw, 240 + radius * cos(a), y + radius * sin(a), 8, [GOLD, PINK, CREAM, color][i % 4])
+        draw.rectangle((0, 0, 480, 75), "#191432")
+        draw.text((22, 21), "W O N D E R L A N D", font=small, fill="#ffc2e3", anchor="lm")
+        draw.text((21, 49), "Rabbit Drop", font=large, fill=CREAM, anchor="lm", stroke_width=1)
+        draw.text((459, 20), player, font=name_font, fill=CREAM, anchor="rm")
+        w = small.getlength(title) + 53
+        draw.rounded_rectangle((459 - w, 36, 459, 66), 15, "#34244d", color, 2)
+        star(draw, 479 - w, 51, 9, color)
+        draw.text((442, 51), title, font=small, fill=CREAM, anchor="rm")
+        draw.rectangle((0, 383, 480, 464), "#191432")
+        draw.text((20, 405), f"TARGET   {target} {r['unit']}", font=small, fill="#cdbefa", anchor="lm")
+        for j in range(3):
+            draw.rounded_rectangle((369 + j * 32, 401, 394 + j * 32, 408), 4, color if j <= stage else "#504466")
+        label = (
+            f"{name}   -{value}"
+            if f < 36
+            else "Perfect drop!"
+            if gap == 0
+            else "Landed!"
+            if gap > 0
+            else "Too far!"
         )
-        frames.append(im.quantize(64, method=Image.Quantize.FASTOCTREE))
+        draw.text((20, 437), label, font=medium, fill=CREAM, anchor="lm")
+        draw.text(
+            (460, 437),
+            f"{abs(left)} {'left' if left >= 0 else 'over'}",
+            font=medium,
+            fill=GOLD if left >= 0 else PINK,
+            anchor="rm",
+        )
+        frames.append(im.quantize(palette=palette, dither=Image.Dither.NONE))
     buf = BytesIO()
-    frames[0].save(buf, "GIF", save_all=True, append_images=frames[1:], duration=[80] * 36 + [2500], loop=0)
+    frames[0].save(buf, "GIF", save_all=True, append_images=frames[1:], duration=[90] * 42 + [2500], loop=0)
     return buf.getvalue()

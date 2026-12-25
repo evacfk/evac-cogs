@@ -103,6 +103,7 @@ async def play(env, user, a, p):
 
 
 async def test_tick_posts_once_a_day_at_the_right_hour(env):
+    await env.conf.question_hour.set(9)
     await env.cog._tick(env.g, ts(2026, 10, 5, 8))
     assert not env.chan.sent  # before 9am Pacific
     await env.cog._tick(env.g, ts(2026, 10, 5, 9, 5))
@@ -381,6 +382,7 @@ async def test_settings_command_works_while_a_question_is_open(env):
 
 async def test_manual_post_after_midnight_does_not_block_the_9am_post(env):
     """Regression: a .verdict post at 12:36am used up the day, so the 9am tick never fired."""
+    await env.conf.question_hour.set(9)
     await env.cog.post_daily(env.g, ts(2026, 10, 4, 0, 36))
     assert len(env.chan.sent) == 1
     await env.cog._tick(env.g, ts(2026, 10, 4, 10, 5))
@@ -435,7 +437,7 @@ async def test_question_embed_explains_the_two_taps_scoring_and_public_results(e
     assert "your own answer" in how and "most people" in how and "Tap an answer again" in how
     assert "Mind Reader" in how and "streak" in how
     footer = fields_footer = env.chan.sent[0].embed.footer.text
-    assert "who picked what" in footer and "9am" in footer
+    assert "who picked what" in footer and "12am" in footer
 
 
 async def test_step_two_prompt_says_how_the_guess_scores(env):
@@ -633,7 +635,7 @@ async def test_enable_needs_a_channel_and_hour_is_validated(env):
         with pytest.raises(env.mod.PanelError):
             await env.cog._apply_hour(env.g, None, {"hour": bad})
     await env.cog._apply_hour(env.g, None, {"hour": "7"})
-    assert await env.conf.post_hour() == 7
+    assert await env.conf.question_hour() == 7
     with pytest.raises(env.mod.PanelError):
         await env.cog._apply_channel(env.g, None, None)
 
@@ -699,12 +701,13 @@ async def test_suggest_replies_are_ephemeral_so_slash_users_keep_it_private(env)
 
 
 def test_public_slash_commands():
-    """Real discord.py: the group exposes `rabbitdrop` and `suggest`; the staff and info commands stay prefix-only."""
+    """Real discord.py: standalone Rabbit Drop and grouped suggestions; the staff and info commands stay prefix-only."""
     import pathlib, re
     src = (pathlib.Path(__file__).parent / "verdict.py").read_text()
     assert '@commands.hybrid_group(name="verdict"' in src
     slash = re.findall(r'@verdict\.command\(name="(\w+)"(?!, with_app_command=False)\)', src)
-    assert slash == ["rabbitdrop", "suggest"]
+    assert slash == ["suggest"]
+    assert '@commands.hybrid_command(name="rabbitdrop")' in src
     assert len(re.findall(r'with_app_command=False', src)) == 8
 
 
@@ -720,7 +723,7 @@ async def test_drop_pilot(env):
     await env.conf.threads_enabled.set(False)
     await asyncio.gather(*(tick(env.g, ts(2026, 3, 7)) for _ in range(2)))
     assert len(env.chan.sent) == 1
-    assert "/verdict rabbitdrop" in env.chan.sent[0].content
+    assert "/rabbitdrop" in env.chan.sent[0].content
     for day in range(8, 23):
         await tick(env.g, ts(2026, 3, day, 0))
     state = await env.conf.rabbit_drop()
@@ -775,3 +778,16 @@ async def test_drop_pause(env):
     await env.cog._apply_drop(env.g, None, False)
     await env.cog._drop_tick(env.g)
     assert not env.chan.sent
+
+
+async def test_pacific_midnight_both_posts_preserve_old_acro_anchor(env):
+    await env.conf.post_hour.set(9)
+    for month in (3, 11):
+        for repeat in range(2):
+            now = ts(2026, month, 1, 0, 0)
+            await env.cog._tick(env.g, now)
+            await env.cog._drop_tick(env.g, now)
+        assert "12am" in env.chan.sent[-2].embed.footer.text
+        assert "/rabbitdrop" in env.chan.sent[-1].content
+    assert len(env.chan.sent) == 4
+    assert await env.conf.post_hour() == 9

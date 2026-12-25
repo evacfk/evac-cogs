@@ -16,7 +16,7 @@ def _clip(text: str, limit: int) -> str:
     return text if len(text) <= limit else text[: limit - 1] + "…"
 
 
-def question_embed(cur: dict, *, yesterday: str | None = None, award: str | None = None, post_hour: int = 10,
+def question_embed(cur: dict, *, yesterday: str | None = None, award: str | None = None, post_hour: int = 0,
                    yesterday_thread_id: int | None = None) -> discord.Embed:
     when = f"~{post_hour % 12 or 12}{'am' if post_hour < 12 else 'pm'} Pacific"
     e = discord.Embed(title=f"\N{BALLOT BOX WITH BALLOT} Daily Verdict #{cur['seq']}", description=f"**{cur['question']}**",

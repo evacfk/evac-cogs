@@ -9,7 +9,7 @@ import discord
 
 from . import drop_engine as game
 from . import engine
-from .drop_art import animate
+from .drop_art import animate, theme_for
 
 log = logging.getLogger(__name__)
 
@@ -152,14 +152,15 @@ class DropMixin:
                     r["thread_id"] = room.id
                     await conf.rabbit_drop.set(state)
         room_ok = await self._grant_thread(guild, r, user)
-        text = game.result(r, uid) + "\n" + game.stats(rounds, uid)
+        text = f"<@{uid}> · " + game.result(r, uid) + "\n" + game.stats(rounds, uid)
         if room_ok:
             text += f"\nDiscuss your picks in <#{r['thread_id']}>."
         actions = [("board", "Leaderboard")]
         if uid not in r["shared"]:
             actions.append(("share", "Share score"))
         try:
-            data = await asyncio.to_thread(animate, r, uid)
+            theme = theme_for((role.name, role.color.value) for role in user.roles)
+            data = await asyncio.to_thread(animate, r, uid, theme, user.display_name)
             await send_card(
                 send, text, controls(r, actions), file=discord.File(BytesIO(data), "drop.gif"), ephemeral=True
             )

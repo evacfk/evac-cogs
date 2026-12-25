@@ -130,7 +130,7 @@ def test_specs_fit_discord_limits():
 
 
 async def test_panel_shows_values_and_hour_modal_saves_and_rejects():
-    cog, g = make(channel_id=10, post_hour=10)
+    cog, g = make(channel_id=10, question_hour=10)
     a = admin()
     p = SettingsPanel(cog, Guild(), a, panel_mod.build_specs(), title="Daily Verdict", intro=panel_mod.INTRO)
     await p.refresh_data()
@@ -145,11 +145,11 @@ async def test_panel_shows_values_and_hour_modal_saves_and_rejects():
     modal.boxes["hour"]._value = "18"
     done = Click(a)
     await modal.on_submit(done)
-    assert "\u2705" in note(done) and g.post_hour.data == 18
+    assert "\u2705" in note(done) and g.question_hour.data == 18
     modal.boxes["hour"]._value = "30"
     bad = Click(a)
     await modal.on_submit(bad)
-    assert "\u26a0" in note(bad) and g.post_hour.data == 18
+    assert "\u26a0" in note(bad) and g.question_hour.data == 18
 
 
 async def test_enabling_without_a_channel_is_refused_through_the_panel():

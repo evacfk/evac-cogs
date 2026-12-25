@@ -193,7 +193,7 @@ def prompt(r):
     return (
         f"🐇 **Rabbit Drop · {r['day']}/{DAYS} · {r['title']}**\n"
         f"Pick three to get as close to **{r['target']} {r['unit']}** as you can without going over. "
-        f"{r['clue']}\nType **`/verdict rabbitdrop`** or tap Play. One lock-in per person until midnight Pacific. "
+        f"{r['clue']}\nType **`/rabbitdrop`** or tap Play. One lock-in per person until midnight Pacific. "
         "Same hidden values for everyone. Play by instinct and save spoilers for the finishers’ thread.\n"
         f"Team goal · {GOAL} players within 10% under or exactly on target. Top picks revealed tomorrow."
     )

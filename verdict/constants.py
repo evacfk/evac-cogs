@@ -1,7 +1,7 @@
 """Config defaults and fixed values for verdict (Daily Verdict)."""
 from zoneinfo import ZoneInfo
 
-COG_VERSION = "1.8.0"
+COG_VERSION = "1.8.1"
 CONFIG_IDENTIFIER = 0x7E4D1C70
 HOME_TZ = ZoneInfo("America/Los_Angeles")
 
@@ -13,7 +13,7 @@ STAFF_ROLE_IDS = (            # may add/queue/remove questions (config stays adm
 
 TICK_SECONDS = 60
 EARLY_MANUAL_HOURS = 6        # a manual post this many hours (or more) before the posting hour does not use up the day
-DEFAULT_POST_HOUR = 9         # Pacific; before chat dies for Europe, after the US wakes up
+DEFAULT_POST_HOUR = 0
 MIN_OPTIONS, MAX_OPTIONS = 2, 4
 MAX_QUESTION_LEN, MAX_OPTION_LEN = 200, 40
 MAX_PENDING_PER_USER = 3
@@ -31,7 +31,7 @@ THREAD_NAME_LIMIT = 100
 TICK, CROSS = "\N{WHITE HEAVY CHECK MARK}", "\N{CROSS MARK}"
 
 # ---- Acrophobia (the second round type) ----
-ACRO_SUBMIT_SECONDS = 4 * 3600   # opens an hour after the daily question (10am PT), submissions close ~2pm
+ACRO_SUBMIT_SECONDS = 4 * 3600   # opens at 10am PT by default, submissions close ~2pm
 ACRO_VOTE_SECONDS = 4 * 3600     # voting runs to ~6pm, before chat dies
 ACRO_MIN_ENTRIES = 3          # fewer entries and the round is cancelled before voting
 ACRO_MAX_ENTRIES = 20         # 4 rows of 5 vote buttons; row 5 holds the mod button
@@ -39,7 +39,7 @@ ACRO_MAX_ENTRY_LEN = 120
 ACRO_LETTER_COUNTS = (3, 4)   # 5 letters is too much work for a game that runs for hours
 ACRO_THREE_LETTERS_FROM = "2026-12-18"   # Pacific date for new rounds
 ACRO_THEME_CHANCE = 0.7       # share of rounds that get a theme (when the list isn't empty)
-ACRO_START_OFFSET_HOURS = 1      # Acrophobia posts this long after the Daily Verdict so the two never land together
+ACRO_START_OFFSET_HOURS = 1      # relative to the legacy post_hour
 ACRO_START_GRACE_SECONDS = 2 * 3600   # the daily round is skipped if the bot is this late to start it
 ACRO_HISTORY = 60
 ACRO_REVIEW_DAYS = 21
@@ -61,7 +61,8 @@ DEFAULT_GUILD = {
     "channel_id": None,           # where the daily question is posted (#cuddle)
     "review_channel_id": None,    # private channel where member submissions wait for approval
     "approver_ids": [],           # extra users whose tick/cross counts (the bot owner always counts)
-    "post_hour": DEFAULT_POST_HOUR,
+    "question_hour": DEFAULT_POST_HOUR,
+    "post_hour": 9,  # legacy key retained solely to preserve existing Acrophobia times
     "ping_role_id": None,         # optional role pinged on the daily post
     "mind_reader_role_id": None,  # monthly title
     "queue": [],                  # approved questions waiting their turn: {question, options, submitter_id}
@@ -101,4 +102,21 @@ DEFAULT_MEMBER = {
     "last_suggest_ts": 0.0,
     "acro_wins": 0,
     "acro_rounds": 0,             # rounds they put an entry in
+}
+
+# Canonical role names and fallback swatches when a level role has no custom colour.
+DROP_LEVELS = {
+    1: ("Noobling", "#ffb8cb"),
+    5: ("Bubble Blaster", "#ffdfeb"),
+    10: ("Cotton Core", "#ff5fa3"),
+    15: ("Pixel Rider", "#76ddff"),
+    20: ("Rainbow Racer", "#a080ff"),
+    30: ("Dream Chaser", "#ffadff"),
+    40: ("Star Guardian", "#ffda62"),
+    50: ("Candy Crusader", "#ff68b4"),
+    60: ("Bunny Queen/King", "#ff9300"),
+    70: ("Arcade Legend", "#ff5050"),
+    80: ("Glitch Hunter", "#9b59b6"),
+    90: ("Stardust Champion", "#f1c40f"),
+    100: ("Wonderland Icon", "#ed1965"),
 }

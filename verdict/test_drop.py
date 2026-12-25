@@ -14,7 +14,7 @@ def test_pilot():
         r = d.make_round(day, "2026-12-01", random.Random(day))
         assert len(r["items"]) == len({n for n, v in r["items"]}) == 25
         assert sum(d.remaining(r, p) == 0 for p in combinations(range(25), 3)) >= 2
-        assert "/verdict rabbitdrop" in d.prompt(r)
+        assert "/rabbitdrop" in d.prompt(r)
         assert d.record(r, "1", [1, 2, 3])
         assert not d.record(r, "1", [4, 5, 6])
         assert d.record(r, "2", [3, 2, 1])
@@ -45,3 +45,39 @@ def test_scores_and_art():
         gif = Image.open(BytesIO(animate(r, uid)))
         assert gif.n_frames >= 24
     assert "14" in d.summary(rounds)
+
+
+def test_wonderland_role_theme():
+    from verdict.drop_art import theme_for
+
+    assert theme_for([])[0] == "Wonderland"
+    assert theme_for([("Level 5 | 🌸 Bubble Blaster", 0)])[1] == "#ffdfeb"
+    assert theme_for(
+        [
+            ("Level 100 | 💖 Wonderland Icon", 0xF41862),
+            ("Level 5 | 🌸 Bubble Blaster", 0),
+            ("Level 999 | VIP", 123),
+        ]
+    ) == ("Wonderland Icon", "#f41862")
+    r = d.make_round(1, "2026-12-01", random.Random(3))
+    d.record(r, "1", [0, 1, 2])
+    pink = animate(r, "1", ("Candy Crusader", "#ff68b4"))
+    blue = animate(r, "1", ("Pixel Rider", "#76ddff"))
+    assert pink != blue
+    for data in (pink, blue):
+        im = Image.open(BytesIO(data))
+        assert im.n_frames > 36 and len(data) < 8_000_000
+        im.seek(im.n_frames - 1)
+        assert im.info["duration"] >= 2000
+
+
+def test_display_name_fits_card():
+    from PIL import ImageFont
+
+    from verdict.drop_art import fit_name
+
+    font = ImageFont.load_default(size=19)
+    assert fit_name("Fareed", font) == "Fareed"
+    assert fit_name("  ", font) == "Player"
+    assert font.getlength(fit_name("W" * 32, font)) <= 250
+    assert "\n" not in fit_name("a\nb", font)

@@ -503,10 +503,10 @@ async def test_staff_settings_readout_carries_the_mod_panel(acro):
 # ---------------------------------------------------------------- the schedule
 
 
-async def test_one_round_a_day_opens_an_hour_after_the_daily_question(acro):
+async def test_one_round_a_day_opens_at_original_time(acro):
     env = acro
     ten = ts(2026, 11, 26, 10, 0)
-    for t in (ts(2026, 11, 26, 9, 5), ten - 60):                                      # the 9am question hour: nothing yet
+    for t in (ts(2026, 11, 26, 9, 5), ten - 60):                                      # the legacy 9am hour: nothing yet
         env.clock.t = t
         await env.cog._acro_tick(env.g, t)
     assert env.chan.sent == []
@@ -534,7 +534,7 @@ async def test_the_day_is_skipped_when_the_bot_is_far_too_late(acro):
     assert env.chan.sent == []
 
 
-async def test_the_daily_round_follows_the_daily_post_hour_setting(acro):
+async def test_the_daily_round_preserves_the_legacy_hour_setting(acro):
     env = acro
     await env.conf.post_hour.set(7)
     t = ts(2026, 11, 26, 8, 10)
