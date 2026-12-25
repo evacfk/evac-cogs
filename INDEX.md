@@ -28,7 +28,7 @@ Use it to answer "does a cog already cover this?" and "what depends on this cog?
 - **serverpulse** 1.8.1: Server activity analytics: busy/quiet hours, reports, heatmap, live board, digests, and an approval-gated weekly recap.
 - **tgfeed** tg-v4: Telegram forum group photos/videos -> Discord channels, media only, read-only and throttled.
 - **verdict** 1.7.3: A daily crowd question (pick, then guess the crowd) and Acrophobia, a quick acronym game once a day.
-- **wonderdecay** 1.0.0: Wondercoin decay for inactive members, with a protected floor.
+- **wonderdecay** 1.1.0: Wondercoin decay for inactive members, with a protected floor.
 - **wonderevents** 1.5.0: Movie and game nights: RSVP buttons, Discord scheduled events, votes, reminders and attendance.
 - **wonderland** 1.14.16: The Wonderland guidebook: .wld command guide, server map and mod cheat sheet, plus the intro form and member stats.
 - **wonderlandprofile** 1.3.2: Avatar-matched member cards, achievements and a private profile studio.
@@ -204,7 +204,7 @@ Needs: no extra pip packages · Config scopes: guild, member
 Data: This cog stores each member's answers and guesses to the open question (answers are shown by name in the final result post), their streak and counts, and monthly scores.
 
 ### wonderdecay
-v1.0.0 · WonderDecay · 575 lines · 9 tests
+v1.1.0 · WonderDecay · 577 lines · 11 tests
 Commands:
 - `.bankdecay|bdecay`: backfill{confirm}, getexpired, ignorerole, logchannel, notify, onetime{confirm}, setdays, setfloor, setpercent, setwarndays, toggle, view
 Links: none
@@ -220,7 +220,7 @@ Needs: no extra pip packages · Config scopes: guild, member
 Data: This cog stores, per event, the user IDs of members who RSVP'd and how many minutes each member spent in voice while the event ran, plus a staff member's chosen timezone…
 
 ### wonderland
-v1.14.16 · IntroCleanup, IntroForm, MyStats, Wonderland · 4942 lines · 314 tests
+v1.14.16 · IntroCleanup, IntroForm, MyStats, Wonderland · 4942 lines · 313 tests
 Commands:
 - `.introcleanup|ic`: settings, sweep
 - `.introform`: panel, prune, settings

@@ -94,7 +94,8 @@ class WonderDecay(commands.Cog):
         for guild_id, seen in pending.items():
             async with self.config.guild_from_id(guild_id).users() as users:
                 for uid, ts in seen.items():
-                    users[str(uid)] = {"seen": ts, "warned": False}
+                    warned = users.get(str(uid), {}).get("warned", False)   # one DM ever
+                    users[str(uid)] = {"seen": ts, "warned": warned}
 
     # ------------------------------------------------------------ bank
 
@@ -185,7 +186,8 @@ class WonderDecay(commands.Cog):
                 await member.send(
                     f"Your {currency} in **{guild.name}** above {conf['floor']:,} decays by "
                     f"{conf['percent']:.1%} a day after {conf['inactive_days']} days of inactivity. "
-                    "Send a message, add a reaction or join voice in the server to stop it."
+                    "Send a message, add a reaction or join voice in the server to stop it. "
+                    "This is the only reminder you will get."
                 )
             except discord.HTTPException:
                 failed += 1

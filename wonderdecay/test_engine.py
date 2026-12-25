@@ -35,3 +35,9 @@ def test_backfill():
     assert out["2"]["seen"] == NOW - 3 * D     # from history
     assert out["3"]["seen"] == NOW - 30 * D    # nothing found
     assert out["4"]["seen"] == NOW - D         # tracked without an account is kept
+
+
+def test_one_warning_ever():
+    users = {"1": rec(20, warned=True)}
+    out = engine.backfill([1], users, {1: NOW - D}, NOW, 30)    # came back since the warning
+    assert out["1"]["warned"] is True

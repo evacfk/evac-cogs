@@ -57,6 +57,6 @@ def backfill(account_ids, users: dict, found: dict, now: float, lookback_days: i
             known.append(found[int(uid)])
         seen = max(known) if known else now - lookback_days * DAY
         old = users.get(uid)
-        warned = bool(old and old.get("warned") and old["seen"] >= seen)
+        warned = bool(old and old.get("warned"))
         out[uid] = {"seen": seen, "warned": warned}
     return out

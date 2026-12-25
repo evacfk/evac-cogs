@@ -124,3 +124,11 @@ def test_ledger_counts_only_self_started(tmp_path):
     con.commit()
     con.close()
     assert wd.ledger_activity(path, 9, 0) == {1: 10, 2: 11}
+
+
+async def test_coming_back_keeps_the_warned_flag(setup):
+    cog, ctx, data, balances = setup
+    data["users"]["1"]["warned"] = True
+    cog._mark(ctx.guild, SimpleNamespace(id=1, bot=False))
+    await cog._flush()
+    assert data["users"]["1"]["warned"] is True
