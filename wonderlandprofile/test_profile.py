@@ -332,6 +332,7 @@ async def test_levelup_event_routes_and_respects_opt_out(monkeypatch):
     profile = NS(ignore_level_up_notification=True)
     monkeypatch.setattr(p, "existing", lambda cog, member: (NS(), profile))
     cog = NS(config=NS(guild=lambda value: settings), bot=NS(get_cog=lambda name: NS()),
+             archive_achievements=AsyncMock(),
              levelup_banner=AsyncMock(return_value=("evac reached Level 34 · Server Rank #6", None)))
 
     await WonderlandProfile.on_member_levelup(cog, guild=guild, member=member, new_level=34)
@@ -427,3 +428,31 @@ def test_role_milestones_and_legacy_badges():
     assert e.role_badge_style({"pins": ["Adventurer", "Guardian"], "title": "Knight"}, ["Candy Crusader"]) == {
         "pins": ["Rainbow Racer", "Guardian"], "title": "Candy Crusader"
     }
+
+
+@pytest.mark.asyncio
+async def test_levelup_archives_badges_when_announcements_are_disabled(config_fr, monkeypatch):
+    from unittest.mock import AsyncMock
+    from .wonderlandprofile import WonderlandProfile
+
+    config_fr.register_member(profile={}, achievements=[])
+    config_fr.register_guild(levelup_channel=None)
+    guild = NS(id=11)
+    member = NS(id=7, bot=False, guild=guild)
+    cog = WonderlandProfile(NS())
+    cog.config = config_fr
+    stored = config_fr.member(member)
+    style = {"style": {"pins": ["Guardian"]}, "earned": ["Guardian"]}
+    await stored.profile.set(style)
+
+    await asyncio.gather(
+        cog.on_member_levelup(guild=guild, member=member, new_level=31),
+        cog.on_member_levelup(guild=guild, member=member, new_level=15),
+    )
+    assert {"Guardian", "Dream Chaser", "Rainbow Racer", "Mint Sprout"} <= set(await stored.achievements())
+    assert "Star Guardian" not in await stored.achievements()
+    assert await stored.profile() == style
+
+    monkeypatch.setattr(p, "snapshot", AsyncMock(return_value={"Level": 2}))
+    data = await cog.details(member, style)
+    assert "Dream Chaser" in data["_owned"]

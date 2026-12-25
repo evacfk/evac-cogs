@@ -12,7 +12,7 @@ from redbot.core.data_manager import cog_data_path
 from . import engine,providers,renderer,views
 
 log=logging.getLogger("red.wonderlandprofile")
-COG_VERSION="1.4.1"
+COG_VERSION="1.4.2"
 
 
 class WonderlandProfile(commands.Cog):
@@ -127,19 +127,26 @@ class WonderlandProfile(commands.Cog):
             filename = "wonderland-preview.jpg" if preview else "wonderland.png"
             return discord.File(BytesIO(result), filename=filename)
 
+    async def archive_achievements(self, member, data, *, legacy=None):
+        lock = self.locks.setdefault((member.guild.id, member.id), asyncio.Lock())
+        async with lock:
+            stored = self.config.member(member)
+            if legacy is None:
+                legacy = (await stored.profile()).get("earned", [])
+            saved = await stored.achievements()
+            owned = engine.earned(data, set(saved) | set(legacy))
+            if owned != saved:
+                await stored.achievements.set(owned)
+            return owned
+
     async def details(self, m, state, *, archive=False):
         data = await providers.snapshot(self.bot, m)
-        field = self.config.member(m).achievements
         legacy = state.get("earned", [])
         if archive and not getattr(m, "bot", False):
-            lock = self.locks.setdefault((m.guild.id, m.id), asyncio.Lock())
-            async with lock:
-                saved = await field()
-                owned = engine.earned(data, set(saved) | set(legacy))
-                if owned != saved:
-                    await field.set(owned)
+            owned = await self.archive_achievements(m, data, legacy=legacy)
         else:
-            owned = engine.earned(data, set(await field()) | set(legacy))
+            saved = await self.config.member(m).achievements()
+            owned = engine.earned(data, set(saved) | set(legacy))
         data["_owned"] = owned
         data["Badges"] = len(owned)
         return data
@@ -204,6 +211,12 @@ class WonderlandProfile(commands.Cog):
         """Consume Vrt-Cogs LevelUp's public level-up event."""
         if member.bot or not isinstance(new_level, int) or new_level < 1:
             return
+        try:
+            await self.archive_achievements(member, {"Level": new_level})
+        except Exception:
+            log.exception("Could not save level %s badges for member %s in guild %s",
+                          new_level, member.id, guild.id)
+
         channel_id = await self.config.guild(guild).levelup_channel()
         if channel_id is None:
             return

@@ -1,6 +1,6 @@
 # Wonderland Profile
 
-Open `.wprofile` or `.wprofile @member`. The original LevelUp profile stays available. Opening your own profile saves newly observed achievements automatically. Viewing someone else's profile is read-only. Cards already posted are snapshots. Reopen the command to see the latest avatar and statistics. Interactive controls expire after ten minutes. The tenure badge shows New member under one month, completed months under a year, or completed years. It uses the member's current server join date. Prestige appears after the first prestige.
+Open `.wprofile` or `.wprofile @member`. The original LevelUp profile stays available. Level milestones save when you level up, even if announcements are off. Opening your own profile also saves newly observed achievements. Viewing someone else's profile is read-only. Cards already posted are snapshots. Reopen the command to see the latest avatar and statistics. Interactive controls expire after ten minutes. The tenure badge shows New member under one month, completed months under a year, or completed years. It uses the member's current server join date. Prestige appears after the first prestige.
 
 ## Get started
 
@@ -15,7 +15,7 @@ Open `.wprofile` or `.wprofile @member`. The original LevelUp profile stays avai
 
 ## Integration notes
 
-Providers in providers.py return detached dictionaries. Add a metric to the appropriate reader and define its milestones in engine.py. Keep published achievement names stable as these are the persistence keys. Live progress is derived on demand. Opening your own profile archives earned achievements, including retroactive unlocks supported by the current source data. Milestones lost before the profile observed them cannot be reconstructed. Rarity indicates difficulty, not the percentage of server members.
+Providers in providers.py return detached dictionaries. Add a metric to the appropriate reader and define its milestones in engine.py. Keep published achievement names stable as these are the persistence keys. Live progress is derived on demand. LevelUp events archive reached level milestones without waiting for a profile visit. Opening your own profile also archives earned achievements, including retroactive unlocks supported by the current source data. Milestones lost before the profile observed them cannot be reconstructed. Rarity indicates difficulty, not the percentage of server members.
 
 The LevelUp adapter reads existing profiles in db.configs and conf.users. It never calls get_conf, get_profile or LevelUp's profile renderer. Test the installed version against one known member with prestige, one without and a new account. Missing integrations should be absent or display a dash. Seasons use the history retained by Puzzle.
 
