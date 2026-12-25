@@ -275,10 +275,10 @@ def test_tenure_uses_calendar_anniversary():
 
 
 def test_badge_rules_and_next_unlock():
-    assert e.badge_requirement("Adventurer") == "Reach LevelUp level 25."
+    assert e.badge_requirement("Dream Chaser") == "Reach LevelUp level 30."
     assert e.badge_requirement("Archivist") == "Collect 250 unique cards."
     assert all(e.badge_requirement(name).endswith(".") for name in e.RULES)
-    assert e.next_badges({"Level": 24, "Pieces": 20}, ["Apprentice", "First Steps"])[:2] == ["Adventurer", "Dedicated Collector"]
+    assert e.next_badges({"Level": 24, "Pieces": 20}, ["Cotton Core", "Pixel Rider", "Rainbow Racer", "First Steps"])[:2] == ["Dream Chaser", "Dedicated Collector"]
 
 
 @pytest.mark.asyncio
@@ -289,11 +289,11 @@ async def test_showcase_explains_pinned_badges():
     cog = NS(live=weakref.WeakSet())
     member = NS(id=1)
     studio = views.Studio(cog, member, {"style": {"pins": ["Archivist"]}},
-                          {"_owned": ["Adventurer", "Archivist"]})
+                          {"_owned": ["Dream Chaser", "Archivist"]})
     studio.tab = "Showcase"
     studio.build()
     options = studio.children[1].options
-    assert options[0].description == "Reach LevelUp level 25."
+    assert options[0].description == "Reach LevelUp level 30."
     assert options[1].description == "Pinned · Collect 250 unique cards."
     assert any(getattr(child, "label", None) == "Badge guide" for child in studio.children)
 
@@ -313,8 +313,8 @@ def test_xp_bar_label_matches_current_level_progress():
 
 def test_levelup_banner_uses_rank_and_correct_badge():
 
-    assert e.banner_lines(34, 6) == ("Server Rank #6", "Next badge · Knight at Level 50")
-    assert e.banner_lines(50, 6) == ("Server Rank #6", "Badge unlocked · Knight")
+    assert e.banner_lines(34, 6) == ("Server Rank #6", "Next badge · Star Guardian at Level 40")
+    assert e.banner_lines(50, 6) == ("Server Rank #6", "Badge unlocked · Candy Crusader")
     assert e.banner_lines(101, None) == (None, None)
     raw = r.draw_levelup({}, "evac", 34, 6, None, None)
     assert Image.open(BytesIO(raw)).size == (1080, 390)
@@ -406,3 +406,20 @@ async def test_switching_between_color_forms_keeps_one_draft():
     assert cog.card.call_args.kwargs["art_cache"] is studio.art_cache
     assert cog.card.call_args.kwargs["preview"] is True
     assert interaction.edit_original_response.await_count == 16
+
+
+def test_role_milestones_and_legacy_badges():
+    assert e.banner_lines(2, 149) == ("Server Rank #149", "Next badge · Cotton Core at Level 10")
+    assert e.banner_lines(5, 149) == ("Server Rank #149", "Badge unlocked · Bubble Blaster")
+    assert e.banner_role(2) == (10, ("Cotton Core", "💖"))
+    for name in e.LEVEL_EMOJIS:
+        assert r.badge_art(name).size == (72, 72)
+    assert e.banner_lines(36, 4) == ("Server Rank #4", "Next badge · Star Guardian at Level 40")
+    assert e.banner_lines(40, 4) == ("Server Rank #4", "Badge unlocked · Star Guardian")
+    badges = e.earned({"Level": 2}, ["Adventurer", "Guardian"])
+    assert {"Noobling", "Bubble Blaster", "Cotton Core", "Pixel Rider", "Rainbow Racer", "Guardian"} <= set(badges)
+    assert "Dream Chaser" not in badges
+    assert "Adventurer" not in badges
+    assert e.role_badge_style({"pins": ["Adventurer", "Guardian"], "title": "Knight"}, ["Candy Crusader"]) == {
+        "pins": ["Rainbow Racer", "Guardian"], "title": "Candy Crusader"
+    }

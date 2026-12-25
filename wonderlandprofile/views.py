@@ -321,7 +321,8 @@ class Studio(Panel):
         self.member=m
         self.original=state
         self.data=data
-        self.style=state.get("style",{}).copy()
+        self.style = e.role_badge_style(state.get("style", {}), data["_owned"])
+        self.badge_page = 0
         self.hidden=list(state.get("hidden",[]))
         self.sharing=state.get("sharing",False)
         self.presets=deepcopy(state.get("presets",{}))
@@ -378,9 +379,12 @@ class Studio(Panel):
             async def pin(interaction, name):
                 await self.change(interaction, "addpin", name)
 
-            for offset in range(0, len(badges), 25):
+            start = self.badge_page * 50
+            for row, offset in enumerate(range(start, min(start + 50, len(badges)), 25), start=1):
                 self.select(f"Pin or unpin · {offset+1}–{min(offset+25, len(badges))}",
-                            badges[offset:offset+25], pin, offset//25+1, descriptions=descriptions)
+                            badges[offset:offset+25], pin, row, descriptions=descriptions)
+            if len(badges) > 50:
+                buttons(["More badges"], 3)
         elif self.tab == "Featured card":
             entries = self.data.get("_showcase", [])
             if entries:
@@ -447,6 +451,14 @@ class Studio(Panel):
             return await i.response.send_message("Add a card to your CardCollect showcase, then reopen Customize.", ephemeral=True)
         if label=="Requirements":
             return await i.response.send_message("\n".join(f"**{k}**  /  {v}" for k,v in e.FRAMES.items()),ephemeral=True)
+        if label == "More badges":
+            if await self.editor_busy(i):
+                return
+            async with self.lock:
+                pages = (len(self.data["_owned"]) + 49) // 50
+                self.badge_page = (self.badge_page + 1) % pages
+                self.build()
+                return await i.response.edit_message(view=self)
         if label=="Next fonts":
             if await self.editor_busy(i):
                 return
@@ -561,9 +573,9 @@ class Studio(Panel):
                 self.presets[val]=s.copy()
                 self.notice=f"Slot {val} updated in draft. Press Save to keep it."
             elif key=="load":
-                s=self.presets[val].copy()
+                s = e.role_badge_style(self.presets[val], self.data["_owned"])
             elif key=="history":
-                s=self.original["history"][int(val)-1].copy()
+                s = e.role_badge_style(self.original["history"][int(val)-1], self.data["_owned"])
             else:
                 s[key]=val
             if raw:

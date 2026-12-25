@@ -12,7 +12,7 @@ from redbot.core.data_manager import cog_data_path
 from . import engine,providers,renderer,views
 
 log=logging.getLogger("red.wonderlandprofile")
-COG_VERSION="1.3.2"
+COG_VERSION="1.4.0"
 
 
 class WonderlandProfile(commands.Cog):
@@ -107,7 +107,7 @@ class WonderlandProfile(commands.Cog):
     async def card(self,m,style,data,images, *, preview=False, art_cache=None):
         async with self.workers:
             settings=await self.config.guild(m.guild).all()
-            style=style.copy()
+            style = engine.role_badge_style(style, data["_owned"])
             if not settings["custom_text"]:
                 for key in ("title","bio"):
                     style.pop(key,None)
@@ -183,7 +183,11 @@ class WonderlandProfile(commands.Cog):
         name = member.name if style.get("username") else member.display_name
         rank_line, badge = engine.banner_lines(level, rank)
         description = f"{name} reached Level {level:,}"
-        description += "".join(f" · {line}" for line in (rank_line, badge) if line)
+        if rank_line:
+            description += f" · {rank_line}"
+        if badge:
+            _, (_, emoji) = engine.banner_role(level)
+            description += f" · {emoji} {badge}"
         async with self.workers:
             try:
                 uploads = await self.config.guild(member.guild).uploads()

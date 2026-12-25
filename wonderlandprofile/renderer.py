@@ -167,7 +167,7 @@ def draw(style,data,display,joined,avatar,custom,pins,featured=None, *, preview=
         txt(cx,hero+223,short(data.get(k,"-")),44,230)
         txt(cx,hero+270,k,28,245,s["labels"],"Book")
     d.line((55,h-175,w-55,h-175),"#45546c",2)
-    entries = [(label, medal(icon(label))) for label in pins[:3]]
+    entries = [(label, badge_art(label)) for label in pins[:3]]
     if featured:
         label, artwork = featured
         entries = [(label, card_tile(artwork, (126, 100)) or medal(1))] + entries[:2]
@@ -212,6 +212,16 @@ def medal(index):
     ImageDraw.Draw(mask).ellipse((4,4,80,80),fill=255)
     image.putalpha(mask)
     return image
+
+
+@lru_cache(maxsize=24)
+def badge_art(label):
+    emoji = e.LEVEL_EMOJIS.get(label)
+    if emoji:
+        path = ASSETS / "role-emoji" / f"{ord(emoji):x}.png"
+        with Image.open(path) as image:
+            return image.convert("RGBA")
+    return medal(icon(label))
 
 
 def icon(label):
@@ -328,7 +338,8 @@ def draw_levelup(style, name, level, rank, avatar, custom):
         label(254, rank_line, 32, "#e5edff")
     if badge:
         draw.line((292, 288, 1025, 288), fill=accent, width=2)
-        icon = medal(5).resize((42, 42), Image.Resampling.LANCZOS)
+        _, (badge_name, _) = e.banner_role(level)
+        icon = badge_art(badge_name).resize((42, 42), Image.Resampling.LANCZOS)
         canvas.paste(icon, (292, 307), icon)
         label(328, badge, 29, "#f3f6ff", x=349, max_width=675)
     return pack(canvas)

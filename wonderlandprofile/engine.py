@@ -65,6 +65,28 @@ class Rule:
     rarity: str
 
 
+LEVEL_ROLES = {
+    1: ("Noobling", "🎀"),
+    5: ("Bubble Blaster", "🌸"),
+    10: ("Cotton Core", "💖"),
+    15: ("Pixel Rider", "🎮"),
+    20: ("Rainbow Racer", "🌈"),
+    30: ("Dream Chaser", "🦄"),
+    40: ("Star Guardian", "💫"),
+    50: ("Candy Crusader", "🍭"),
+    60: ("Bunny Queen/King", "🐰"),
+    70: ("Arcade Legend", "👑"),
+    80: ("Glitch Hunter", "👾"),
+    90: ("Stardust Champion", "🌠"),
+    100: ("Wonderland Icon", "💖"),
+}
+LEVEL_EMOJIS = {name: emoji for name, emoji in LEVEL_ROLES.values()}
+LEGACY_LEVEL_BADGES = {"Apprentice": 10, "Adventurer": 25, "Knight": 50, "Royalty": 100}
+LEGACY_LEVEL_NAMES = {
+    name: LEVEL_ROLES[max(level for level in LEVEL_ROLES if level <= old_level)][0]
+    for name, old_level in LEGACY_LEVEL_BADGES.items()
+}
+
 RULES = {}
 for metric, targets, names in [
     ("Pieces",[1,100,500],"First Steps|Dedicated Collector|Mosaic"),
@@ -87,19 +109,29 @@ for metric, targets, names in [
     ("Stars",[1,25,100],"First Light|Stardust|Starstruck"),
     ("Messages",[100,1000,10000],"Hello World|Storyteller|Familiar Face"),
     ("Voice hours",[5,100,500],"Listener|The Regular|Echo"),
-    ("Level",[10,25,50,100],"Apprentice|Adventurer|Knight|Royalty"),
+    ("Level", list(LEVEL_ROLES), "|".join(name for name, _ in LEVEL_ROLES.values())),
     ("Prestige",[1,3,5],"Ascended|Reborn|Phoenix"),
     ("Days here",[30,365,1095],"Resident|Wonderland Veteran|Elder"),
     ("Badges",[10,25,50],"Explorer|Collector|Keeper of Keys"),
 ]:
     for tier,(target,name) in enumerate(zip(targets,names.split("|"),strict=True)):
+        if metric == "Level":
+            tier = sum(target >= cutoff for cutoff in (20, 50, 100))
         RULES[name]=Rule(metric,target,["Common","Rare","Epic","Legendary"][tier])
 
 
 def earned(data, previous=()):
-    result=set(previous) | set(data.get("_badges",()))
+    archived = set(previous) | set(data.get("_badges", ()))
+    observed_level = max([data.get("Level", 0), *(
+        LEGACY_LEVEL_BADGES.get(name, 0) for name in archived
+    )])
+    result = archived & RULES.keys()
     for name,rule in RULES.items():
-        value=len(result) if rule.metric=="Badges" else data.get(rule.metric,0)
+        value = data.get(rule.metric, 0)
+        if rule.metric == "Badges":
+            value = len(result)
+        elif rule.metric == "Level":
+            value = observed_level
         if value>=rule.target:
             result.add(name)
     return sorted(result & RULES.keys())
@@ -133,7 +165,7 @@ def order(data,owned):
         return (name in owned,-data.get(rule.metric,-1)/rule.target,name)
     return sorted(RULES,key=key)
 
-FRAMES={"Crown":"Royalty","Thorns":"Full House","Crystal":"Puzzle Master","Laurel":"Duelist",
+FRAMES={"Crown":"Wonderland Icon","Thorns":"Full House","Crystal":"Puzzle Master","Laurel":"Duelist",
         "Starlight":"Starstruck","Aurora":"Prism","Ember":"Ascended","Moon":"Guardian",
         "Clockwork":"Creature of Habit","Lantern":"Wonderland Veteran"}
 
@@ -213,13 +245,31 @@ def tenure_label(joined, today):
     return "1 year" if years == 1 else f"{years} years"
 
 
+def role_badge_style(style, owned):
+    updated = style.copy()
+    if "pins" in updated:
+        updated["pins"] = list(dict.fromkeys(LEGACY_LEVEL_NAMES.get(name, name) for name in updated["pins"]))
+    title = updated.get("title")
+    replacement = LEGACY_LEVEL_NAMES.get(title)
+    if replacement in owned:
+        updated["title"] = replacement
+    return updated
+
+
+def banner_role(level):
+    if level in LEVEL_ROLES:
+        return level, LEVEL_ROLES[level]
+    # Early banners point to Cotton Core. Level 5 still gets its own unlock banner.
+    return next(((target, role) for target, role in LEVEL_ROLES.items()
+                 if target > level and target >= 10), None)
+
+
 def banner_lines(level, rank):
     rank_line = f"Server Rank #{rank:,}" if rank is not None else None
-    for name, rule in RULES.items():
-        if rule.metric != "Level":
-            continue
-        if rule.target == level:
-            return rank_line, f"Badge unlocked · {name}"
-        if rule.target > level:
-            return rank_line, f"Next badge · {name} at Level {rule.target}"
-    return rank_line, None
+    role = banner_role(level)
+    if not role:
+        return rank_line, None
+    target, (name, _) = role
+    if target == level:
+        return rank_line, f"Badge unlocked · {name}"
+    return rank_line, f"Next badge · {name} at Level {target}"
