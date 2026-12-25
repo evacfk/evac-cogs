@@ -185,6 +185,10 @@ PAGES = (
         Entry(".wld play", "the Play card: on/off, posting times, channels, tap counts; attach images to add banners"),
         Entry(".wld publish #channel", "post the guide or replace missing pages. Existing pages refresh after cog updates"),
         Entry(".wld roomperms [on|off]", "voice room owners' Manage Permissions: status, or switch it"),
+        Entry(".wld nickname lock @target <nickname>", "verify the Shop purchase in the log, then apply the approved nickname for 24 hours",
+              requires=("wonderland nickname lock",)),
+        Entry(".wld nickname unlock @target", "end a purchased nickname lock early",
+              requires=("wonderland nickname unlock",)),
         Entry(".dailyquests", "daily quests: on/off switch, rewards, XP weekend, quest pool and usage counts",
               requires=("dailyquests",)),
         Entry(".wld economy [@member]", "wondercoin report: supply, spread, which cogs add or remove coins, "

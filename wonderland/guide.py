@@ -22,6 +22,7 @@ from .constants import (
 from .content import HOME_KEY, MAP_KEY, PAGES
 from .economy_cog import EconomyMixin
 from .ledger_cog import LedgerMixin
+from .nickname_cog import NicknameMixin
 from .play_cog import DEFAULT_PLAY, INTRO as PLAY_INTRO, PlayMixin, build_specs as play_specs
 from .roomperms_cog import RoomPermsMixin
 from .settings_panel import open_panel
@@ -122,17 +123,19 @@ class OpenView(discord.ui.View):
                 pass
 
 
-class Wonderland(PlayMixin, EconomyMixin, LedgerMixin, RoomPermsMixin, commands.Cog):
+class Wonderland(PlayMixin, EconomyMixin, LedgerMixin, RoomPermsMixin, NicknameMixin, commands.Cog):
     """A compact guidebook to everything Wonderland's bots can do."""
 
     def __init__(self, bot):
         self.bot = bot
         self.config = Config.get_conf(self, identifier=CONFIG_ID, force_registration=True)
         self.config.register_guild(publish={"channel_id": None, "messages": {}}, roomperms={"enabled": True},
-                                   economy={"snapshots": []}, play=dict(DEFAULT_PLAY), play_taps={})
+                                   economy={"snapshots": []}, play=dict(DEFAULT_PLAY), play_taps={},
+                                   nickname_locks={})
         self._rp_setup()
         self._ledger_setup()
         self._play_setup()
+        self._nickname_setup()
         self._published_refresh_requested = asyncio.Event()
         self._published_refresh_task: Optional[asyncio.Task] = None
         self._publish_locks: dict[int, asyncio.Lock] = {}
@@ -141,11 +144,23 @@ class Wonderland(PlayMixin, EconomyMixin, LedgerMixin, RoomPermsMixin, commands.
         await super().cog_load()
         self._published_refresh_requested.set()
         self._published_refresh_task = asyncio.create_task(self._published_refresh_loop())
+        self._nickname_task = asyncio.create_task(self._nickname_sweep())
 
     def cog_unload(self) -> None:
         if self._published_refresh_task is not None:
             self._published_refresh_task.cancel()
+        if self._nickname_task is not None:
+            self._nickname_task.cancel()
         super().cog_unload()
+
+    @commands.Cog.listener("on_member_update")
+    async def _nickname_member_update(self, before, after):
+        if before.nick != after.nick:
+            await self._nickname_on_member_change(after)
+
+    @commands.Cog.listener("on_member_join")
+    async def _nickname_member_join(self, member):
+        await self._nickname_on_member_change(member)
 
     @commands.Cog.listener("on_command_completion")
     async def _refresh_after_cog_command(self, ctx) -> None:
@@ -188,6 +203,7 @@ class Wonderland(PlayMixin, EconomyMixin, LedgerMixin, RoomPermsMixin, commands.
     async def red_delete_data_for_user(self, *, requester=None, user_id: int = 0):
         await self._ledger_delete_user(int(user_id))   # coin ledger history
         await self._play_delete_user(int(user_id))     # Play card tap counts
+        await self._nickname_delete_user(int(user_id))
 
     # ------------------------------------------------------------------ helpers
 
@@ -326,6 +342,27 @@ class Wonderland(PlayMixin, EconomyMixin, LedgerMixin, RoomPermsMixin, commands.
     async def wonderland_mod(self, ctx: commands.Context):
         """The mod cheat sheet (mods only)."""
         await self._open(ctx, "mod")  # a non-mod just gets the normal home page
+
+    @wonderland.group(name="nickname", invoke_without_command=True, with_app_command=False)
+    @commands.mod_or_permissions(manage_nicknames=True)
+    async def wonderland_nickname(self, ctx: commands.Context):
+        """Apply or end an approved nickname lock."""
+        await ctx.send_help()
+
+    @wonderland_nickname.command(name="lock", with_app_command=False)
+    @commands.mod_or_permissions(manage_nicknames=True)
+    async def wonderland_nickname_lock(
+        self, ctx: commands.Context, target: discord.Member, *, nickname: str
+    ):
+        """Apply an approved 24-hour nickname lock."""
+        message = await self._nickname_lock(ctx.author, target, nickname)
+        await ctx.send(message)
+
+    @wonderland_nickname.command(name="unlock", with_app_command=False)
+    @commands.mod_or_permissions(manage_nicknames=True)
+    async def wonderland_nickname_unlock(self, ctx: commands.Context, target: discord.Member):
+        """End a nickname lock early."""
+        await ctx.send(await self._nickname_unlock(ctx.author, target))
 
     @wonderland.command(name="search")
     async def wonderland_search(self, ctx: commands.Context, *, word: str):

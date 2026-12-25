@@ -20,6 +20,8 @@ if _commands is not None and not hasattr(_commands, "hybrid_group"):
                 return c
             return deco
 
+        group = command
+
         def __call__(self, *a, **kw):
             return self.callback(*a, **kw)
 

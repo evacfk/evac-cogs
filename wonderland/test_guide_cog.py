@@ -24,6 +24,8 @@ class _Cmd:
             return c
         return deco
 
+    group = command
+
 
 def _deco(*a, **kw):
     return lambda f: _Cmd(f, **kw)

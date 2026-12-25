@@ -30,7 +30,7 @@ Use it to answer "does a cog already cover this?" and "what depends on this cog?
 - **verdict** 1.7.3: A daily crowd question (pick, then guess the crowd) and Acrophobia, a quick acronym game once a day.
 - **wonderdecay** 1.0.0: Wondercoin decay for inactive members, with a protected floor.
 - **wonderevents** 1.5.0: Movie and game nights: RSVP buttons, Discord scheduled events, votes, reminders and attendance.
-- **wonderland** 1.14.14: The Wonderland guidebook: .wld command guide, server map and mod cheat sheet, plus the intro form and member stats.
+- **wonderland** 1.14.15: The Wonderland guidebook: .wld command guide, server map and mod cheat sheet, plus the intro form and member stats.
 - **wonderlandprofile** 1.3.1: Avatar-matched member cards, achievements and a private profile studio.
 - **wonderpet** 1.3.3: One server pet raised together in #cuddle: daily free care, coin treats, weekly top carers, evolution.
 
@@ -220,11 +220,11 @@ Needs: no extra pip packages · Config scopes: guild, member
 Data: This cog stores, per event, the user IDs of members who RSVP'd and how many minutes each member spent in voice while the event ran, plus a staff member's chosen timezone…
 
 ### wonderland
-v1.14.14 · IntroCleanup, IntroForm, MyStats, Wonderland · 4750 lines · 310 tests
+v1.14.15 · IntroCleanup, IntroForm, MyStats, Wonderland · 4944 lines · 313 tests
 Commands:
 - `.introcleanup|ic`: settings, sweep
 - `.introform`: panel, prune, settings
-- `.wonderland|wld`: economy, map, mod, page, play, publish, roomperms, search, stats, version
+- `.wonderland|wld`: economy, map, mod, nickname{lock, unlock}, page, play, publish, roomperms, search, stats, version
 - Standalone: `.mystats`, `/daily`
 Links: calls bumpreward, cardcollect, dailyquests, duel, gamble, lurker, minigamehub, puzzle, verdict, wonderpet; optional/external AutoRoom, Casino, Lottery
 Needs: Pillow · Config scopes: guild
