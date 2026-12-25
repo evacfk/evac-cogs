@@ -12,7 +12,7 @@ from redbot.core.data_manager import cog_data_path
 from . import engine,providers,renderer,views
 
 log=logging.getLogger("red.wonderlandprofile")
-COG_VERSION="1.4.0"
+COG_VERSION="1.4.1"
 
 
 class WonderlandProfile(commands.Cog):

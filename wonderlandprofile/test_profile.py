@@ -409,6 +409,10 @@ async def test_switching_between_color_forms_keeps_one_draft():
 
 
 def test_role_milestones_and_legacy_badges():
+    assert e.banner_lines(1, None) == (None, "Badge unlocked · Mint Sprout")
+    assert e.LEVEL_EMOJIS["Mint Sprout"] == "🌱"
+    assert e.earned({}, ["Noobling"]) == ["Mint Sprout"]
+    assert e.role_badge_style({"pins": ["Noobling"]}, ["Mint Sprout"])["pins"] == ["Mint Sprout"]
     assert e.banner_lines(2, 149) == ("Server Rank #149", "Next badge · Cotton Core at Level 10")
     assert e.banner_lines(5, 149) == ("Server Rank #149", "Badge unlocked · Bubble Blaster")
     assert e.banner_role(2) == (10, ("Cotton Core", "💖"))
@@ -417,7 +421,7 @@ def test_role_milestones_and_legacy_badges():
     assert e.banner_lines(36, 4) == ("Server Rank #4", "Next badge · Star Guardian at Level 40")
     assert e.banner_lines(40, 4) == ("Server Rank #4", "Badge unlocked · Star Guardian")
     badges = e.earned({"Level": 2}, ["Adventurer", "Guardian"])
-    assert {"Noobling", "Bubble Blaster", "Cotton Core", "Pixel Rider", "Rainbow Racer", "Guardian"} <= set(badges)
+    assert {"Mint Sprout", "Bubble Blaster", "Cotton Core", "Pixel Rider", "Rainbow Racer", "Guardian"} <= set(badges)
     assert "Dream Chaser" not in badges
     assert "Adventurer" not in badges
     assert e.role_badge_style({"pins": ["Adventurer", "Guardian"], "title": "Knight"}, ["Candy Crusader"]) == {

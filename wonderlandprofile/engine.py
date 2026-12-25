@@ -66,7 +66,7 @@ class Rule:
 
 
 LEVEL_ROLES = {
-    1: ("Noobling", "🎀"),
+    1: ("Mint Sprout", "🌱"),
     5: ("Bubble Blaster", "🌸"),
     10: ("Cotton Core", "💖"),
     15: ("Pixel Rider", "🎮"),
@@ -81,7 +81,7 @@ LEVEL_ROLES = {
     100: ("Wonderland Icon", "💖"),
 }
 LEVEL_EMOJIS = {name: emoji for name, emoji in LEVEL_ROLES.values()}
-LEGACY_LEVEL_BADGES = {"Apprentice": 10, "Adventurer": 25, "Knight": 50, "Royalty": 100}
+LEGACY_LEVEL_BADGES = {"Noobling": 1, "Apprentice": 10, "Adventurer": 25, "Knight": 50, "Royalty": 100}
 LEGACY_LEVEL_NAMES = {
     name: LEVEL_ROLES[max(level for level in LEVEL_ROLES if level <= old_level)][0]
     for name, old_level in LEGACY_LEVEL_BADGES.items()
