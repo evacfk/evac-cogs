@@ -7,13 +7,13 @@ from io import BytesIO
 from pathlib import Path
 
 import discord
-from discord import app_commands
 from redbot.core import Config,commands
 from redbot.core.data_manager import cog_data_path
 from . import engine, media, providers, renderer, views
+from .profile_route import ProfileRoute
 
 log=logging.getLogger("red.wonderlandprofile")
-COG_VERSION="1.7.1"
+COG_VERSION="1.8.0"
 
 
 class WonderlandProfile(commands.Cog):
@@ -22,21 +22,34 @@ class WonderlandProfile(commands.Cog):
         self.bot=bot
         self.config=Config.get_conf(self,identifier=0x575046313030,force_registration=True)
         self.config.register_member(profile={}, achievements=[])
-        self.config.register_guild(uploads=True, custom_text=True, levelup_channel=None)
+        self.config.register_guild(uploads=True, custom_text=True, levelup_channel=None, default_profile=False)
         self.live=weakref.WeakSet()
         self.locks=weakref.WeakValueDictionary()
         self.workers=asyncio.Semaphore(3)
         self.role_emoji_cache = {}
         self.chat_uploads = set()
+        self.profile_route = ProfileRoute(self)
 
     async def cog_load(self):
         self.bot.add_dynamic_items(views.OpenProfile)
         await asyncio.to_thread(renderer.discover_fonts,self.bot.get_cog("LevelUp"))
+        self.profile_route.install()
 
     def cog_unload(self):
+        self.profile_route.uninstall()
         self.bot.remove_dynamic_items(views.OpenProfile)
         for v in list(self.live):
             v.stop()
+
+    @commands.Cog.listener()
+    async def on_cog_add(self, cog):
+        if cog is self.bot.get_cog("LevelUp"):
+            self.profile_route.install()
+
+    @commands.Cog.listener()
+    async def on_cog_remove(self, cog):
+        if getattr(cog, "qualified_name", None) == "LevelUp" and self.bot.get_cog("LevelUp") is None:
+            self.profile_route.uninstall()
 
     def folder(self,gid,uid):
         return cog_data_path(self)/str(gid)/str(uid)
@@ -130,8 +143,9 @@ class WonderlandProfile(commands.Cog):
                     style.pop(key,None)
             av, raw = await self.appearance_art(m, style, images, settings["uploads"], art_cache)
             pins = engine.showcase_pins(style, data)
-            data = dict(data, _emoji_art=dict(zip(pins, await asyncio.gather(*(
-                self.role_emoji_art(engine.badge_identity(key, data)[1]) for key in pins
+            pinned = [key for key in pins if key is not None]
+            data = dict(data, _emoji_art=dict(zip(pinned, await asyncio.gather(*(
+                self.role_emoji_art(engine.badge_identity(key, data)[1]) for key in pinned
             )), strict=True)))
             title = engine.equipped_title(style, data)
             if title:
@@ -204,13 +218,28 @@ class WonderlandProfile(commands.Cog):
         async with ctx.typing():
             await ctx.send(**await self.profile_payload(member or ctx.author, ctx.author))
 
-    @app_commands.command(name="wprofile", description="Open a private Wonderland profile card.")
-    @app_commands.guild_only()
-    @app_commands.checks.cooldown(1, 5, key=lambda interaction: (interaction.guild_id, interaction.user.id))
-    async def wprofile_slash(self, interaction: discord.Interaction, member: discord.Member | None = None):
-        await interaction.response.defer(ephemeral=True, thinking=True)
-        await interaction.followup.send(**await self.profile_payload(member or interaction.user, interaction.user),
-                                        ephemeral=True)
+    @wprofile.command(name="route")
+    @commands.guild_only()
+    @commands.is_owner()
+    async def profile_default(self, ctx, setting: str | None = None):
+        """Check or switch what .profile and /profile open in this server."""
+        config = self.config.guild(ctx.guild).default_profile
+        if setting is None:
+            current = "Wonderland Profile" if await config() else "the original profile"
+            await ctx.send(f"`.profile` and `/profile` are set to open {current}.")
+            return
+        setting = setting.casefold()
+        if setting not in ("on", "off"):
+            raise commands.BadArgument("Choose on or off.")
+        if setting == "on" and not self.profile_route.install():
+            await ctx.send("Couldn't find the existing profile command to route. Check that its cog is loaded.")
+            return
+        await config.set(setting == "on")
+        if setting == "on":
+            await ctx.send("`.profile` and `/profile` now open Wonderland Profile here. "
+                           "Use `.pf` for the original profile.")
+        else:
+            await ctx.send("`.profile` and `/profile` now use the original profile here.")
 
     @wprofile.command(name="settings")
     @commands.admin_or_permissions(manage_guild=True)

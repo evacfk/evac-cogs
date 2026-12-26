@@ -175,20 +175,28 @@ def draw(style,data,display,joined,avatar,custom,pins,featured=None, *, preview=
         txt(cx,hero+223,short(data.get(k,"-")),44,230)
         txt(cx,hero+270,e.stat_label(k),28,245,s["labels"],"Book")
     d.line((55,h-175,w-55,h-175),"#45546c",2)
-    entries = [(e.badge_identity(key, data)[0], badge_art(key, e.badge_identity(key, data)[1], data.get("_emoji_art", {}).get(key)))
-               for key in pins[:3]]
+    entries = []
+    for key in pins[:3]:
+        if key is None:
+            entries.append(None)
+        else:
+            name, emoji = e.badge_identity(key, data)
+            entries.append((name, badge_art(key, emoji, data.get("_emoji_art", {}).get(key))))
     if featured:
         label, artwork, quality = featured
         entries = [(label, card_tile(artwork, (126, 94)) or medal(1))] + entries[:2]
-    for i, (label, badge) in enumerate(entries):
-        cx = int((i + .5) * w / len(entries))
+    for i, entry in enumerate(entries):
+        if entry is None:
+            continue
+        label, badge = entry
+        cx = int((i + .5) * w / 3)
         base.paste(badge, (cx - badge.width // 2, h - 117 - badge.height // 2), badge)
         if featured and i == 0 and e.card_quality_label(quality):
             txt(cx, h-48, label, 25, 325, accent)
             txt(cx, h-24, e.card_quality_label(quality), 19, 325, rarity_color(quality[0]))
         else:
             txt(cx,h-48,label,28,325,accent)
-    if not entries:
+    if not any(entries):
         txt(w//2,h-60,"WONDERLAND    /    "+joined,26,800,accent)
     if layout != "Minimal":
         inset = 9

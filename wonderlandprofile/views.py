@@ -390,6 +390,7 @@ class Studio(Panel):
         self.data=data
         self.style = e.title_style(state.get("style", {}), data["_owned"])
         self.badge_page = 0
+        self.badge_slot = 0
         self.title_page = 0
         self.hidden = list(hidden_sections(state))
         self.sharing=state.get("sharing",False)
@@ -436,37 +437,59 @@ class Studio(Panel):
             buttons(["Import old profile","Randomize","Reset"],2)
         elif self.tab=="Statistics":
             choices("slots","Choose up to four statistics",e.STATS,1,4,display=e.stat_label)
-        elif self.tab=="Showcase":
+        elif self.tab == "Showcase":
             badges = self.data["_owned"]
-            pinned = self.style.get("pins", e.showcase_pins({}, self.data))
-            descriptions = {
-                name: (("Pinned · " if name in pinned else "") + e.badge_requirement(name, self.data))[:100]
-                for name in badges
-            }
+            slots = self.badge_positions()
+            if self.badge_slot >= len(slots):
+                self.badge_slot = 0
+            selected = self.badge_slot
+            for index, position in enumerate(slots):
+                self.button(f"{position} badge", self.click, 1,
+                            style=discord.ButtonStyle.primary if index == selected else discord.ButtonStyle.secondary)
+            pins = e.saved_badge_slots(self.style, self.data)
+            descriptions = {None: "Leave only this position empty."}
+            for name in badges:
+                marker = "Pinned · " if name in pins else ""
+                descriptions[name] = (marker + e.badge_requirement(name, self.data))[:100]
 
             async def pin(interaction, name):
-                await self.change(interaction, "addpin", name)
+                await self.change(interaction, "replace_badge", (selected, name))
 
-            start = self.badge_page * 50
-            for row, offset in enumerate(range(start, min(start + 50, len(badges)), 25), start=1):
-                self.select(f"Pin or unpin · {offset+1}–{min(offset+25, len(badges))}",
-                            badges[offset:offset+25], pin, row, descriptions=descriptions,
-                            display=lambda name: e.badge_identity(name, self.data)[0])
-            if len(badges) > 50:
-                buttons(["More badges"], 3)
+            start = self.badge_page * 24
+            self.select(f"Choose the {slots[selected].lower()} badge",
+                        [None, *badges[start:start + 24]], pin, 2, descriptions=descriptions,
+                        control_key=f"badge-{selected}-page-{self.badge_page}",
+                        display=lambda key: e.badge_identity(key, self.data)[0] if key else "Empty slot")
+            labels = []
+            if len(badges) > 24:
+                labels.append("More badges")
             if "pins" in self.style:
-                buttons(["Keep original tiers" if self.style.get("highest_pins") else "Use highest tiers"], 3)
+                labels.append("Automatic badges")
+                labels.append("Keep original tiers" if self.style.get("highest_pins") else "Use highest tiers")
+            buttons(labels, 3)
         elif self.tab == "Featured card":
             entries = self.data.get("_showcase", [])
             if entries:
                 labels = {f"{name[:68]} · #{card_id}": card_id for card_id, name in entries[:24]}
                 async def pick_card(interaction, label):
                     await self.change(interaction, "signature", labels.get(label))
-                self.select("Choose artwork for the Collector layout", ["None", *labels], pick_card, 1)
+                self.select("Featured card for the left slot", ["None", *labels], pick_card, 1)
+                if self.style.get("layout") != "Collector":
+                    buttons(["Use Collector layout"], 2)
             else:
                 buttons(["Add cards with .card showcase add"], 1)
         elif self.tab=="Rewards":
-            choices("frame","Unlocked frames",["Default"]+[k for k,v in e.FRAMES.items() if v in self.data["_owned"]])
+            frames = ["Default", *(name for name, key in e.FRAMES.items() if key in self.data["_owned"])]
+            frame_details = {"Default": "Use the standard frame."}
+            for name in frames[1:]:
+                key = e.FRAMES[name]
+                title, _ = e.badge_identity(key, self.data)
+                frame_details[name] = f"{title} · {e.badge_requirement(key, self.data)}"[:100]
+
+            async def equip_frame(interaction, frame):
+                await self.change(interaction, "frame", frame)
+
+            self.select("Unlocked frames", frames, equip_frame, 1, descriptions=frame_details)
             async def equip_title(interaction, key):
                 await self.change(interaction, "earnedtitle", key)
             owned = self.data["_owned"]
@@ -476,7 +499,9 @@ class Studio(Panel):
                 return f"{title[2]} {title[1]}" if title else "No title"
 
             self.select(f"Equip title · Page {self.title_page + 1}", [None, *owned[start:start + 24]],
-                        equip_title, 2, display=title_label)
+                        equip_title, 2, display=title_label,
+                        descriptions={None: "Show the Wonderland heading.",
+                                      **{key: e.badge_requirement(key, self.data)[:100] for key in owned}})
             labels = ["Requirements"]
             if len(owned) > 24:
                 labels.append("More titles")
@@ -498,11 +523,35 @@ class Studio(Panel):
         elif self.tab == "Background":
             self.button("Paste in chat", self.click, 4)
 
+    def badge_positions(self):
+        if self.style.get("layout") == "Collector" and providers.signature(self.data, self.style.get("signature")):
+            return ("Middle", "Right")
+        return ("Left", "Middle", "Right")
+
+    def studio_text(self):
+        bg = self.style.get("background", "auto")
+        layout = self.style.get("layout", "Wonderland")
+        text = f'**Profile Studio** / {layout} / {e.SCENES[bg] if isinstance(bg, int) else bg}'
+        if self.tab == "Showcase":
+            slots = self.badge_positions()
+            badges = e.showcase_pins(self.style, self.data)
+            labels = [(position, e.badge_identity(key, self.data)[0] if key else "Empty")
+                      for position, key in zip(slots, badges)]
+            if len(slots) == 2:
+                labels.insert(0, ("Left", "Featured card"))
+            text += "\n" + " · ".join(f"**{key}:** {discord.utils.escape_markdown(name)}" for key, name in labels)
+            text += "\nChoose a position, then pick an earned badge or leave the slot empty."
+        elif self.tab == "Featured card":
+            featured = providers.signature(self.data, self.style.get("signature"))
+            text += "\nShows a card from your Collections showcase in the left slot of the Collector layout."
+            text += "\n" + (f"Selected: **{discord.utils.escape_markdown(featured[1])}**." if featured else "No card selected.")
+            if layout != "Collector":
+                text += " Switch to Collector to preview it."
+        return text + "\n" + (self.notice or "Private preview. Save to apply your look and keep earned badges.")
+
     async def refresh(self,i):
         self.build()
-        bg=self.style.get("background","auto")
-        text=f'**Profile Studio**  /  {self.style.get("layout","Wonderland")}  /  {e.SCENES[bg] if isinstance(bg,int) else bg}'
-        text+="\n"+(self.notice or "Private preview. Save to apply your look and keep earned badges.")
+        text = self.studio_text()
         attachments = []
         try:
             file = await self.cog.card(self.member, self.style, e.visible(self.data, self.hidden),
@@ -527,7 +576,7 @@ class Studio(Panel):
         async with self.lock:
             self.tab=tab
             self.build()
-            await i.response.edit_message(view=self)
+            await i.response.edit_message(view=self, content=self.studio_text())
 
     async def paste_background(self, interaction):
         if await self.editor_busy(interaction):
@@ -572,8 +621,21 @@ class Studio(Panel):
             return
         if label == "Add cards with .card showcase add":
             return await i.response.send_message("Add a card to your CardCollect showcase, then reopen Customize.", ephemeral=True)
-        if label=="Requirements":
-            return await i.response.send_message("\n".join(f"**{k}**  /  {v}" for k,v in e.FRAMES.items()),ephemeral=True)
+        if label == "Requirements":
+            lines = []
+            for frame, key in e.FRAMES.items():
+                title, _ = e.badge_identity(key, self.data)
+                lines.append(f"**{frame}** · {discord.utils.escape_markdown(title)} · {e.badge_requirement(key, self.data)}")
+            return await i.response.send_message("\n".join(lines), ephemeral=True,
+                                                 allowed_mentions=discord.AllowedMentions.none())
+        if label in ("Left badge", "Middle badge", "Right badge"):
+            if await self.editor_busy(i):
+                return
+            async with self.lock:
+                self.badge_slot = self.badge_positions().index(label.removesuffix(" badge"))
+                self.badge_page = 0
+                self.build()
+                return await i.response.edit_message(view=self, content=self.studio_text())
         if label == "More titles":
             if await self.editor_busy(i):
                 return
@@ -586,7 +648,7 @@ class Studio(Panel):
             if await self.editor_busy(i):
                 return
             async with self.lock:
-                pages = (len(self.data["_owned"]) + 49) // 50
+                pages = (len(self.data["_owned"]) + 23) // 24
                 self.badge_page = (self.badge_page + 1) % pages
                 self.build()
                 return await i.response.edit_message(view=self)
@@ -707,13 +769,14 @@ class Studio(Panel):
             elif key in ("Mirror","Global avatar","Use username","Move avatar"):
                 k={"Mirror":"mirror","Global avatar":"global","Use username":"username","Move avatar":"right"}[key]
                 s[k]=not s.get(k)
-            elif key=="addpin":
-                pins = list(s.get("pins", e.showcase_pins({}, self.data)))
-                if val in pins:
-                    pins.remove(val)
-                else:
-                    pins=(pins+[val])[-3:]
-                s["pins"]=pins
+            elif key == "replace_badge":
+                index, badge = val
+                s["pins"] = e.replace_showcase_badge(s, self.data, index, badge)
+            elif key == "Automatic badges":
+                s.pop("pins", None)
+                s.pop("highest_pins", None)
+            elif key == "Use Collector layout":
+                s["layout"] = "Collector"
             elif key=="Randomize":
                 s.update(background=random.randrange(40),layout=random.choice(e.LAYOUTS),font=random.choice(list(renderer.FONTS)))
             elif key=="Reset":

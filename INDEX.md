@@ -31,7 +31,7 @@ Use it to answer "does a cog already cover this?" and "what depends on this cog?
 - **wonderdecay** 1.1.0: Wondercoin decay for inactive members, with a protected floor.
 - **wonderevents** 1.5.0: Movie and game nights: RSVP buttons, Discord scheduled events, votes, reminders and attendance.
 - **wonderland** 1.14.22: The Wonderland guidebook: .wld command guide, server map and mod cheat sheet, plus the intro form and member stats.
-- **wonderlandprofile** 1.7.1: Avatar-matched member cards, achievements and a private profile studio.
+- **wonderlandprofile** 1.8.0: Avatar-matched member cards, achievements and a private profile studio.
 - **wonderpet** 1.4.0: One server pet raised together in #cuddle: daily free care, coin treats, weekly top carers, evolution.
 
 ## Cogs
@@ -232,10 +232,9 @@ Needs: Pillow · Config scopes: guild
 Data: The guide stores only the channel and message IDs of any published copy.
 
 ### wonderlandprofile
-v1.7.1 · WonderlandProfile · 2270 lines · 46 tests
+v1.8.0 · WonderlandProfile · 2469 lines · 48 tests
 Commands:
-- `.wprofile`: levelups{preview}, settings
-- Standalone: `/wprofile`
+- `.wprofile`: levelups{preview}, route, settings
 Links: calls bumpreward, cardcollect, dailyquests, duel, hungergames, minigamehub, puzzle, verdict, wonderpet; optional/external Casino, LevelUp
 Needs: Pillow>=10.1 · Config scopes: guild, member
 Data: Stores saved appearance choices, uploaded backgrounds, previous looks, presets and claimed achievements per member and guild.

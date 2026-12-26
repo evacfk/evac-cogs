@@ -155,19 +155,50 @@ def badge_identity(key, data=None):
     )
 
 
+def saved_badge_slots(style, data):
+    """Return the three raw pins, retaining intentionally empty positions."""
+    if "pins" not in style:
+        return showcase_pins(style, data)
+    owned = data["_owned"]
+    pins = [key if key in owned else None for key in style["pins"][:3]]
+    return (pins + [None] * 3)[:3]
+
+
 def showcase_pins(style, data):
     owned = data["_owned"]
     custom = "pins" in style
-    pins = [key for key in style.get("pins", owned) if key in owned]
+    slots = saved_badge_slots(style, data) if custom else list(owned)
     if custom and not style.get("highest_pins"):
-        return pins[:3]
+        return slots
     rules = achievement_rules(data, owned)
     strongest = {}
     for key in owned:
         rule = rules[key]
         if rule.metric not in strongest or rule.target > rules[strongest[rule.metric]].target:
             strongest[rule.metric] = key
-    return list(dict.fromkeys(strongest[rules[key].metric] for key in pins))[:3]
+    picked = set()
+    visible = []
+    for key in slots:
+        promoted = strongest[rules[key].metric] if key is not None else None
+        if promoted is None or promoted in picked:
+            if custom:
+                visible.append(None)
+            continue
+        visible.append(promoted)
+        picked.add(promoted)
+    return (visible + [None] * 3)[:3]
+
+
+def replace_showcase_badge(style, data, index, badge):
+    if not 0 <= index < 3:
+        raise ValueError("Choose a badge position.")
+    if badge is not None and badge not in data["_owned"]:
+        raise ValueError("Choose a badge you have earned.")
+    pins = saved_badge_slots(style, data)
+    if badge is not None and badge in pins:
+        pins[pins.index(badge)] = pins[index]
+    pins[index] = badge
+    return pins
 
 
 def earned(data, previous=()):
@@ -302,7 +333,14 @@ def tenure_label(joined, today):
 def role_badge_style(style, owned):
     updated = style.copy()
     if "pins" in updated:
-        updated["pins"] = list(dict.fromkeys(LEGACY_LEVEL_NAMES.get(name, name) for name in updated["pins"]))
+        seen = set()
+        pins = []
+        for old in updated["pins"]:
+            key = LEGACY_LEVEL_NAMES.get(old, old)
+            pins.append(None if key in seen else key)
+            if key is not None:
+                seen.add(key)
+        updated["pins"] = pins
     title = updated.get("title")
     replacement = LEGACY_LEVEL_NAMES.get(title)
     if replacement in owned:

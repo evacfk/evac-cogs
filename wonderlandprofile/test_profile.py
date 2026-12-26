@@ -296,9 +296,10 @@ async def test_showcase_explains_pinned_badges():
                           {"_owned": ["Dream Chaser", "Archivist"]})
     studio.tab = "Showcase"
     studio.build()
-    options = studio.children[1].options
-    assert options[0].description == "Reach level 30."
-    assert options[1].description == "Pinned · Collect 250 unique cards."
+    selector = next(item for item in studio.children if getattr(item, "placeholder", "") == "Choose the left badge")
+    assert [option.description for option in selector.options] == [
+        "Leave only this position empty.", "Reach level 30.", "Pinned · Collect 250 unique cards."
+    ]
     assert any(getattr(child, "label", None) == "Badge guide" for child in studio.children)
 
 
@@ -478,7 +479,7 @@ def test_role_names_sync_without_losing_earned_milestones():
 def test_highest_pins_are_optional_and_do_not_overwrite_the_originals():
     data = {"_owned": ["Mint Sprout", "Cotton Core", "Dream Chaser", "Guardian"]}
     style = {"pins": ["Mint Sprout", "Cotton Core", "Guardian"], "highest_pins": True}
-    assert e.showcase_pins(style, data) == ["Dream Chaser", "Guardian"]
+    assert e.showcase_pins(style, data) == ["Dream Chaser", None, "Guardian"]
     assert style["pins"] == ["Mint Sprout", "Cotton Core", "Guardian"]
     style["highest_pins"] = False
     assert e.showcase_pins(style, data) == style["pins"]
@@ -597,7 +598,7 @@ def test_default_highlights_and_coin_label_preserve_custom_keys(monkeypatch):
 def test_automatic_pins_choose_highest_earned_tier_in_each_line():
     data = {"_owned": ["Archivist", "Bubble Blaster", "Challenger", "Cotton Core", "Dream Chaser"]}
     assert e.showcase_pins({}, data) == ["Archivist", "Dream Chaser", "Challenger"]
-    assert e.showcase_pins({"pins": ["Bubble Blaster"]}, data) == ["Bubble Blaster"]
+    assert e.showcase_pins({"pins": ["Bubble Blaster"]}, data) == ["Bubble Blaster", None, None]
 
 
 def test_earned_title_migrates_without_overwriting_custom_subtitles():
@@ -627,6 +628,7 @@ async def test_title_picker_includes_earned_titles_beyond_the_first_page():
     await studio.click(interaction, "More titles")
     selector = next(item for item in studio.children if str(getattr(item, "placeholder", "")).startswith("Equip title"))
     assert selector.options[0].label == "No title"
+    assert selector.options[1].description == e.badge_requirement(data["_owned"][24])
     assert any(option.label.endswith(data["_owned"][24]) for option in selector.options)
 
 
@@ -675,18 +677,51 @@ async def test_paste_in_chat_accepts_only_the_editors_attachment():
 
 
 @pytest.mark.asyncio
-async def test_slash_trial_replies_privately_with_the_shared_profile():
+async def test_default_profile_routes_prefix_and_slash_with_legacy_and_rollback():
     from unittest.mock import AsyncMock
-    from .wonderlandprofile import WonderlandProfile
+    from redbot.core import commands
+    from .profile_route import ProfileRoute
 
-    member = NS(id=1)
-    user = NS(id=2)
-    interaction = NS(user=user, response=NS(defer=AsyncMock()), followup=NS(send=AsyncMock()))
-    cog = NS(profile_payload=AsyncMock(return_value={"content": "A profile"}))
-    await WonderlandProfile.wprofile_slash.callback(cog, interaction, member)
-    cog.profile_payload.assert_awaited_once_with(member, user)
-    interaction.response.defer.assert_awaited_once_with(ephemeral=True, thinking=True)
-    interaction.followup.send.assert_awaited_once_with(content="A profile", ephemeral=True)
+    class LevelUp(commands.Cog):
+        @commands.hybrid_command(name="profile", aliases=["pf"])
+        async def profile(self, ctx, *, user: discord.Member | None = None):
+            await ctx.send("Old card")
+
+    legacy = LevelUp()
+    command = legacy.get_commands()[0]
+    command.cog = legacy
+    original_prefix, original_slash = command.callback, command.app_command._callback
+    setting = AsyncMock(return_value=True)
+    bot = NS(
+        get_command=lambda name: command,
+        get_cog=lambda name: legacy,
+        tree=NS(get_command=lambda name: command.app_command),
+    )
+    cog = NS(bot=bot, config=NS(guild=lambda guild: NS(default_profile=setting)),
+             profile_payload=AsyncMock(return_value={"content": "New card"}))
+    route = ProfileRoute(cog)
+    assert route.install() and route.install()
+    member, other = NS(id=1), NS(id=2)
+    ctx = NS(guild=NS(id=19), author=member, invoked_with="profile", interaction=None,
+             send=AsyncMock(), defer=AsyncMock())
+    await command.callback(legacy, ctx, user=other)
+    cog.profile_payload.assert_awaited_once_with(other, member)
+    ctx.send.assert_awaited_with(content="New card")
+    ctx.invoked_with = "pf"
+    await command.callback(legacy, ctx)
+    ctx.send.assert_awaited_with("Old card")
+
+    ctx.interaction = NS()
+    await command.app_command._callback(legacy, ctx, user=other)
+    ctx.defer.assert_awaited_with(ephemeral=True)
+    ctx.send.assert_awaited_with(content="New card", ephemeral=True)
+    setting.return_value = False
+    await command.app_command._callback(legacy, ctx)
+    ctx.send.assert_awaited_with("Old card")
+
+    route.uninstall()
+    assert command.callback is original_prefix
+    assert command.app_command._callback is original_slash
 
 
 def test_achievement_requirements_read_like_player_instructions():
@@ -695,3 +730,35 @@ def test_achievement_requirements_read_like_player_instructions():
     assert e.badge_requirement("First Light") == "Receive 1 star from other members."
     assert e.badge_requirement("Ascended") == "Reach prestige 1."
     assert all("LevelUp" not in e.badge_requirement(key) for key in e.RULES)
+
+
+def test_badge_slot_replacement_swap_and_clear_preserve_positions():
+    data = {"_owned": ["Archivist", "Dream Chaser", "Challenger", "Guardian"]}
+    style = {"pins": ["Archivist", "Dream Chaser", "Challenger"]}
+    assert e.replace_showcase_badge(style, data, 1, "Guardian") == ["Archivist", "Guardian", "Challenger"]
+    assert e.replace_showcase_badge(style, data, 2, "Archivist") == ["Challenger", "Dream Chaser", "Archivist"]
+    pins = e.replace_showcase_badge(style, data, 1, None)
+    assert pins == ["Archivist", None, "Challenger"]
+    assert e.showcase_pins({"pins": pins}, data) == pins
+
+
+@pytest.mark.asyncio
+async def test_featured_card_and_reward_controls_explain_their_source():
+    import weakref
+    from . import views
+
+    cog = NS(live=weakref.WeakSet())
+    data = {"_owned": ["Full House", "Dream Chaser"], "_showcase": [(1, "Frieren")]}
+    studio = views.Studio(cog, NS(id=1), {"style": {"signature": 1}}, data)
+    studio.tab = "Featured card"
+    studio.build()
+    assert "left slot of the Collector layout" in studio.studio_text()
+    assert any(getattr(child, "label", None) == "Use Collector layout" for child in studio.children)
+    assert studio.badge_positions() == ("Left", "Middle", "Right")
+    studio.style["layout"] = "Collector"
+    assert studio.badge_positions() == ("Middle", "Right")
+    studio.tab = "Rewards"
+    studio.build()
+    frames = next(item for item in studio.children if getattr(item, "placeholder", "") == "Unlocked frames")
+    thorn = next(option for option in frames.options if option.label == "Thorns")
+    assert thorn.description == "Full House · Complete 1 card set."
