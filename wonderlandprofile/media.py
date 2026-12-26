@@ -54,7 +54,7 @@ async def import_style(bot,m):
     cog=bot.get_cog("LevelUp")
     _,u=providers.existing(cog,m)
     if not u:
-        raise ValueError("No existing LevelUp profile was found.")
+        raise ValueError("No old profile style was found to import.")
     style={"layout":{"gaming":"Gaming","minimal":"Minimal"}.get(u.style,"Classic"),
            "username":not u.show_displayname,"blur":15 if u.blur else 0}
     notes=[]

@@ -92,12 +92,13 @@ GAME_NAMES = {"Puzzle": "Puzzle", "DailyQuests": "Daily quests", "Duel": "Duels"
               "HungerGames": "Hunger Games", "Verdict": "Verdict", "Casino": "Casino"}
 
 
-PRIVATE_STATS = ("Bank", "Casino", "Duel", "LevelUp")
+PRIVATE_STATS = {"Bank": "Wondercoins", "Casino": "casino stats", "Duel": "duel stats",
+                 "LevelUp": "level and activity"}
 
 
 def hidden_sections(state):
     # Existing saved looks have already had access to the Privacy tab.
-    return state.get("hidden", [] if state else PRIVATE_STATS)
+    return state.get("hidden", [] if state else tuple(PRIVATE_STATS))
 
 
 class PrivacyPreview(Panel):
@@ -432,7 +433,7 @@ class Studio(Panel):
             buttons(["Move avatar"],3)
         elif self.tab=="Layout":
             choices("layout","Card layout",e.LAYOUTS)
-            buttons(["Import LevelUp","Randomize","Reset"],2)
+            buttons(["Import old profile","Randomize","Reset"],2)
         elif self.tab=="Statistics":
             choices("slots","Choose up to four statistics",e.STATS,1,4,display=e.stat_label)
         elif self.tab=="Showcase":
@@ -483,7 +484,8 @@ class Studio(Panel):
                 labels.append("Card only" if self.style.get("title_in_replies", True) else "Use title in replies")
             buttons(labels, 3)
         elif self.tab=="Privacy":
-            buttons([("Show " if k in self.hidden else "Hide ")+k for k in ("Bank","Casino","Duel","LevelUp")],1)
+            buttons([("Show " if key in self.hidden else "Hide ") + label
+                     for key, label in PRIVATE_STATS.items()], 1)
             buttons(["Stop sharing" if self.sharing else "Share theme"],2)
         elif self.tab=="Looks":
             choices("preset","Save draft in slot",list("12345"))
@@ -641,7 +643,8 @@ class Studio(Panel):
                 return await self.refresh(i)
             raw=None
             if key.startswith(("Show ","Hide ")):
-                section=key.split()[1]
+                label = key.split(" ", 1)[1]
+                section = next(name for name, text in PRIVATE_STATS.items() if text == label)
                 if section in self.hidden:
                     self.hidden.remove(section)
                 else:
@@ -650,9 +653,9 @@ class Studio(Panel):
             elif key in ("Share theme","Stop sharing"):
                 self.sharing=not self.sharing
                 self.notice="Visitors can preview your theme on themselves using Customize." if self.sharing else "Theme sharing disabled."
-            elif key=="Import LevelUp":
+            elif key=="Import old profile":
                 s,raw,notes=await media.import_style(self.cog.bot,self.member)
-                self.notice="LevelUp preview. "+("Skipped "+", ".join(notes) if notes else "Save to copy this look.")
+                self.notice="Old profile preview. "+("Skipped "+", ".join(notes) if notes else "Save to copy this look.")
             elif key in ("Upload","Image link"):
                 if not await self.cog.config.guild(i.guild).uploads():
                     raise ValueError("Custom uploads are disabled.")

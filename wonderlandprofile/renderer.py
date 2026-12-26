@@ -65,7 +65,7 @@ def xp_label(data):
         return f'{data["_level_xp"]:,} / {data["_level_goal"]:,} XP · {data["XP"]:,} total'
     if "XP" in data:
         return f'{data["XP"]:,} total XP'
-    return "LevelUp unavailable"
+    return "Level progress unavailable"
 
 
 def draw(style,data,display,joined,avatar,custom,pins,featured=None, *, preview=False):

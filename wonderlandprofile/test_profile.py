@@ -279,7 +279,7 @@ def test_tenure_uses_calendar_anniversary():
 
 
 def test_badge_rules_and_next_unlock():
-    assert e.badge_requirement("Dream Chaser") == "Reach LevelUp level 30."
+    assert e.badge_requirement("Dream Chaser") == "Reach level 30."
     assert e.badge_requirement("Archivist") == "Collect 250 unique cards."
     assert all(e.badge_requirement(name).endswith(".") for name in e.RULES)
     assert e.next_badges({"Level": 24, "Pieces": 20}, ["Cotton Core", "Pixel Rider", "Rainbow Racer", "First Steps"])[:2] == ["Dream Chaser", "Dedicated Collector"]
@@ -297,7 +297,7 @@ async def test_showcase_explains_pinned_badges():
     studio.tab = "Showcase"
     studio.build()
     options = studio.children[1].options
-    assert options[0].description == "Reach LevelUp level 30."
+    assert options[0].description == "Reach level 30."
     assert options[1].description == "Pinned · Collect 250 unique cards."
     assert any(getattr(child, "label", None) == "Badge guide" for child in studio.children)
 
@@ -687,3 +687,11 @@ async def test_slash_trial_replies_privately_with_the_shared_profile():
     cog.profile_payload.assert_awaited_once_with(member, user)
     interaction.response.defer.assert_awaited_once_with(ephemeral=True, thinking=True)
     interaction.followup.send.assert_awaited_once_with(content="A profile", ephemeral=True)
+
+
+def test_achievement_requirements_read_like_player_instructions():
+    assert e.badge_requirement("Hello World") == "Send 100 messages in the server."
+    assert e.badge_requirement("Listener") == "Spend 5 hours in server voice channels."
+    assert e.badge_requirement("First Light") == "Receive 1 star from other members."
+    assert e.badge_requirement("Ascended") == "Reach prestige 1."
+    assert all("LevelUp" not in e.badge_requirement(key) for key in e.RULES)
