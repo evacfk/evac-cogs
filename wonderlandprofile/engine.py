@@ -306,9 +306,23 @@ def banner_role(level, configured=None):
     roles = configured or LEVEL_ROLES
     if level in roles:
         return level, roles[level]
-    # Early banners point to Cotton Core. Level 5 still gets its own unlock banner.
     return next(((target, role) for target, role in sorted(roles.items())
-                 if target > level and target >= 10), None)
+                 if target > level), None)
+
+
+def banner_path(level, configured=None):
+    """Show adjacent milestones on the ladder without asserting the member's prior XP."""
+    roles = configured or LEVEL_ROLES
+    destination = banner_role(level, configured)
+    if destination is None:
+        return None
+    target, (next_name, _) = destination
+    earlier = [milestone for milestone in roles if milestone < target]
+    if not earlier:
+        return None
+    previous = max(earlier)
+    name, _ = roles[previous]
+    return f"{name} (Lv {previous}) → {next_name} (Lv {target})"
 
 
 def banner_lines(level, rank, configured=None):

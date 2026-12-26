@@ -1,6 +1,6 @@
 {
   "author":["evacfk"],
-  "version":"1.5.0",
+  "version":"1.6.0",
   "short":"Avatar-matched member cards, achievements and a private profile studio.",
   "description":"Wonderland Profile reads existing game progress and renders a customizable profile with 40 automatic backgrounds.",
   "requirements":["Pillow>=10.1"],

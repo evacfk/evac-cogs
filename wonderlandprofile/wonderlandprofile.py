@@ -12,7 +12,7 @@ from redbot.core.data_manager import cog_data_path
 from . import engine, media, providers, renderer, views
 
 log=logging.getLogger("red.wonderlandprofile")
-COG_VERSION="1.5.0"
+COG_VERSION="1.6.0"
 
 
 class WonderlandProfile(commands.Cog):
@@ -223,18 +223,22 @@ class WonderlandProfile(commands.Cog):
         if badge:
             _, (_, emoji) = engine.banner_role(level, roles)
             description += f" · {emoji} {badge}"
+        path = engine.banner_path(level, roles)
+        if path:
+            description += f" · {path}"
         async with self.workers:
             try:
                 uploads = await self.config.guild(member.guild).uploads()
                 avatar, art = await self.appearance_art(member, style, {}, uploads)
                 emoji_art = await self.role_emoji_art(emoji) if badge else None
-                raw = await asyncio.to_thread(
-                    renderer.draw_levelup, style, name, level, rank, avatar, art, roles, emoji_art
+                raw, extension = await asyncio.to_thread(
+                    renderer.levelup_attachment, style, name, level, rank, avatar, art,
+                    roles, emoji_art, gif_limit=getattr(member.guild, "filesize_limit", 8_000_000)
                 )
             except (OSError, ValueError, discord.HTTPException):
                 log.warning("Could not render a Wonderland level-up banner", exc_info=True)
                 return description, None
-        return description, discord.File(BytesIO(raw), filename="wonderland-level-up.png",
+        return description, discord.File(BytesIO(raw), filename=f"wonderland-level-up.{extension}",
                                          description=description[:1024])
 
     @commands.Cog.listener()
@@ -308,11 +312,14 @@ class WonderlandProfile(commands.Cog):
     @levelups.command(name="preview")
     @commands.guild_only()
     @commands.admin_or_permissions(manage_guild=True)
-    async def levelup_preview(self, ctx, member: discord.Member | None = None):
-        """Preview a banner in this channel without awarding any XP."""
+    async def levelup_preview(self, ctx, member: discord.Member | None = None, level: int | None = None):
+        """Preview a member's next level or a specific level without awarding XP."""
         member = member or ctx.author
-        _, profile = providers.existing(self.bot.get_cog("LevelUp"), member)
-        level = getattr(profile, "level", 0) + 1
+        if level is None:
+            _, profile = providers.existing(self.bot.get_cog("LevelUp"), member)
+            level = getattr(profile, "level", 0) + 1
+        if level < 1:
+            raise commands.BadArgument("Choose a level of 1 or higher.")
         description, banner = await self.levelup_banner(member, level, preview=True)
         if banner:
             await ctx.send("Level-up preview. No XP awarded.", file=banner)

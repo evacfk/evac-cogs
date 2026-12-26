@@ -23,9 +23,9 @@ Local validation uses the real Red environment in TESTING.md. Keep distribution 
 
 ## Level-up announcements
 
-Level badge names, thresholds and emoji mirror Wonderland's LevelUp roles. A banner announces exact unlocks, including Level 5. Between Levels 1 and 9, the next-badge line previews Cotton Core at Level 10. Previously earned level badges and their pins are carried over to the equivalent role milestones.
+Level badge names, thresholds and emoji mirror Wonderland's LevelUp roles. Every level-up animates a short sweep. At role milestones, it also reveals the earned badge with a themed effect. Banners show adjacent roles on the LevelUp ladder, such as Mint Sprout at Level 1 to Bubble Blaster at Level 5. If animation encoding fails or exceeds the upload budget, the bot displays the still card. Previously earned level badges and their pins are carried over to the equivalent role milestones.
 
-Use `.wprofile levelups preview [@member]` in a staff channel to preview the next level with current rank. This leaves XP and announcements alone. Use `.wprofile levelups #channel` to choose where the custom announcements go, or `.wprofile levelups off` to disable them. Banners require a LevelUp version that dispatches `member_levelup`. They respect the member's LevelUp notification opt-out and Wonderland LevelUp privacy setting. They do not ping the member.
+Use `.wprofile levelups preview [@member] [level]` in a staff channel to preview the next level or a chosen milestone with current rank. This leaves XP and announcements alone. Use `.wprofile levelups #channel` to choose where the custom announcements go, or `.wprofile levelups off` to disable them. Banners require a LevelUp version that dispatches `member_levelup`. They respect the member's LevelUp notification opt-out and Wonderland LevelUp privacy setting. They do not ping the member.
 
 If the old LevelUp announcement also posts to that channel, remove its fixed notification channel with `.levelset levelchannel` once the new banner is ready. If normal LevelUp announcements are enabled in the source channel, exclude the banner channel using `.levelset ignore notify #channel` if it is not already excluded.
 

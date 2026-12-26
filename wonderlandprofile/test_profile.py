@@ -414,9 +414,9 @@ def test_role_milestones_and_legacy_badges():
     assert e.LEVEL_EMOJIS["Mint Sprout"] == "🌱"
     assert e.earned({}, ["Noobling"]) == ["Mint Sprout"]
     assert e.role_badge_style({"pins": ["Noobling"]}, ["Mint Sprout"])["pins"] == ["Mint Sprout"]
-    assert e.banner_lines(2, 149) == ("Server Rank #149", "Next badge · Cotton Core at Level 10")
+    assert e.banner_lines(2, 149) == ("Server Rank #149", "Next badge · Bubble Blaster at Level 5")
     assert e.banner_lines(5, 149) == ("Server Rank #149", "Badge unlocked · Bubble Blaster")
-    assert e.banner_role(2) == (10, ("Cotton Core", "💖"))
+    assert e.banner_role(2) == (5, ("Bubble Blaster", "🌸"))
     for name in e.LEVEL_EMOJIS:
         assert r.badge_art(name).size == (72, 72)
     assert e.banner_lines(36, 4) == ("Server Rank #4", "Next badge · Star Guardian at Level 40")
@@ -537,3 +537,27 @@ async def test_first_profile_offers_privacy_before_public_image():
     await WonderlandProfile.wprofile.callback(cog, ctx)
     cog.card.assert_not_awaited()
     assert isinstance(ctx.send.call_args.kwargs["view"], views.PrivacyPreview)
+
+
+def test_every_role_has_a_banner_transition():
+    milestones = list(e.LEVEL_ROLES)
+    assert e.banner_path(1) is None
+    for previous, target in zip(milestones, milestones[1:]):
+        expected = f"{e.LEVEL_ROLES[previous][0]} (Lv {previous}) → {e.LEVEL_ROLES[target][0]} (Lv {target})"
+        assert e.banner_path(previous + 1) == expected
+        assert e.banner_path(target) == expected
+    assert e.banner_path(101) is None
+
+
+@pytest.mark.parametrize("level", [2, 5])
+def test_animated_banner_and_static_fallback(level):
+    raw, extension = r.levelup_attachment({}, "evac", level, 6, None, None)
+    with Image.open(BytesIO(raw)) as animation:
+        assert extension == "gif"
+        assert animation.n_frames >= 10
+        assert animation.width == 864
+    raw, extension = r.levelup_attachment({}, "evac", level, 6, None, None, gif_limit=1)
+    with Image.open(BytesIO(raw)) as fallback:
+        assert extension == "png"
+        assert fallback.format == "PNG"
+        assert fallback.size == (1080, 390)

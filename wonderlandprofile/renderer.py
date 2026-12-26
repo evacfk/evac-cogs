@@ -1,6 +1,7 @@
 """All Pillow work runs on a worker. Never fetch remote data from this module."""
 from functools import lru_cache
 from io import BytesIO
+from math import cos, pi, sin
 from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont, ImageOps, ImageFilter, ImageEnhance, ImageColor
 from . import engine as e
@@ -295,7 +296,7 @@ def showcase_sheet(cards):
     return pack(image)
 
 
-def draw_levelup(style, name, level, rank, avatar, custom, roles=None, emoji_art=None):
+def _levelup_canvas(style, name, level, rank, avatar, custom, roles=None, emoji_art=None):
     width, height = 1080, 390
     av = decode(avatar)
     look = e.resolve(av, style)
@@ -348,5 +349,96 @@ def draw_levelup(style, name, level, rank, avatar, custom, roles=None, emoji_art
         target, (_, emoji) = e.banner_role(level, roles)
         icon = badge_art(e.level_badge_key(target), emoji, emoji_art).resize((42, 42), Image.Resampling.LANCZOS)
         canvas.paste(icon, (292, 307), icon)
-        label(328, badge, 29, "#f3f6ff", x=349, max_width=675)
+        path = e.banner_path(level, roles)
+        label(319 if path else 328, badge, 26, "#f3f6ff", x=349, max_width=675)
+        if path:
+            label(353, path, 21, "#d9e6ff", face="Book", x=349, max_width=675)
+    return canvas, accent
+
+
+def draw_levelup(style, name, level, rank, avatar, custom, roles=None, emoji_art=None):
+    canvas, _ = _levelup_canvas(style, name, level, rank, avatar, custom, roles, emoji_art)
     return pack(canvas)
+
+
+# Palette and particle shape for the current Wonderland milestones. Custom role tiers
+# get the same reveal with their member's accent when no paired effect was configured.
+_MILESTONE_EFFECTS = {
+    1: ("#7ddda7", "leaf"), 5: ("#f9accd", "petal"), 10: ("#ff83b7", "petal"),
+    15: ("#73d8fa", "pixel"), 20: ("#b99aff", "rainbow"), 30: ("#ed9afa", "star"),
+    40: ("#ffdb77", "star"), 50: ("#ff86bd", "candy"), 60: ("#ffc27d", "petal"),
+    70: ("#ffd16e", "star"), 80: ("#bb84f0", "pixel"), 90: ("#f9de8c", "star"),
+    100: ("#ff81ac", "rainbow"),
+}
+_GIF_BUDGET = 2_500_000
+_BANNER_SCALE = 0.8
+
+
+def _banner_particle(draw, x, y, size, color, shape):
+    if shape == "leaf":
+        draw.ellipse((x-size, y-size/2, x+size, y+size/2), fill=color)
+        draw.line((x-size, y+size/3, x+size, y-size/3), fill="#d8fff0")
+    elif shape == "petal":
+        draw.ellipse((x-size/2, y-size, x+size/2, y+size), fill=color)
+    elif shape == "candy":
+        draw.ellipse((x-size, y-size, x+size, y+size), fill=color)
+        draw.line((x-size/2, y-size/2, x+size/2, y+size/2), fill="#fff4fa", width=2)
+    elif shape == "pixel":
+        draw.rectangle((x-size, y-size, x+size, y+size), fill=color)
+    else:
+        draw.polygon([(x, y-size), (x+size/3, y-size/3), (x+size, y), (x+size/3, y+size/3),
+                      (x, y+size), (x-size/3, y+size/3), (x-size, y), (x-size/3, y-size/3)], fill=color)
+
+
+def _animate_levelup(canvas, accent, level, roles):
+    role = e.banner_role(level, roles)
+    milestone = role is not None and level == role[0]
+    color, shape = _MILESTONE_EFFECTS.get(level, (accent, "star")) if milestone else (accent, "star")
+    size = tuple(round(value * _BANNER_SCALE) for value in canvas.size)
+    # A fixed palette lets GIF encoding retain the unchanged background between frames.
+    rainbow = ("#fba6c9", "#ffe589", "#b2f0ad", "#92caff", "#c4a5fb")
+    palette_source = canvas.resize(size, Image.Resampling.LANCZOS)
+    swatches = ImageDraw.Draw(palette_source)
+    for index, ink in enumerate((color, "#d8fff0", "#fff4fa", *rainbow)):
+        swatches.rectangle((index * 18, 0, index * 18 + 17, 10), fill=ink)
+    palette = palette_source.quantize(colors=256)
+    frames = []
+    for frame_no in range(15):
+        phase = frame_no / 14
+        frame = canvas.copy()
+        draw = ImageDraw.Draw(frame)
+        # The moving streak stays within the frame ornament. Text and rank remain static.
+        head = 25 + 1028 * phase
+        if 0 < phase < 1:
+            draw.line((max(25, head - 96), 11, head, 11), fill=color, width=4)
+            if role:
+                end = 292 + 733 * phase
+                draw.line((max(292, end - 130), 288, end, 288), fill=color, width=3)
+        if milestone and 0 < phase < 1:
+            strength = sin(pi * phase)
+            count = 10
+            for index in range(count):
+                angle = (index / count + phase / 6) * 2 * pi
+                radius = 111 + 16 * phase
+                x = 151 + radius * cos(angle)
+                y = 194 + radius * sin(angle)
+                ink = rainbow[index % len(rainbow)] if shape == "rainbow" else color
+                _banner_particle(draw, x, y, 2 + strength * (4 + index % 3), ink, shape)
+        resized = frame.resize(size, Image.Resampling.LANCZOS)
+        frames.append(resized.quantize(palette=palette, dither=Image.Dither.NONE))
+    buffer = BytesIO()
+    # Omit the GIF loop extension so clients that honor it finish on the still frame.
+    frames[0].save(buffer, format="GIF", save_all=True, append_images=frames[1:],
+                   duration=[80] * 14 + [850], optimize=True, disposal=1)
+    return buffer.getvalue()
+
+
+def levelup_attachment(style, name, level, rank, avatar, custom, roles=None, emoji_art=None, *, gif_limit=_GIF_BUDGET):
+    canvas, accent = _levelup_canvas(style, name, level, rank, avatar, custom, roles, emoji_art)
+    try:
+        animation = _animate_levelup(canvas, accent, level, roles)
+    except (OSError, ValueError):
+        return pack(canvas), "png"
+    if len(animation) > min(gif_limit, _GIF_BUDGET):
+        return pack(canvas), "png"
+    return animation, "gif"
