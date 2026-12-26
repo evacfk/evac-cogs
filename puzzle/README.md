@@ -133,7 +133,9 @@ updates about two seconds after a claim and stays once the drop closes. More
 opens Guess, Catch up, Standings, Season and Submit image. My Puzzle shows the
 pieces you've collected (or the team's pieces in a community round), your daily
 challenge and bests. The full image is posted when the puzzle is solved.
-Use Alerts to opt into private messages for new puzzles, special drops or positions you lack.
+Use Alerts to opt into private messages for new puzzles, special drops, positions you lack,
+or every piece drop. All drops includes repeat positions and bonus drops, even if you
+already own the piece or haven't claimed anything in the round.
 Use status to reopen the board between drops.
 
 Positions appear in shuffled cycles with no consecutive repeats. The base

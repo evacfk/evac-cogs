@@ -3,6 +3,7 @@ from types import SimpleNamespace as Obj
 from unittest.mock import AsyncMock, Mock
 
 import discord
+import pytest
 
 from puzzle import views
 from puzzle.gameplay import Gameplay
@@ -66,8 +67,58 @@ async def test_alert_toggle_repaints_the_menu_in_green():
             response=Obj(is_done=lambda: False, send_message=AsyncMock(), edit_message=AsyncMock()))
     await game.alerts(i)
     assert all(b.style is discord.ButtonStyle.secondary for b in i.response.send_message.call_args.kwargs["view"].children)
+    assert "All drops: off" in [b.label for b in i.response.send_message.call_args.kwargs["view"].children]
     await game.alerts(i, "New puzzles")
     first = i.response.edit_message.call_args.kwargs["view"].children[0]
     assert first.label == "New puzzles: on" and first.style is discord.ButtonStyle.success
     assert prefs == {"1": ["New puzzles"]}
     i.response.send_message.assert_awaited_once()
+
+
+    all_drops = i.response.edit_message.call_args.kwargs["view"].children[-1]
+    await all_drops.callback(i)
+    all_drops = i.response.edit_message.call_args.kwargs["view"].children[-1]
+    assert all_drops.label == "All drops: on" and all_drops.style is discord.ButtonStyle.success
+    assert prefs == {"1": ["All drops", "New puzzles"]}
+    await all_drops.callback(i)
+    assert prefs == {"1": ["New puzzles"]}
+
+
+@pytest.mark.parametrize(
+    ("kind", "pieces", "expected"),
+    [
+        (None, [], {4}),
+        ("Standard", [0], {1, 2}),
+        ("Team", [1], {1, 2, 3}),
+        ("Double", [0, 1], {1, 2, 3, 6}),
+        ("Mystery", [], {1, 2, 6}),
+        ("Golden", [], {1, 2, 6}),
+    ],
+)
+async def test_notify_players_sends_one_dm_per_matching_drop(kind, pieces, expected):
+    prefs = {
+        "1": ["All drops"],
+        "2": ["All drops", "Missing pieces", "Special drops"],
+        "3": ["Missing pieces"],
+        "4": ["New puzzles"],
+        "5": ["All drops"],
+        "6": ["Special drops"],
+        "7": [],
+    }
+    members = {uid: Obj(id=uid, send=AsyncMock()) for uid in range(1, 8)}
+    guild = Obj(name="Wonderland", get_member=members.get)
+    channel = Obj(permissions_for=lambda member: Obj(view_channel=member.id != 5))
+    message = Obj(channel=channel, jump_url="https://discord.example/drop")
+    active = {"image_id": 1, "inventories": {"2": [0], "3": [0]}}
+    item = None if kind is None else {"kind": kind, "pieces": pieces}
+    game = Gameplay()
+    game.config = Obj(guild=lambda g: Obj(subscriptions=AsyncMock(return_value=prefs)))
+
+    await game.notify_players(guild, active, message, item)
+
+    for uid, member in members.items():
+        if uid in expected:
+            member.send.assert_awaited_once()
+            assert message.jump_url in member.send.await_args.args[0]
+        else:
+            member.send.assert_not_awaited()

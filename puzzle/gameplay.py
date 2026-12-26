@@ -10,6 +10,7 @@ from . import engine as e, embeds
 from .views import Controls, Form, markup, more, reply
 
 log = logging.getLogger("red.puzzle")
+ALL_DROPS = "All drops"
 ROSTER_DELAY = 2  # seconds; keeps a burst of claims to one message edit
 
 
@@ -49,7 +50,7 @@ class Gameplay:
             if item is None:
                 if "New puzzles" not in modes:
                     continue
-            else:
+            elif ALL_DROPS not in modes:
                 rare = item["kind"] not in ("Standard", "Team")
                 wanted = set(item["pieces"]) - set(a["inventories"].get(uid, []))
                 if not (rare and "Special drops" in modes or
@@ -320,7 +321,7 @@ class Gameplay:
                 modes.symmetric_difference_update([toggle])
                 prefs[uid] = sorted(modes)
         view = Controls(self)
-        for label in ("New puzzles", "Special drops", "Missing pieces"):
+        for label in ("New puzzles", "Special drops", "Missing pieces", ALL_DROPS):
             on = label in modes
             view.add(f"{label}: {'on' if on else 'off'}", self.alerts, label, style="success" if on else "secondary",
                      emoji="\N{BELL}" if on else "\N{BELL WITH CANCELLATION STROKE}")
