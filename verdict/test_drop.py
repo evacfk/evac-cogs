@@ -12,26 +12,55 @@ from verdict.drop_art import animate
 def test_pilot():
     for day in range(1, 15):
         r = d.make_round(day, "2026-12-01", random.Random(day))
+        count = r.get("pick_count", 3)
         assert len(r["items"]) == len({n for n, v in r["items"]}) == 25
-        assert sum(d.remaining(r, p) == 0 for p in combinations(range(25), 3)) >= 2
+        assert sum(d.remaining(r, p) == 0 for p in combinations(range(25), count)) >= 2
         assert "/rabbitdrop" in d.prompt(r)
-        assert d.record(r, "1", [1, 2, 3])
-        assert not d.record(r, "1", [4, 5, 6])
-        assert d.record(r, "2", [3, 2, 1])
+        picks = list(range(1, count + 1))
+        assert d.record(r, "1", picks)
+        assert not d.record(r, "1", list(range(5, 5 + count)))
+        assert d.record(r, "2", picks[::-1])
         assert d.rank(r, "1") == d.rank(r, "2")
         assert "Curious Rabbit" in d.stats([r], "1")
         assert "2 players" in d.board(r)
         assert r["items"][1][0] in d.reveal(r)
-        for p in ([1, 1, 2], [-1, 0, 1], [1, 2], [1, 2, 25]):
+        for bad in ([1] * count, [-1, *picks[1:]], picks[:-1], [25, *picks[1:]]):
             with pytest.raises(ValueError):
-                d.record(r, "3", p)
+                d.record(r, "3", bad)
+
+
+def test_flight_club_uses_direct_miles_and_a_single_target():
+    first = d.make_round(6, "2026-12-29", random.Random(19))
+    second = d.make_round(10, "2027-01-02", random.Random(19))
+    assert first["title"] == second["title"] == "Flight Club"
+    assert first["items"] == second["items"]
+    assert first["unit"] == "mi"
+    assert all(value >= 200 and value % 100 == 0 for _, value in first["items"])
+    assert "Pick three flights from Los Angeles" in d.prompt(first)
+    assert f"{first['target']:,} miles total" in d.prompt(first)
+    assert "detour" not in d.prompt(first)
+
+
+def test_age_guess_uses_age_on_the_round_date_and_varies_pick_count():
+    before = d.make_round(7, "2026-12-12", random.Random(4))
+    after = d.make_round(11, "2026-12-13", random.Random(4))
+    assert before["title"] == after["title"] == "Age Guess"
+    assert before["pick_count"] == 3 and after["pick_count"] == 4
+    assert dict(before["items"])["Taylor Swift"] == 36
+    assert dict(after["items"])["Taylor Swift"] == 37
+    assert "Pick four people" in d.prompt(after)
+    with pytest.raises(ValueError):
+        d.record(after, "1", [0, 1, 2])
+    assert d.record(after, "1", [0, 1, 2, 3])
+    assert "Unclaimed perfect combination" in d.reveal(after)
+    assert Image.open(BytesIO(animate(after, "1"))).n_frames > 36
 
 
 def test_scores_and_art():
     rounds = []
     for i in range(14):
         r = d.make_round(i + 1, f"2026-12-{i + 1:02}", random.Random(i))
-        r.update(items=[[str(j), j + 1] for j in range(25)], target=9)
+        r.update(items=[[str(j), j + 1] for j in range(25)], target=9, pick_count=3)
         rounds.append(r)
         assert "No entries" in d.reveal(r)
         for j in range(5):
@@ -104,7 +133,7 @@ def test_exact_movie_catalog_and_public_animation():
     r = d.make_round(1, "2026-12-01", random.Random(3))
     assert "trailer" not in d.prompt(r).lower()
     d.expand_movies(r)
-    assert dict(r["items"]) == {**d.DECKS[0][4], **d.EXTRA_MOVIES}
+    assert dict(r["items"]) == {**d.DECKS[0][3], **d.EXTRA_MOVIES}
     r["items"] = [["First", 20], ["Second", 30], ["Third", 50], ["Fourth", 40], ["Fifth", 40]]
     d.record(r, "1", [0, 1, 2])
     d.record(r, "2", [0, 3, 4])

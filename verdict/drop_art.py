@@ -228,12 +228,13 @@ def animate(r, uid, theme=DEFAULT, display_name="Player", *, public=False):
     )
     palette.putdata(colors)
     palette = palette.quantize(128)
-    for f in range(53):
-        stage = min(f // 12, 2)
+    landing_frame = 12 * len(picks)
+    for f in range(landing_frame + 17):
+        stage = min(f // 12, len(picks) - 1)
         if public:
             # Every detail of the public trajectory depends only on the total.
             value = target - gap
-            t = min(f, 36) / 36
+            t = min(f, landing_frame) / landing_frame
             left = target - round(value * (1 - cos(pi * t)) / 2)
             label = r["title"]
         else:
@@ -244,7 +245,7 @@ def animate(r, uid, theme=DEFAULT, display_name="Player", *, public=False):
                 name = name[:-1]
             label = f"{name}   -{value}"
         depth = 1 - left / target
-        x = 240 + round((20 + 85 * min(value / target, 1.25)) * sin(f * pi / 12)) if f < 36 else 240
+        x = 240 + round((20 + 85 * min(value / target, 1.25)) * sin(f * pi / 12)) if f < landing_frame else 240
         y = 148 + round(148 * min(depth, 1.18))
 
         im = sky.copy()
@@ -266,9 +267,9 @@ def animate(r, uid, theme=DEFAULT, display_name="Player", *, public=False):
         for i in range(6):
             star(draw, x + (-1) ** i * (35 + i * 6), y - 26 - i * 7, 4 + (i + f) % 5, color)
         sprite = rabbit(color, f in (11, 30), round(3 * sin(f * pi / 6)))
-        sprite = sprite.rotate(9 * cos(f * pi / 12) if f < 36 else 0, Image.Resampling.BICUBIC)
-        if f >= 36:
-            sprite, x, y = landing(draw, sprite, gap, target, (f - 36) / 16, color)
+        sprite = sprite.rotate(9 * cos(f * pi / 12) if f < landing_frame else 0, Image.Resampling.BICUBIC)
+        if f >= landing_frame:
+            sprite, x, y = landing(draw, sprite, gap, target, (f - landing_frame) / 16, color)
         im.paste(sprite, (x - sprite.width // 2, y - sprite.height // 2), sprite)
         draw.rectangle((0, 0, 480, 75), "#191432")
         draw.text((22, 21), "W O N D E R L A N D", font=small, fill="#ffc2e3", anchor="lm")
@@ -279,20 +280,22 @@ def animate(r, uid, theme=DEFAULT, display_name="Player", *, public=False):
         star(draw, 479 - w, 51, 9, color)
         draw.text((442, 51), title, font=small, fill=CREAM, anchor="rm")
         draw.rectangle((0, 383, 480, 464), "#191432")
-        draw.text((20, 405), f"TARGET   {target} {r['unit']}", font=small, fill="#cdbefa", anchor="lm")
-        for j in range(3):
-            draw.rounded_rectangle((369 + j * 32, 401, 394 + j * 32, 408), 4, color if j <= stage else "#504466")
-        if f >= 36:
+        draw.text((20, 405), f"TARGET   {target:,} {r['unit']}", font=small, fill="#cdbefa", anchor="lm")
+        for j in range(len(picks)):
+            mark_x = 465 - (len(picks) - j) * 32
+            draw.rounded_rectangle((mark_x, 401, mark_x + 25, 408), 4, color if j <= stage else "#504466")
+        if f >= landing_frame:
             label = ending(gap, target)
         draw.text((20, 437), label, font=medium, fill=CREAM, anchor="lm")
         draw.text(
             (460, 437),
-            f"{abs(left)} {'left' if left >= 0 else 'over'}",
+            f"{abs(left):,} {'left' if left >= 0 else 'over'}",
             font=medium,
             fill=GOLD if left >= 0 else PINK,
             anchor="rm",
         )
         frames.append(im.quantize(palette=palette, dither=Image.Dither.NONE))
     buf = BytesIO()
-    frames[0].save(buf, "GIF", save_all=True, append_images=frames[1:], duration=[80] * 52 + [2500], loop=0)
+    durations = [80] * (len(frames) - 1) + [2500]
+    frames[0].save(buf, "GIF", save_all=True, append_images=frames[1:], duration=durations, loop=0)
     return buf.getvalue()

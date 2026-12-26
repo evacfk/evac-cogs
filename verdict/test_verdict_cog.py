@@ -893,6 +893,27 @@ async def test_drop_legacy_thread_and_movie_form(env, monkeypatch):
     assert len(drop.controls(r, [], select=True).children[0].options) == 25
 
 
+async def test_drop_picker_shows_animal_clues_and_supports_four_people():
+    import random
+    from verdict import drop
+
+    animals = drop.game.make_round(5, "2026-12-28", random.Random(5))
+    assert animals["title"] == "Animal Weigh-In" and animals["unit"] == "kg"
+    assert drop.game.room_name(animals) == "Rabbit Drop #5 · Animals"
+    menu = drop.controls(animals, [], select=True).children[0]
+    assert menu.min_values == menu.max_values == 3
+    assert len(menu.options) == 25
+    for option in menu.options:
+        name, weight = animals["items"][int(option.value)]
+        lower, upper = map(int, option.description.removesuffix(" kg").replace(",", "").split("–"))
+        assert option.label == name and lower <= weight <= upper and lower < upper
+
+    age = drop.game.make_round(11, "2027-01-03", random.Random(5))
+    menu = drop.controls(age, [], select=True).children[0]
+    assert menu.min_values == menu.max_values == 4
+    assert all(option.description is None for option in menu.options)
+
+
 async def test_drop_attachment_denied_falls_back_once(env, monkeypatch):
     from verdict import drop
     from unittest.mock import AsyncMock

@@ -23,13 +23,18 @@ def controls(r, actions, *, select=False):
     view = discord.ui.View(timeout=None)
     prefix = f"verdict:drop:{r['date']}:"
     if select:
+        count = r.get("pick_count", 3)
+        show_weights = r["title"] == game.ANIMAL_WEIGH_IN
         view.add_item(
             discord.ui.Select(
-                placeholder="Choose three different options",
-                min_values=3,
-                max_values=3,
+                placeholder=f"Choose {game.PICK_WORDS[count]} different options",
+                min_values=count,
+                max_values=count,
                 options=[
-                    discord.SelectOption(label=name, value=str(i)) for i, (name, _) in enumerate(r["items"][:25])
+                    discord.SelectOption(
+                        label=name, value=str(i), description=game.animal_weight_hint(weight) if show_weights else None
+                    )
+                    for i, (name, weight) in enumerate(r["items"][:25])
                 ],
                 custom_id=prefix + "review",
             )
@@ -216,7 +221,8 @@ class DropMixin:
                     if action not in ("review", "lock"):
                         raise ValueError
                 except ValueError:
-                    return await send("Choose three different items using today's menu.", ephemeral=True)
+                    count = game.PICK_WORDS[r.get("pick_count", 3)]
+                    return await send(f"Choose {count} different items using today's menu.", ephemeral=True)
                 if action == "review":
                     names = " + ".join(r["items"][i][0] for i in picks)
                     key = "lock:" + ":".join(map(str, picks))
