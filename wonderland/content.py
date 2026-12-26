@@ -93,7 +93,7 @@ PAGES = (
         Entry(".fish", "go fishing", requires=("fish",)),
         Entry(".fishinfo [@user]", "your catches and fishing stats", requires=("fishinfo",)),
         Entry("Daily Cards", "the button in #wondercasino for a free daily pull and pack offers. Until midnight Pacific at the start of January 15, 2027, open or gift the Regular Pack for 10,000 to unlock the Extra Regular Pack for 50,000. The separate Winter Pack costs 100,000 for three different winter cards. One of each per Pacific day", requires=("card daily",)),
-        Entry(".card", "your visual collection and showcase. Use Open Pack for pack offers, Trades for mutual wishlist matches, and My Character for Character Builder when loaded. Seasonal sets can still be completed by trading. Press 🔔 under a drop to get drop pings",
+        Entry(".card", "your collection and showcase. Use Sets and its Prev and Next buttons to browse all the sets you've started. Use Open Pack for pack offers, Trades for mutual wishlist matches, and My Character for Character Builder when loaded. Seasonal sets can still be completed by trading. Press 🔔 under a drop to get drop pings",
               requires=("card",)),
         Entry(".card find <name>", "search the pool with pictures or switch to List view. Open a card to see who has a spare or wishlisted it, wishlist it yourself, or upgrade it to Holo/Prismatic",
               requires=("card find",)),

@@ -1175,19 +1175,19 @@ class CardCollect(winter.WinterActions, TradeUpActions, commands.Cog):
         entries.sort(key=lambda e: engine.gallery_sort_key(e[0]))
         return entries
 
-    async def sets_embed(self, guild: discord.Guild, state: MemberState, whose: str) -> discord.Embed:
+    async def sets_pages(self, guild: discord.Guild, state: MemberState, whose: str) -> List[discord.Embed]:
         sets = engine.build_sets(await self._pool_cards(guild))
         names = {series: members[0].display_series for series, members in sets.items()}
         featured = await self.featured_series(guild)
         if featured in names:
             names[featured] = f"\U0001f31f {names[featured] or featured}"
-        embed = embeds.sets_embed(
+        pages = embeds.sets_pages(
             engine.set_progress(sets, state.collection), set(state.sets_claimed), whose, len(sets), names
         )
         winter_cards = [card for card in sets.get(winter.SERIES, ()) if card.limited_until]
         if winter_cards:
-            embeds.add_winter_checklist(embed, winter_cards, state.collection, engine.today_str(ACTIVITY_TIMEZONE))
-        return embed
+            embeds.add_winter_checklist(pages[0], winter_cards, state.collection, engine.today_str(ACTIVITY_TIMEZONE))
+        return pages
 
     async def wishlist_cards(self, guild: discord.Guild, state: MemberState) -> List[Card]:
         cards = [await self._card_by_id(guild, cid) for cid in state.wishlist]

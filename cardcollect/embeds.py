@@ -495,32 +495,38 @@ def draw_results_embed(
     return embed
 
 
-def sets_embed(
+def sets_pages(
     rows: Sequence[Tuple[str, int, int]], claimed: set, whose: str, total_sets: int, names: Optional[Dict[str, str]] = None
-) -> discord.Embed:
+) -> List[discord.Embed]:
     """The Sets tab: series the member has started, with progress. `names` maps
     a set's series key to the title members see (its English title if known)."""
     names = names or {}
-    embed = discord.Embed(title=f"{whose} sets", color=EMBED_COLOR)
+    title = f"{whose} sets"
     if not rows:
-        embed.description = (
+        description = (
             f"No sets started yet. A set is every character from one series (at least {SET_MIN_CARDS}); "
             "finish one for a wondercoin bonus."
         )
-        return embed
+        return [discord.Embed(title=title, description=description, color=EMBED_COLOR)]
     complete = sum(1 for _, have, total in rows if have == total)
     lines = []
-    for series, have, total in rows[:15]:
+    for series, have, total in rows:
         done = have == total
         bar = "█" * round(8 * have / total) + "░" * (8 - round(8 * have / total))
         mark = "✅" if done else "▫️"
         paid = " 🏆" if done and series in claimed else ""
         lines.append(f"{mark} **{discord.utils.escape_markdown(names.get(series) or series)[:60]}** `{bar}` {have}/{total}{paid}")
-    if len(rows) > 15:
-        lines.append(f"…and {len(rows) - 15} more started")
-    embed.description = "\n".join(lines)
-    embed.set_footer(text=f"{complete} complete of {total_sets} sets · finishing one pays a wondercoin bonus once")
-    return embed
+    page_size = 15
+    page_count = (len(lines) + page_size - 1) // page_size
+    summary = f"{complete} complete of {total_sets} sets · finishing one pays a wondercoin bonus once"
+    pages = []
+    for page in range(page_count):
+        start = page * page_size
+        embed = discord.Embed(title=title, description="\n".join(lines[start : start + page_size]), color=EMBED_COLOR)
+        footer = f"Page {page + 1}/{page_count} · {summary}" if page_count > 1 else summary
+        embed.set_footer(text=footer)
+        pages.append(embed)
+    return pages
 
 
 def add_winter_checklist(embed: discord.Embed, cards: Sequence[Card], collection, today: str) -> None:

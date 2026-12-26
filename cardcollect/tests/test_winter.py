@@ -78,7 +78,7 @@ async def test_winter_cutoff_and_completion_through_trades(cog, monkeypatch):
 
     await set_state(cog, a, collection=ids[:-1])
     await set_state(cog, b, collection=ids[-1:])
-    checklist = await cog.sets_embed(guild, await cog._member_state(a), "Your")
+    (checklist,) = await cog.sets_pages(guild, await cog._member_state(a), "Your")
     winter_field = next(f for f in checklist.fields if f.name == "Winter 2026 checklist")
     assert "Retired" in winter_field.value
     assert all(card.name in winter_field.value for card in winter)

@@ -12,7 +12,7 @@ import pytest
 import cardcollect.cardcollect as cc_module
 from cardcollect import views
 from cardcollect.constants import PICK_BUTTON_PREFIX, SET_BONUS_BASE, SET_BONUS_PER_CARD, WISHLIST_MAX
-from cardcollect.models import MemberState
+from cardcollect.models import Card, MemberState
 from test_cardcollect_smoke import (
     AdminInteraction,
     FakeAttachment,
@@ -424,7 +424,7 @@ async def test_sets_need_three_cards_in_one_series(cog):
     cog.bot.register_channel(channel)
     await add_cards(cog, guild, admin, channel, ["One", "Two"], series="Tiny")
     state = MemberState()
-    embed = await cog.sets_embed(guild, state, "Your")
+    (embed,) = await cog.sets_pages(guild, state, "Your")
     assert "Tiny" not in (embed.description or "")
 
 
@@ -652,6 +652,49 @@ async def test_card_shows_the_gallery_and_the_tabs_switch_it(cog):
     assert view.pings is not None and view.remover is not None
     sets = await view.render("sets")
     assert sets["embed"] is not None and sets["file"] is None
+
+
+@pytest.mark.asyncio
+async def test_card_sets_can_page_through_every_started_set(cog, monkeypatch):
+    guild, _, member, _, channel = await request_setup(cog, 365)
+    pool = [
+        Card(series * 3 + offset, f"Card {offset}", f"Series {series:02}", "common", "")
+        for series in range(32)
+        for offset in range(3)
+    ]
+
+    async def pool_cards(_guild):
+        return pool
+
+    monkeypatch.setattr(cog, "_pool_cards", pool_cards)
+    collection = [series * 3 for series in range(31)] + [1, 2]
+    await cog._save_member_state_by_id(guild, member.id, MemberState(collection=collection))
+    ctx = FakeCtx(member, guild, channel)
+    await cog.card.callback(cog, ctx)
+    message = ctx.sent[-1]
+    view = message.view
+
+    async def press(label):
+        button = next(item for item in view.children if item.label == label)
+        interaction = AdminInteraction(member, guild, message=message)
+        await button.callback(interaction)
+        return interaction.original_edits[-1]["embed"]
+
+    first = await press("Sets")
+    assert len(first.description.splitlines()) == 15
+    assert "Series 00" in first.description and "Series 15" not in first.description
+    assert view.prev.disabled and not view.next.disabled
+    second = await press("Next ▶")
+    assert "Series 15" in second.description and "Series 29" in second.description
+    last = await press("Next ▶")
+    assert "Series 30" in last.description and "Series 31" not in last.description
+    assert "Page 3/3" in last.footer.text and "1 complete of 32 sets" in last.footer.text
+    assert view.next.disabled and not view.prev.disabled
+    assert (await press("◀ Prev")).description == second.description
+
+    await press("★ Wishlist")
+    assert view.prev is None and view.next is None
+    assert (await press("Sets")).description == first.description
 
 
 @pytest.mark.asyncio

@@ -63,8 +63,9 @@ def test_draw_results_embed_test_mode_is_marked_and_red():
 
 
 def test_sets_and_wishlist_embeds_render_empty_and_full_states():
-    assert embeds.sets_embed([], set(), "Your", 0).description
-    full = embeds.sets_embed([("Frieren", 3, 3), ("Fairy Tail", 1, 4)], {"Frieren"}, "Your", 2)
+    (empty,) = embeds.sets_pages([], set(), "Your", 0)
+    assert empty.description
+    (full,) = embeds.sets_pages([("Frieren", 3, 3), ("Fairy Tail", 1, 4)], {"Frieren"}, "Your", 2)
     assert "Frieren" in full.description and "Fairy Tail" in full.description
     assert embeds.wishlist_embed([], False).description
     cards = [Card(1, "Fern", "Frieren", "rare", "1.png")]
@@ -73,5 +74,5 @@ def test_sets_and_wishlist_embeds_render_empty_and_full_states():
 
 def test_sets_embed_shows_the_display_title_for_a_series_key():
     from cardcollect import embeds as e
-    embed = e.sets_embed([("Shingeki no Kyojin", 2, 3)], set(), "Your", 1, {"Shingeki no Kyojin": "Attack on Titan"})
+    (embed,) = e.sets_pages([("Shingeki no Kyojin", 2, 3)], set(), "Your", 1, {"Shingeki no Kyojin": "Attack on Titan"})
     assert "Attack on Titan" in embed.description and "Shingeki" not in embed.description

@@ -415,7 +415,7 @@ class CollectionView(_InvokerView):
     def _rebuild(self, wish_cards=(), pings_off=False):
         self.clear_items()
         self.prev = self.next = self.pings = self.remover = None
-        if self.mode == "collection" and len(self.pages) > 1:
+        if len(self.pages) > 1:
             self.prev = discord.ui.Button(label="◀ Prev", style=discord.ButtonStyle.secondary, disabled=self.page == 0)
             self.prev.callback = self._on_prev
             self.next = discord.ui.Button(
@@ -476,14 +476,18 @@ class CollectionView(_InvokerView):
         the items rebuilt to match."""
         if mode is not None:
             self.mode = mode
+            self.page = 0
         guild = self.target.guild
         state = await self.cog._member_state(self.target)
         whose = "Your" if self.own else f"{self.target.display_name}'s"
         payload = {"content": None, "embed": None, "file": None}
         wish_cards, pings_off = (), False
         if self.mode == "sets":
-            payload["embed"] = await self.cog.sets_embed(guild, state, whose)
+            self.pages = await self.cog.sets_pages(guild, state, whose)
+            self.page = min(self.page, len(self.pages) - 1)
+            payload["embed"] = self.pages[self.page]
         elif self.mode == "wishlist":
+            self.pages = []
             wish_cards = await self.cog.wishlist_cards(guild, state)
             pings_off = state.wish_pings_off
             payload["embed"] = await self.cog.wishlist_embed(guild, state)
@@ -535,9 +539,10 @@ class CollectionView(_InvokerView):
         files = [discord.File(payload["file"][0], filename=payload["file"][1])] if payload["file"] is not None else []
         return {"content": payload["content"], "embed": payload["embed"], "attachments": files}
 
-    async def _show(self, interaction: discord.Interaction, mode=None):
+    async def _show(self, interaction: discord.Interaction, mode=None, *, step=0):
         await interaction.response.defer()  # rendering can take longer than Discord's 3 seconds
         async with self._render_lock:  # the final edit always matches the final state
+            self.page = max(0, self.page + step)
             payload = await self.render(mode)
             await interaction.edit_original_response(view=self, **self.for_edit(payload))
 
@@ -545,19 +550,15 @@ class CollectionView(_InvokerView):
 
     def _tab_callback(self, mode: str):
         async def callback(interaction: discord.Interaction):
-            if mode == "collection":
-                self.page = 0
             await self._show(interaction, mode)
 
         return callback
 
     async def _on_prev(self, interaction: discord.Interaction):
-        self.page = max(0, self.page - 1)
-        await self._show(interaction)
+        await self._show(interaction, step=-1)
 
     async def _on_next(self, interaction: discord.Interaction):
-        self.page = min(len(self.pages) - 1, self.page + 1)
-        await self._show(interaction)
+        await self._show(interaction, step=1)
 
     async def _on_packs(self, interaction: discord.Interaction):
         await interaction.response.defer(ephemeral=True, thinking=True)
