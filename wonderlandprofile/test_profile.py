@@ -538,6 +538,9 @@ async def test_first_profile_offers_privacy_before_public_image():
         config=NS(member=lambda user: NS(profile=AsyncMock(return_value={}))),
         details=AsyncMock(), card=AsyncMock(), live=weakref.WeakSet(),
     )
+    async def payload(member, viewer):
+        return await WonderlandProfile.profile_payload(cog, member, viewer)
+    cog.profile_payload = payload
     await WonderlandProfile.wprofile.callback(cog, ctx)
     cog.card.assert_not_awaited()
     assert isinstance(ctx.send.call_args.kwargs["view"], views.PrivacyPreview)
@@ -595,3 +598,92 @@ def test_automatic_pins_choose_highest_earned_tier_in_each_line():
     data = {"_owned": ["Archivist", "Bubble Blaster", "Challenger", "Cotton Core", "Dream Chaser"]}
     assert e.showcase_pins({}, data) == ["Archivist", "Dream Chaser", "Challenger"]
     assert e.showcase_pins({"pins": ["Bubble Blaster"]}, data) == ["Bubble Blaster"]
+
+
+def test_earned_title_migrates_without_overwriting_custom_subtitles():
+    owned = ["Archivist", "Dream Chaser"]
+    data = {"_owned": owned, "_roles": {30: ("Night Chaser", "🦄")}}
+    style = e.title_style({"title": "Dream Chaser", "bio": "Hi"}, owned)
+    assert style == {"earned_title": "Dream Chaser", "bio": "Hi"}
+    assert e.equipped_title(style, data) == ("Dream Chaser", "Night Chaser", "🦄")
+    assert e.spoken_title(style, data) == "🦄 Night Chaser"
+    assert e.spoken_title({**style, "title_in_replies": False}, data) is None
+    assert e.equipped_title({"earned_title": "Grandmaster"}, data) is None
+    assert e.title_style({"title": "Cards forever"}, owned) == {"title": "Cards forever"}
+
+
+@pytest.mark.asyncio
+async def test_title_picker_includes_earned_titles_beyond_the_first_page():
+    import weakref
+    from unittest.mock import AsyncMock
+    from . import views
+
+    member = NS(id=1)
+    data = {"_owned": sorted(e.RULES)}
+    studio = views.Studio(NS(live=weakref.WeakSet()), member, {}, data)
+    studio.tab = "Rewards"
+    studio.build()
+    interaction = NS(response=NS(edit_message=AsyncMock()))
+    await studio.click(interaction, "More titles")
+    selector = next(item for item in studio.children if str(getattr(item, "placeholder", "")).startswith("Equip title"))
+    assert selector.options[0].label == "No title"
+    assert any(option.label.endswith(data["_owned"][24]) for option in selector.options)
+
+
+def test_custom_art_stops_at_the_outer_frame():
+    raw = r.pack(Image.new("RGB", (1000, 390), "#f3feff"))
+    card = r.draw({"background": "upload", "border": "#ffffff"},
+                  {"Badges": 0}, "evac", "Sep 2015", None, raw, [])
+    with Image.open(BytesIO(card)) as image:
+        assert image.getpixel((700, 0)) == image.getpixel((700, 8))
+        assert image.getpixel((700, 9)) == (255, 255, 255)
+        assert image.getpixel((700, 20)) != image.getpixel((700, 0))
+    minimal = r.draw({"background": "upload", "layout": "Minimal"},
+                     {"Badges": 0}, "evac", "Sep 2015", None, raw, [])
+    with Image.open(BytesIO(minimal)) as image:
+        assert image.getpixel((700, 0)) != (255, 255, 255)
+
+
+@pytest.mark.asyncio
+async def test_paste_in_chat_accepts_only_the_editors_attachment():
+    import weakref
+    from unittest.mock import AsyncMock
+    from . import views
+
+    member, channel, guild = NS(id=1), NS(id=2), NS(id=3)
+    attachment = NS()
+    message = NS(author=member, channel=channel, attachments=[attachment])
+
+    async def wait_for(event, *, check, timeout):
+        assert event == "message" and timeout == 90
+        assert not check(NS(author=NS(id=5), channel=channel, attachments=[attachment]))
+        assert not check(NS(author=member, channel=NS(id=5), attachments=[attachment]))
+        assert not check(NS(author=member, channel=channel, attachments=[]))
+        assert check(message)
+        return message
+
+    cog = NS(live=weakref.WeakSet(), chat_uploads=set(), bot=NS(wait_for=wait_for),
+             config=NS(guild=lambda guild: NS(uploads=AsyncMock(return_value=True))))
+    studio = views.Studio(cog, member, {}, {"_owned": []})
+    studio.change = AsyncMock()
+    interaction = NS(guild=guild, user=member, channel_id=2,
+                     response=NS(defer=AsyncMock()), followup=NS(send=AsyncMock()))
+    await studio.paste_background(interaction)
+    studio.change.assert_awaited_once_with(interaction, "Upload", attachment=attachment, acknowledged=True)
+    assert not cog.chat_uploads
+    assert interaction.followup.send.call_args.kwargs["ephemeral"]
+
+
+@pytest.mark.asyncio
+async def test_slash_trial_replies_privately_with_the_shared_profile():
+    from unittest.mock import AsyncMock
+    from .wonderlandprofile import WonderlandProfile
+
+    member = NS(id=1)
+    user = NS(id=2)
+    interaction = NS(user=user, response=NS(defer=AsyncMock()), followup=NS(send=AsyncMock()))
+    cog = NS(profile_payload=AsyncMock(return_value={"content": "A profile"}))
+    await WonderlandProfile.wprofile_slash.callback(cog, interaction, member)
+    cog.profile_payload.assert_awaited_once_with(member, user)
+    interaction.response.defer.assert_awaited_once_with(ephemeral=True, thinking=True)
+    interaction.followup.send.assert_awaited_once_with(content="A profile", ephemeral=True)

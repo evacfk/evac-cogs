@@ -133,7 +133,14 @@ def draw(style,data,display,joined,avatar,custom,pins,featured=None, *, preview=
         txt(ax+size//2,hero//2,display[:1],75,100)
     start=55 if right else ax+size+38
     mid=hero//2
-    txt(start,mid-79,"W O N D E R L A N D",22,460,accent,"Bold","lm")
+    title = e.equipped_title(s, data)
+    if title:
+        key, title_name, emoji = title
+        icon = badge_art(key, emoji, data.get("_title_art")).resize((31, 31), Image.Resampling.LANCZOS)
+        base.paste(icon, (start, mid-94), icon)
+        txt(start+40, mid-79, title_name, 25, w-size-190, s["titlecolor"], "Bold", "lm")
+    else:
+        txt(start,mid-79,"W O N D E R L A N D",22,460,accent,"Bold","lm")
     txt(start,mid-23,display,62,w-size-160,s["name"],s.get("font","Royal"),"lm")
     txt(start,mid+37,s.get("title") or "Member since "+joined,32,655,s["titlecolor"],s.get("titlefont","Bold"),"lm")
     txt(start,mid+81,s.get("bio") or ("Joined "+joined if s.get("title") else ""),25,670,s["labels"],"Book","lm")
@@ -183,8 +190,13 @@ def draw(style,data,display,joined,avatar,custom,pins,featured=None, *, preview=
             txt(cx,h-48,label,28,325,accent)
     if not entries:
         txt(w//2,h-60,"WONDERLAND    /    "+joined,26,800,accent)
-    if layout!="Minimal":
-        d.rectangle((9,9,w-10,h-10),outline=s["border"],width=4)
+    if layout != "Minimal":
+        inset = 9
+        # Paint the margin behind the frame so full-bleed artwork cannot peek out.
+        for gutter in ((0, 0, w-1, inset-1), (0, h-inset, w-1, h-1),
+                       (0, inset, inset-1, h-inset-1), (w-inset, inset, w-1, h-inset-1)):
+            d.rectangle(gutter, fill=dark)
+        d.rectangle((inset, inset, w-1-inset, h-1-inset), outline=s["border"], width=4)
         for x in (24,w-24):
             for y in (24,h-24):
                 d.regular_polygon((x,y,13),4,rotation=45,fill=s["border"])
@@ -309,7 +321,7 @@ def showcase_sheet(cards):
     return pack(image)
 
 
-def _levelup_canvas(style, name, level, rank, avatar, custom, roles=None, emoji_art=None):
+def _levelup_canvas(style, name, level, rank, avatar, custom, roles=None, emoji_art=None, title=None):
     width, height = 1080, 390
     av = decode(avatar)
     look = e.resolve(av, style)
@@ -352,7 +364,13 @@ def _levelup_canvas(style, name, level, rank, avatar, custom, roles=None, emoji_
                   stroke_width=1, stroke_fill="#080f20")
 
     rank_line, badge = e.banner_lines(level, rank, roles)
-    label(66, "W O N D E R L A N D", 24, "#f3f6ff")
+    if title:
+        key, title_name, title_emoji, art = title
+        icon = badge_art(key, title_emoji, art).resize((34, 34), Image.Resampling.LANCZOS)
+        canvas.paste(icon, (292, 49), icon)
+        label(66, title_name, 25, "#f3f6ff", x=336, max_width=689)
+    else:
+        label(66, "W O N D E R L A N D", 24, "#f3f6ff")
     label(119, name.replace("\n", " ")[:40], 46, "#ffffff", "Royal")
     label(192, f"Reached Level {level:,}", 64, "#ffffff", "Royal")
     if rank_line:
@@ -446,8 +464,9 @@ def _animate_levelup(canvas, accent, level, roles):
     return buffer.getvalue()
 
 
-def levelup_attachment(style, name, level, rank, avatar, custom, roles=None, emoji_art=None, *, gif_limit=_GIF_BUDGET):
-    canvas, accent = _levelup_canvas(style, name, level, rank, avatar, custom, roles, emoji_art)
+def levelup_attachment(style, name, level, rank, avatar, custom, roles=None, emoji_art=None, *,
+                       gif_limit=_GIF_BUDGET, title=None):
+    canvas, accent = _levelup_canvas(style, name, level, rank, avatar, custom, roles, emoji_art, title)
     try:
         animation = _animate_levelup(canvas, accent, level, roles)
     except (OSError, ValueError):

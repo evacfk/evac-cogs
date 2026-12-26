@@ -310,6 +310,44 @@ def role_badge_style(style, owned):
     return updated
 
 
+TITLE_ICONS = {
+    "Pieces": "🧩", "Puzzle wins": "🧩", "Trades": "🧩", "First guesses": "🔎",
+    "Unique cards": "🃏", "Sets": "🃏", "Prismatic": "💎", "Duel wins": "⚔️",
+    "Quest sets": "📜", "Quest best": "📜", "Pet best": "🐾", "Stars": "⭐",
+    "Arena wins": "🏆", "Predictions": "🔮", "Minigame wins": "🎮", "Bumps": "📣",
+    "Messages": "💬", "Voice hours": "🎙️", "Prestige": "👑", "Days here": "⌛", "Badges": "🏅",
+}
+
+
+def title_style(style, owned):
+    """Move legacy equipped achievement titles from the old subtitle field."""
+    updated = role_badge_style(style, owned)
+    if "earned_title" not in updated and updated.get("title") in owned:
+        updated["earned_title"] = updated.pop("title")
+    return updated
+
+
+def equipped_title(style, data):
+    owned = data.get("_owned", ())
+    key = title_style(style, owned).get("earned_title")
+    if key not in owned:
+        return None
+    rules = achievement_rules(data, owned)
+    rule = rules.get(key)
+    if rule is None:
+        return None
+    name, emoji = badge_identity(key, data)
+    return key, name, emoji or TITLE_ICONS.get(rule.metric, "🏅")
+
+
+def spoken_title(style, data):
+    title = equipped_title(style, data) if style.get("title_in_replies", True) else None
+    if title:
+        _, name, emoji = title
+        return f"{emoji} {name}"
+    return None
+
+
 CARD_FINISHES = {1: "Holo", 2: "Prismatic"}
 
 

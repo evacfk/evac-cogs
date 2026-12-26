@@ -7,12 +7,13 @@ from io import BytesIO
 from pathlib import Path
 
 import discord
+from discord import app_commands
 from redbot.core import Config,commands
 from redbot.core.data_manager import cog_data_path
 from . import engine, media, providers, renderer, views
 
 log=logging.getLogger("red.wonderlandprofile")
-COG_VERSION="1.6.2"
+COG_VERSION="1.7.0"
 
 
 class WonderlandProfile(commands.Cog):
@@ -26,6 +27,7 @@ class WonderlandProfile(commands.Cog):
         self.locks=weakref.WeakValueDictionary()
         self.workers=asyncio.Semaphore(3)
         self.role_emoji_cache = {}
+        self.chat_uploads = set()
 
     async def cog_load(self):
         self.bot.add_dynamic_items(views.OpenProfile)
@@ -122,7 +124,7 @@ class WonderlandProfile(commands.Cog):
     async def card(self,m,style,data,images, *, preview=False, art_cache=None):
         async with self.workers:
             settings=await self.config.guild(m.guild).all()
-            style = engine.role_badge_style(style, data["_owned"])
+            style = engine.title_style(style, data["_owned"])
             if not settings["custom_text"]:
                 for key in ("title","bio"):
                     style.pop(key,None)
@@ -131,8 +133,9 @@ class WonderlandProfile(commands.Cog):
             data = dict(data, _emoji_art=dict(zip(pins, await asyncio.gather(*(
                 self.role_emoji_art(engine.badge_identity(key, data)[1]) for key in pins
             )), strict=True)))
-            if style.get("title") in data["_owned"]:
-                style["title"] = engine.badge_identity(style["title"], data)[0]
+            title = engine.equipped_title(style, data)
+            if title:
+                data["_title_art"] = await self.role_emoji_art(title[2])
             if engine.FRAMES.get(style.get("frame")) not in data["_owned"]:
                 style.pop("frame",None)
             name=m.name if style.get("username") else m.display_name
@@ -176,27 +179,38 @@ class WonderlandProfile(commands.Cog):
         data["Badges"] = len(owned)
         return data
 
-    @commands.group(name="wprofile",invoke_without_command=True)
+    async def profile_payload(self, member, viewer):
+        state = await self.config.member(member).profile()
+        if member.id == viewer.id and not state:
+            return {"content": "Review who can see your stats before posting your first card.",
+                    "view": views.PrivacyPreview(self, member.id)}
+        data = await self.details(member, state, archive=member.id == viewer.id)
+        view = views.Public(self, member.id)
+        try:
+            file = await self.card(member, state.get("style", {}),
+                                   engine.visible(data, views.hidden_sections(state)), {})
+        except (OSError, ValueError, discord.HTTPException):
+            log.exception("Couldn't display the full card")
+            name = discord.utils.escape_markdown(member.display_name)
+            return {"content": f"{name} | {data['Badges']} badges. Open Games for stats.",
+                    "view": view, "allowed_mentions": discord.AllowedMentions.none()}
+        return {"file": file, "view": view}
+
+    @commands.group(name="wprofile", invoke_without_command=True)
     @commands.guild_only()
-    @commands.cooldown(1,5,commands.BucketType.user)
-    async def wprofile(self,ctx,*,member:discord.Member=None):
+    @commands.cooldown(1, 5, commands.BucketType.user)
+    async def wprofile(self, ctx, *, member: discord.Member = None):
         """Show your Wonderland profile or another member's card."""
-        m=member or ctx.author
         async with ctx.typing():
-            state=await self.config.member(m).profile()
-            if m.id == ctx.author.id and not state:
-                await ctx.send("Review who can see your stats before posting your first card.",
-                               view=views.PrivacyPreview(self, m.id))
-                return
-            data = await self.details(m, state, archive=m.id == ctx.author.id)
-            view=views.Public(self,m.id)
-            try:
-                file=await self.card(m,state.get("style",{}),engine.visible(data,views.hidden_sections(state)),{})
-                await ctx.send(file=file,view=view)
-            except Exception:
-                log.exception("Couldn't display the full card")
-                await ctx.send(f"{discord.utils.escape_markdown(m.display_name)} | {data['Badges']} badges. Open Games for stats.",
-                               view=view,allowed_mentions=discord.AllowedMentions.none())
+            await ctx.send(**await self.profile_payload(member or ctx.author, ctx.author))
+
+    @app_commands.command(name="wprofile", description="Open a private Wonderland profile card.")
+    @app_commands.guild_only()
+    @app_commands.checks.cooldown(1, 5, key=lambda interaction: (interaction.guild_id, interaction.user.id))
+    async def wprofile_slash(self, interaction: discord.Interaction, member: discord.Member | None = None):
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        await interaction.followup.send(**await self.profile_payload(member or interaction.user, interaction.user),
+                                        ephemeral=True)
 
     @wprofile.command(name="settings")
     @commands.admin_or_permissions(manage_guild=True)
@@ -205,6 +219,19 @@ class WonderlandProfile(commands.Cog):
         state = await self.config.guild(ctx.guild).all()
         controls = {key: state[key] for key in ("uploads", "custom_text")}
         await ctx.send("Wonderland Profile settings", view=views.Admin(self, ctx.author.id, controls))
+
+    async def member_title_data(self, member, state, roles):
+        saved = await self.config.member(member).achievements()
+        data = {"_roles": roles}
+        data["_owned"] = engine.earned(data, set(saved) | set(state.get("earned", [])))
+        return data
+
+    async def get_member_title(self, member):
+        """Return an opted-in title for another Hana cog's personal reply."""
+        state = await self.config.member(member).profile()
+        roles = providers.level_roles(self.bot.get_cog("LevelUp"), member)
+        data = await self.member_title_data(member, state, roles)
+        return engine.spoken_title(state.get("style", {}), data)
 
     async def levelup_banner(self, member, level, *, preview=False):
         state = await self.config.member(member).profile()
@@ -218,8 +245,11 @@ class WonderlandProfile(commands.Cog):
 
         name = member.name if style.get("username") else member.display_name
         roles = providers.level_roles(self.bot.get_cog("LevelUp"), member)
+        title_data = await self.member_title_data(member, state, roles)
+        spoken = engine.spoken_title(style, title_data)
+        title = engine.equipped_title(style, title_data) if spoken else None
         rank_line, badge = engine.banner_lines(level, rank, roles)
-        description = f"{name} reached Level {level:,}"
+        description = f"{spoken} {name} reached Level {level:,}" if spoken else f"{name} reached Level {level:,}"
         if rank_line:
             description += f" · {rank_line}"
         if badge:
@@ -233,9 +263,11 @@ class WonderlandProfile(commands.Cog):
                 uploads = await self.config.guild(member.guild).uploads()
                 avatar, art = await self.appearance_art(member, style, {}, uploads)
                 emoji_art = await self.role_emoji_art(emoji) if badge else None
+                title_art = await self.role_emoji_art(title[2]) if title else None
                 raw, extension = await asyncio.to_thread(
                     renderer.levelup_attachment, style, name, level, rank, avatar, art,
-                    roles, emoji_art, gif_limit=getattr(member.guild, "filesize_limit", 8_000_000)
+                    roles, emoji_art, gif_limit=getattr(member.guild, "filesize_limit", 8_000_000),
+                    title=(*title, title_art) if title else None,
                 )
             except (OSError, ValueError, discord.HTTPException):
                 log.warning("Could not render a Wonderland level-up banner", exc_info=True)

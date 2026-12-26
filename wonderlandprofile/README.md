@@ -6,7 +6,7 @@ Open `.wprofile` or `.wprofile @member`. The original LevelUp profile stays avai
 
 - **Customize > Background** follows your avatar by default. The renderer samples its visible colors, selects one of 40 landscape scenes and coordinates the outline, accent, title and progress bar. Transparent avatars fall back to Moon Palace. The server avatar takes priority. Change to the global avatar under Identity.
 - Pick a scene to lock just the background, or use Auto to follow your avatar again. Colors > Avatar colors clears color overrides. Layout > Reset starts a fresh draft.
-- Browse both galleries under Adjust. Upload a picture you have permission to use, paste a direct public HTTPS image URL, or choose your Discord banner. Uploads are limited to 5 MB and 12 megapixels. Images are rendered as stills. The editor saves a local image copy only on Save.
+- Browse both galleries under Adjust. Upload a picture you have permission to use, paste a direct public HTTPS image URL, or choose your Discord banner. **Paste in chat** accepts the next attachment you send in the same channel within 90 seconds. The channel can see that message. **Upload** keeps the upload private. Both load an unsaved draft. Uploads are limited to 5 MB and 12 megapixels. Images are rendered as stills. The editor saves a local image copy only on Save.
 - Layout > Import LevelUp previews the closest layout and compatible colors, font and background. Inspect before saving. No changes go back to LevelUp. Font samples use the bundled DejaVu fonts and readable installed LevelUp fonts.
 - The default highlights are Messages, Voice hours, Badges earned, and Wondercoins. Pick up to four to customize them. Showcase describes the unlock requirement for each badge, marks pinned badges, and pins up to three. Badge guide opens the Achievements tab, which explains how to earn badges and highlights up to three close milestones across different stats. Rewards lists the ten frames and requirements. Collections shows your CardCollect showcase artwork, rarity, and any Holo or Prismatic finish. The featured card on the Collector layout shows the same details. Pick one under Featured card to put it on the Collector layout. Cards must still be owned and in your showcase.
 - Looks has five presets and five previous appearances. Save commits the draft, slots and earned badges together. Cancel discards changes. Undo and Redo affect appearance edits only.
@@ -36,3 +36,15 @@ Your first `.wprofile` opens a private privacy review before you can post your c
 Level badge names and emoji follow the guild's mapped LevelUp roles. Configured roles are used when available and the bundled Wonderland ladder serves as the fallback. A rename keeps the same milestone and pinned badge. On new banners, **Open profile** opens a private card and respects the member's visibility choices.
 
 CardCollect, Puzzle, Duel, MinigameHub, DailyQuests, WonderPet, HungerGames, Verdict and BumpReward now send saved member progress to the profile. Pending changes are not badge evidence. LevelUp activity milestones such as voice time and stars still reconcile when the member opens their profile.
+
+## Achievement titles
+
+In **Customize > Rewards**, select any earned title. Use **More titles** to browse all pages or pick **No title** to restore the Wonderland heading. An equipped title appears with its badge above the display name. It also appears in level-up banners and profile save replies. Choose **Card only** to keep it off those replies. Custom subtitles and bios can still be edited separately in Identity. Other Hana cogs can opt in through the asynchronous `get_member_title(member)` lookup.
+
+## Preparing the profile command switch
+
+Enable and sync the trial slash command with `.slash enable wprofile` and `.slash sync`. Test `/wprofile` on your own card and on a member who hides their balance. It replies privately and follows the same first-use privacy flow as `.wprofile`.
+
+The existing Wondercasino Profile button can switch in place using its direct reply mode. Run `.gamblehub addgame profile 👤 direct wprofile Profile` when ready, then tap the button as a regular member. Roll it back with `.gamblehub addgame profile 👤 direct profile Profile`.
+
+The existing LevelUp `.profile` and `/profile` commands hold their current names. Before assigning those names to Wonderland Profile, choose a working legacy entry point, verify both prefix and app-command registration after a reload, and test reversing the route. LevelUp remains the source for XP, levels and roles.

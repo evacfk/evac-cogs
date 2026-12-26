@@ -169,7 +169,7 @@ class Public(Panel):
             state=await self.cog.config.member(m).profile()
             editor=Studio(self.cog,m,state,await self.cog.details(m,state,archive=True))
             editor.undo.append(editor.style)
-            editor.style={**{k:v for k,v in editor.style.items() if k in ("bio","title","pins","signature","slots","frame")},**source}
+            editor.style={**{k:v for k,v in editor.style.items() if k in ("bio","title","earned_title","title_in_replies","pins","signature","slots","frame")},**source}
             editor.notice="Shared theme on your own profile. Save to apply or Cancel to discard."
             return await editor.refresh(i)
         if label=="Customize":
@@ -387,8 +387,9 @@ class Studio(Panel):
         self.member=m
         self.original=state
         self.data=data
-        self.style = e.role_badge_style(state.get("style", {}), data["_owned"])
+        self.style = e.title_style(state.get("style", {}), data["_owned"])
         self.badge_page = 0
+        self.title_page = 0
         self.hidden = list(hidden_sections(state))
         self.sharing=state.get("sharing",False)
         self.presets=deepcopy(state.get("presets",{}))
@@ -467,9 +468,20 @@ class Studio(Panel):
             choices("frame","Unlocked frames",["Default"]+[k for k,v in e.FRAMES.items() if v in self.data["_owned"]])
             async def equip_title(interaction, key):
                 await self.change(interaction, "earnedtitle", key)
-            self.select("Equip achievement title", self.data["_owned"][:25], equip_title, 2,
-                        display=lambda name: e.badge_identity(name, self.data)[0])
-            buttons(["Requirements"],3)
+            owned = self.data["_owned"]
+            start = self.title_page * 24
+            def title_label(key):
+                title = e.equipped_title({"earned_title": key}, self.data)
+                return f"{title[2]} {title[1]}" if title else "No title"
+
+            self.select(f"Equip title · Page {self.title_page + 1}", [None, *owned[start:start + 24]],
+                        equip_title, 2, display=title_label)
+            labels = ["Requirements"]
+            if len(owned) > 24:
+                labels.append("More titles")
+            if self.style.get("earned_title"):
+                labels.append("Card only" if self.style.get("title_in_replies", True) else "Use title in replies")
+            buttons(labels, 3)
         elif self.tab=="Privacy":
             buttons([("Show " if k in self.hidden else "Hide ")+k for k in ("Bank","Casino","Duel","LevelUp")],1)
             buttons(["Stop sharing" if self.sharing else "Share theme"],2)
@@ -481,6 +493,8 @@ class Studio(Panel):
         self.button("Save",self.click,4,discord.ButtonStyle.success)
         if self.tab == "Showcase":
             self.button("Badge guide", self.click, 4, emoji="🏅")
+        elif self.tab == "Background":
+            self.button("Paste in chat", self.click, 4)
 
     async def refresh(self,i):
         self.build()
@@ -513,7 +527,42 @@ class Studio(Panel):
             self.build()
             await i.response.edit_message(view=self)
 
+    async def paste_background(self, interaction):
+        if await self.editor_busy(interaction):
+            return
+        if not await self.cog.config.guild(interaction.guild).uploads():
+            raise ValueError("Custom uploads are disabled.")
+        key = (interaction.user.id, interaction.channel_id)
+        if key in self.cog.chat_uploads:
+            raise ValueError("I'm already waiting for your image in this channel.")
+        self.cog.chat_uploads.add(key)
+
+        def check(message):
+            return (message.author.id == key[0] and message.channel.id == key[1]
+                    and bool(message.attachments))
+
+        waiter = None
+        try:
+            await interaction.response.defer()
+            waiter = asyncio.ensure_future(self.cog.bot.wait_for("message", check=check, timeout=90))
+            await interaction.followup.send(
+                "Paste an image into this channel and send it within 90 seconds. "
+                "Anyone with channel access can see that message. I’ll load the first attachment "
+                "into your private draft. Use Upload if you want to keep the image private.",
+                ephemeral=True,
+            )
+            message = await waiter
+            await self.change(interaction, "Upload", attachment=message.attachments[0], acknowledged=True)
+        except TimeoutError:
+            await interaction.followup.send("No image received. Try Paste in chat again.", ephemeral=True)
+        finally:
+            if waiter is not None:
+                waiter.cancel()
+            self.cog.chat_uploads.discard(key)
+
     async def click(self,i,label):
+        if label == "Paste in chat":
+            return await self.paste_background(i)
         if label == "Badge guide":
             await i.response.defer(ephemeral=True, thinking=True)
             browser = Browser(self.cog, self.owner, self.member, self.data, self.style, "Achievements")
@@ -523,6 +572,14 @@ class Studio(Panel):
             return await i.response.send_message("Add a card to your CardCollect showcase, then reopen Customize.", ephemeral=True)
         if label=="Requirements":
             return await i.response.send_message("\n".join(f"**{k}**  /  {v}" for k,v in e.FRAMES.items()),ephemeral=True)
+        if label == "More titles":
+            if await self.editor_busy(i):
+                return
+            async with self.lock:
+                pages = max(1, (len(self.data["_owned"]) + 23) // 24)
+                self.title_page = (self.title_page + 1) % pages
+                self.build()
+                return await i.response.edit_message(view=self)
         if label == "More badges":
             if await self.editor_busy(i):
                 return
@@ -550,14 +607,16 @@ class Studio(Panel):
             return await i.response.send_modal(Form(self,label))
         await self.change(i,label)
 
-    async def change(self,i,key,val=None,attachment=None):
-        if await self.editor_busy(i):
+    async def change(self,i,key,val=None,attachment=None, *, acknowledged=False):
+        if not acknowledged and await self.editor_busy(i):
             return
         async with self.lock:
             if self.is_finished():
-                await i.response.send_message("This editor is closed. Reopen Customize.", ephemeral=True)
+                send = i.followup.send if acknowledged else i.response.send_message
+                await send("This editor is closed. Reopen Customize.", ephemeral=True)
                 return
-            await i.response.defer()
+            if not acknowledged:
+                await i.response.defer()
             self.notice=""
             s=self.style.copy()
             if key in ("Save","Cancel"):
@@ -566,7 +625,14 @@ class Studio(Panel):
                            "history":([self.original.get("style",{})]+self.original.get("history",[]))[:5]}
                     await self.cog.save(self.member,self.original,state,self.images)
                 self.stop()
-                return await i.edit_original_response(content="Saved. Run .wprofile for your new card." if key=="Save" else "Draft discarded.",view=None,attachments=[])
+                greeting = e.spoken_title(s, self.data) if key == "Save" else None
+                if key == "Save":
+                    text = f"Saved, {discord.utils.escape_markdown(greeting)}." if greeting else "Saved."
+                    text += " Run .wprofile for your new card."
+                else:
+                    text = "Draft discarded."
+                return await i.edit_original_response(content=text, view=None, attachments=[],
+                                                      allowed_mentions=discord.AllowedMentions.none())
             if key in ("Undo","Redo"):
                 a,b=(self.undo,self.redo) if key=="Undo" else (self.redo,self.undo)
                 if a:
@@ -616,8 +682,13 @@ class Studio(Panel):
             elif key in ("Keep original tiers", "Use highest tiers"):
                 s["highest_pins"] = key == "Use highest tiers"
                 self.notice = "Pins from the same achievement line can share one slot."
-            elif key=="earnedtitle":
-                s["title"] = val
+            elif key in ("Card only", "Use title in replies"):
+                s["title_in_replies"] = key == "Use title in replies"
+            elif key == "earnedtitle":
+                if val is not None and val not in self.data["_owned"]:
+                    raise ValueError("Choose a title you've already earned.")
+                s["earned_title"] = val
+                self.notice = "Your title appears above your name. Save to equip it."
             elif key=="scene":
                 s["background"]=e.SCENES.index(val)
             elif key in ("Banner","Random"):
@@ -648,9 +719,9 @@ class Studio(Panel):
                 self.presets[val]=s.copy()
                 self.notice=f"Slot {val} updated in draft. Press Save to keep it."
             elif key=="load":
-                s = e.role_badge_style(self.presets[val], self.data["_owned"])
+                s = e.title_style(self.presets[val], self.data["_owned"])
             elif key=="history":
-                s = e.role_badge_style(self.original["history"][int(val)-1], self.data["_owned"])
+                s = e.title_style(self.original["history"][int(val)-1], self.data["_owned"])
             else:
                 s[key]=val
             if raw:
