@@ -21,7 +21,7 @@ Use it to answer "does a cog already cover this?" and "what depends on this cog?
 - **lumi** 1.4.1: Lumi in voice for Wonderland.
 - **lurker** 2.7.0: Auto-hide inactive members behind a Lurker role.
 - **minigamehub** 1.8.0: Unified, config-driven minigame spawner (pet/mathdrop/hunt/lootdrop).
-- **puzzle** 2.2.0: Image-reveal puzzle game with an auto-rotating image pool.
+- **puzzle** 2.2.1: Image-reveal puzzle game with an auto-rotating image pool.
 - **redditfeed** source-v10: Config-driven subreddit-to-channel image feed (Arctic Shift-backed, swappable source).
 - **rejoinwatch** 1.1.0: Tracks voluntary leaves; warns rejoiners and flags repeat leavers to mods with a ban button.
 - **secrethunt** 1.16.0: Retired Secret Hunt: a one-time command that unpins everything the hunt pinned.
@@ -149,7 +149,7 @@ Needs: no extra pip packages · Config scopes: guild, member
 Data: This cog stores per-user game statistics (wins, streaks, daily payout totals) and per-guild configuration.
 
 ### puzzle
-v2.2.0 · Puzzle · 3021 lines · 44 tests
+v2.2.1 · Puzzle · 3021 lines · 45 tests
 Commands:
 - `.puzzle`: addimage, delimage, gallery, images, leaderboard, migratepool, mypieces, next, retire, settings, skip, start, status, stop, testrun, teststop, unretire, version
 Links: called by wonderland, wonderlandprofile

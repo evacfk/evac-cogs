@@ -130,9 +130,10 @@ Everything is under `[p]puzzle`. "Admin" means admin or Manage Server.
 Press Claim on a drop to collect it; you get private feedback. The drop itself
 lists everyone who claimed it, split into New piece and Duplicate. The list
 updates about two seconds after a claim and stays once the drop closes. More
-opens Guess, Reveal, Catch up, Standings, Season and Submit image. My Puzzle shows your own pieces,
-daily challenge and bests. Reveal shows every piece posted. Use Alerts to opt
-into private messages for new puzzles, special drops or positions you lack.
+opens Guess, Catch up, Standings, Season and Submit image. My Puzzle shows the
+pieces you've collected (or the team's pieces in a community round), your daily
+challenge and bests. The full image is posted when the puzzle is solved.
+Use Alerts to opt into private messages for new puzzles, special drops or positions you lack.
 Use status to reopen the board between drops.
 
 Positions appear in shuffled cycles with no consecutive repeats. The base

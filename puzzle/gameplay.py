@@ -232,6 +232,8 @@ class Gameplay:
             return await self.show_season(i)
         if action == "More":
             return await reply(i, "More puzzle options", view=more(self))
+        if action == "Reveal":
+            return await reply(i, "Use My Puzzle to see your progress. The full image is posted when the puzzle is solved.")
         a = await self._get_active(i.guild)
         if not a:
             raise ValueError("No active puzzle.")
@@ -249,23 +251,20 @@ class Gameplay:
             return await self.trading(i, a)
         if action == "Standings":
             return await reply(i, "Current round", embed=await self._render_status_embed(i.guild, a))
-        if action in ("My Puzzle", "Reveal"):
+        if action == "My Puzzle":
             await i.response.defer(ephemeral=True, thinking=True)
             inv = a["inventories"].get(uid, [])
             owned = set(a.get("team", [])) if a.get("coop") else set(inv)
-            if action == "Reveal":
-                owned = e.revealed(a)
             buf = await asyncio.to_thread(self._build_progress_image, self._image_dir(i.guild.id, a["image_id"]),
                                           a["img_w"], a["img_h"], a["piece_rows"], owned)
             info = f"#{a['image_id']} | {len(owned)}/{e.total(a)}"
-            if action == "My Puzzle":
-                stats = await self.get_puzzle_profile(i.user)
-                now = time.time()
-                task = "Complete" if stats.get("last_task") == e.day(now) else e.daily_task(a, now, uid)
-                info += f"\nDaily challenge (+2 season points): {task}"
-                info += "\nBadges: " + (", ".join(stats["badges"]) or "No badges yet")
-                info += (f"\nBest: {stats.get('best_percent',0)}% | Best streak: {stats.get('best_streak',0)} rounds"
-                         f" | Fastest: {self._fmt_duration(stats['fastest']) if 'fastest' in stats else 'unranked'}")
+            stats = await self.get_puzzle_profile(i.user)
+            now = time.time()
+            task = "Complete" if stats.get("last_task") == e.day(now) else e.daily_task(a, now, uid)
+            info += f"\nDaily challenge (+2 season points): {task}"
+            info += "\nBadges: " + (", ".join(stats["badges"]) or "No badges yet")
+            info += (f"\nBest: {stats.get('best_percent',0)}% | Best streak: {stats.get('best_streak',0)} rounds"
+                     f" | Fastest: {self._fmt_duration(stats['fastest']) if 'fastest' in stats else 'unranked'}")
             return await reply(i, info, **({"file": discord.File(buf, filename="progress.png")} if buf else {}))
         if action == "Claim" and a["open_messages"].get(mid, {}).get("kind") == "Golden":
             async def choose(j, number):

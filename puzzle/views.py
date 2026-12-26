@@ -76,7 +76,6 @@ FRONT = {
 }
 MORE = {
     "Guess": ("Guess the image", "\N{LEFT-POINTING MAGNIFYING GLASS}", "primary", 0),
-    "Reveal": ("Reveal so far", "\N{EYES}", "secondary", 0),
     "Catch up": ("Catch up", "\N{RUNNER}", "secondary", 0),
     "Standings": ("Standings", "\N{BAR CHART}", "secondary", 1),
     "Season": ("Season", "\N{TROPHY}", "secondary", 1),
@@ -101,6 +100,8 @@ def board(cog, closed=False, spare=True, registry=True):
         if not (closed and action == "Claim"):
             _put(view, cog, action, spec)
     if registry:
+        # Old drop messages still have this button ID.
+        view.add("Reveal", cog.board_action, "Reveal", key="puzzle2:Reveal", row=2)
         for action, spec in MORE.items():
             _put(view, cog, action, spec, spec[3] + 2)
     return view

@@ -38,8 +38,21 @@ async def test_closed_drop_swaps_claim_for_spare():
 
 async def test_every_action_is_reachable():
     c = cog()
-    assert set(views.FRONT) | set(views.MORE) >= {k[8:] for k in OLD_KEYS} - {"spare"}
+    assert set(views.FRONT) | set(views.MORE) >= {k[8:] for k in OLD_KEYS} - {"Reveal", "spare"}
     assert len(views.more(c).children) == len(views.MORE)
+
+
+async def test_reveal_is_unavailable_during_an_active_round():
+    assert "Reveal so far" not in [button.label for button in views.more(cog()).children]
+    game = object.__new__(Gameplay)
+    game._get_active = AsyncMock()
+    interaction = Obj(guild=1, user=Obj(id=1, bot=False),
+                      response=Obj(is_done=lambda: False, send_message=AsyncMock()))
+    await game.board_action(interaction, "Reveal")
+    game._get_active.assert_not_awaited()
+    response = interaction.response.send_message.call_args
+    assert "My Puzzle" in response.args[0]
+    assert response.kwargs["ephemeral"] is True
 
 
 async def test_alert_toggle_repaints_the_menu_in_green():
