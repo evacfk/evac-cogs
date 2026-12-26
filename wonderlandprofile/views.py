@@ -404,10 +404,10 @@ class Studio(Panel):
     def build(self):
         self.clear_items()
         self.select("Studio / "+self.tab,["Background","Adjust","Colors","Typography","Identity","Layout","Statistics","Showcase","Featured card","Rewards","Looks","Privacy"],self.switch,control_key="studio-tab")
-        def choices(key,label,items,row=1,count=1):
+        def choices(key,label,items,row=1,count=1, *, display=None):
             async def choose(i,value):
                 await self.change(i,key,value)
-            self.select(label,items,choose,row,count)
+            self.select(label,items,choose,row,count,display=display)
         def buttons(names,row):
             for n in names:
                 self.button(n,self.click,row)
@@ -433,10 +433,10 @@ class Studio(Panel):
             choices("layout","Card layout",e.LAYOUTS)
             buttons(["Import LevelUp","Randomize","Reset"],2)
         elif self.tab=="Statistics":
-            choices("slots","Choose up to four statistics",e.STATS,1,4)
+            choices("slots","Choose up to four statistics",e.STATS,1,4,display=e.stat_label)
         elif self.tab=="Showcase":
             badges = self.data["_owned"]
-            pinned = self.style.get("pins", badges[:3])
+            pinned = self.style.get("pins", e.showcase_pins({}, self.data))
             descriptions = {
                 name: (("Pinned · " if name in pinned else "") + e.badge_requirement(name, self.data))[:100]
                 for name in badges
@@ -452,7 +452,8 @@ class Studio(Panel):
                             display=lambda name: e.badge_identity(name, self.data)[0])
             if len(badges) > 50:
                 buttons(["More badges"], 3)
-            buttons(["Keep original tiers" if self.style.get("highest_pins") else "Use highest tiers"], 3)
+            if "pins" in self.style:
+                buttons(["Keep original tiers" if self.style.get("highest_pins") else "Use highest tiers"], 3)
         elif self.tab == "Featured card":
             entries = self.data.get("_showcase", [])
             if entries:
@@ -633,7 +634,7 @@ class Studio(Panel):
                 k={"Mirror":"mirror","Global avatar":"global","Use username":"username","Move avatar":"right"}[key]
                 s[k]=not s.get(k)
             elif key=="addpin":
-                pins=list(s.get("pins",self.data["_owned"][:3]))
+                pins = list(s.get("pins", e.showcase_pins({}, self.data)))
                 if val in pins:
                     pins.remove(val)
                 else:

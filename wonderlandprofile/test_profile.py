@@ -565,3 +565,33 @@ def test_animated_banner_and_static_fallback(level):
         assert extension == "png"
         assert fallback.format == "PNG"
         assert fallback.size == (1080, 390)
+
+
+def test_default_highlights_and_coin_label_preserve_custom_keys(monkeypatch):
+    drawn = []
+    from PIL import ImageDraw
+
+    real_text = ImageDraw.ImageDraw.text
+
+    def record_text(draw, position, value, *args, **kwargs):
+        drawn.append(value)
+        return real_text(draw, position, value, *args, **kwargs)
+
+    monkeypatch.setattr(ImageDraw.ImageDraw, "text", record_text)
+    metrics = {"Coins": 196700, "Stars": 51, "Badges": 24}
+    r.draw({}, metrics, "evac", "Sep 2015", None, None, [])
+    assert "Badges earned" in drawn and "24" in drawn
+    assert "Wondercoins" in drawn and "196.7K" in drawn
+    assert "Stars" not in drawn
+
+    drawn.clear()
+    r.draw({"slots": ["Stars", "Coins"]}, metrics, "evac", "Sep 2015", None, None, [])
+    assert "Stars" in drawn and "51" in drawn
+    assert "Wondercoins" in drawn and "196.7K" in drawn
+    assert "Badges earned" not in drawn
+
+
+def test_automatic_pins_choose_highest_earned_tier_in_each_line():
+    data = {"_owned": ["Archivist", "Bubble Blaster", "Challenger", "Cotton Core", "Dream Chaser"]}
+    assert e.showcase_pins({}, data) == ["Archivist", "Dream Chaser", "Challenger"]
+    assert e.showcase_pins({"pins": ["Bubble Blaster"]}, data) == ["Bubble Blaster"]

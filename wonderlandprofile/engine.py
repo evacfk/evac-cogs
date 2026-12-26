@@ -19,6 +19,13 @@ STATS = ["Messages","Voice hours","Stars","Coins","XP","Days here","Puzzle wins"
          "Duel wins","Arena wins","Predictions","Bumps","Minigame wins","Casino wins","Badges"]
 
 
+DEFAULT_STATS = ("Messages", "Voice hours", "Badges", "Coins")
+
+
+def stat_label(key):
+    return {"Coins": "Wondercoins", "Badges": "Badges earned"}.get(key, key)
+
+
 def match(image):
     if image is None:
         return 24,"#9abaff"
@@ -150,8 +157,9 @@ def badge_identity(key, data=None):
 
 def showcase_pins(style, data):
     owned = data["_owned"]
-    pins = [key for key in style.get("pins", owned[:3]) if key in owned]
-    if not style.get("highest_pins"):
+    custom = "pins" in style
+    pins = [key for key in style.get("pins", owned) if key in owned]
+    if custom and not style.get("highest_pins"):
         return pins[:3]
     rules = achievement_rules(data, owned)
     strongest = {}

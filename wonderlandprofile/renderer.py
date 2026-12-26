@@ -162,11 +162,11 @@ def draw(style,data,display,joined,avatar,custom,pins,featured=None, *, preview=
     if ratio:
         d.rounded_rectangle((60,hero+96,60+max(18,int(960*ratio)),hero+115),9,s["bar"])
     txt(540, hero+149, xp_label(data), 27, 820, s["labels"])
-    slots=s.get("slots",e.STATS[:4])
+    slots = s.get("slots", e.DEFAULT_STATS)
     for j,k in enumerate(slots):
         cx=int((j+.5)*w/len(slots))
         txt(cx,hero+223,short(data.get(k,"-")),44,230)
-        txt(cx,hero+270,k,28,245,s["labels"],"Book")
+        txt(cx,hero+270,e.stat_label(k),28,245,s["labels"],"Book")
     d.line((55,h-175,w-55,h-175),"#45546c",2)
     entries = [(e.badge_identity(key, data)[0], badge_art(key, e.badge_identity(key, data)[1], data.get("_emoji_art", {}).get(key)))
                for key in pins[:3]]
