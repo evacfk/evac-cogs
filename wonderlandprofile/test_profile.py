@@ -177,12 +177,14 @@ async def test_puzzle_and_cards():
     puzzle=NS(get_puzzle_profile=AsyncMock(return_value={"pieces_collected":50,"badges":["First Steps"]}))
     result=await p.read("Puzzle",puzzle,NS())
     assert result["Pieces"]==50 and result["_badges"]==["First Steps"]
-    member=NS(all=AsyncMock(return_value={"collection":[1,1,2],"showcase_card_ids":[2],"finishes":{"2":2}}))
-    guild=NS(pool=AsyncMock(return_value={"1":{"name":"One"},"2":{"name":"Two","retired":True}}))
+    member=NS(all=AsyncMock(return_value={"collection":[1,1,2],"showcase_card_ids":[2,1],"finishes":{"1":1,"2":2,"3":2}}))
+    guild=NS(pool=AsyncMock(return_value={"1":{"name":"One","rarity":"epic"},"2":{"name":"Two","rarity":"legendary","retired":True}}))
     cog=NS(config=NS(member=lambda m:member,guild=lambda g:guild))
     data=await p.read("CardCollect",cog,NS(guild=1))
     assert data["Unique cards"]==2 and data["Copies"]==3 and data["Active set"]=="1/1"
-    assert data["Prismatic"]==1 and data["_cards"]==["Two"]
+    assert data["Prismatic"] == 1 and data["Holo"] == 1
+    assert data["_cards"] == ["Two", "One"]
+    assert data["_card_quality"] == {2: ("legendary", 2), 1: ("epic", 1)}
 
 
 @pytest.mark.asyncio
@@ -224,7 +226,8 @@ async def test_private_browser_attachments_and_navigation():
     )))
     member.guild = NS(id=2)
     data = {"_owned": [], "_groups": {
-        "CardCollect": {"Active set": "2/8", "Unique cards": 2, "_showcase": [(1, "Rose")]},
+        "CardCollect": {"Active set": "2/8", "Unique cards": 2, "_showcase": [(1, "Rose")],
+                        "_card_quality": {1: ("legendary", 2)}},
         "Puzzle": {"Puzzle wins": 3},
     }}
     interaction = NS(edit_original_response=AsyncMock(), response=NS(defer=AsyncMock()))
@@ -233,6 +236,7 @@ async def test_private_browser_attachments_and_navigation():
     result = interaction.edit_original_response.call_args.kwargs
     assert len(result["attachments"]) == 1
     assert "25%" in result["embed"].description
+    assert "Legendary · Prismatic" in result["embed"].fields[-1].value
     assert sum(button.disabled for button in browser.children) == 1
 
     await browser.open_tab(interaction, "Games")

@@ -101,10 +101,16 @@ async def read(key,c,m):
             if str(key) in ids and str(key) in pool and not pool[str(key)].get("deletion_pending")
         ]
         showcase = [name for _, name in entries]
+        finishes = {str(key): int(value) for key, value in (row.get("finishes") or {}).items()
+                    if str(key) in ids and str(value) in ("1", "2")}
+        qualities = {card_id: (pool[str(card_id)].get("rarity", ""), finishes.get(str(card_id), 0))
+                     for card_id, _ in entries}
         return {"Unique cards":len(ids),"Copies":len(cards),"Active set":f"{len(active & ids)}/{len(active)}",
                 "Sets":len(row.get("sets_claimed",[])),"Pull streak":row.get("daily_streak",0),
-                "Prismatic":sum(v==2 and str(k) in ids for k,v in row.get("finishes",{}).items()),
-                "Showcase":", ".join(showcase) or "None","_cards":showcase,"_showcase":entries}
+                "Holo": sum(value == 1 for value in finishes.values()),
+                "Prismatic": sum(value == 2 for value in finishes.values()),
+                "Showcase": ", ".join(showcase) or "None", "_cards": showcase,
+                "_showcase": entries, "_card_quality": qualities}
     if key=="WonderPet":
         weeks=await c.config.guild(m.guild).week_carers()
         return {"Pet best":row.get("best_streak",0),"Recent care":sum(w.get(str(m.id),0) for w in weeks.values())}

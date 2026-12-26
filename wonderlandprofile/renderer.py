@@ -171,12 +171,16 @@ def draw(style,data,display,joined,avatar,custom,pins,featured=None, *, preview=
     entries = [(e.badge_identity(key, data)[0], badge_art(key, e.badge_identity(key, data)[1], data.get("_emoji_art", {}).get(key)))
                for key in pins[:3]]
     if featured:
-        label, artwork = featured
-        entries = [(label, card_tile(artwork, (126, 100)) or medal(1))] + entries[:2]
+        label, artwork, quality = featured
+        entries = [(label, card_tile(artwork, (126, 94)) or medal(1))] + entries[:2]
     for i, (label, badge) in enumerate(entries):
         cx = int((i + .5) * w / len(entries))
         base.paste(badge, (cx - badge.width // 2, h - 117 - badge.height // 2), badge)
-        txt(cx,h-48,label,28,325,accent)
+        if featured and i == 0 and e.card_quality_label(quality):
+            txt(cx, h-48, label, 25, 325, accent)
+            txt(cx, h-24, e.card_quality_label(quality), 19, 325, rarity_color(quality[0]))
+        else:
+            txt(cx,h-48,label,28,325,accent)
     if not entries:
         txt(w//2,h-60,"WONDERLAND    /    "+joined,26,800,accent)
     if layout!="Minimal":
@@ -277,22 +281,31 @@ def card_tile(raw, size):
         return ImageOps.fit(image, size)
 
 
+def rarity_color(rarity):
+    return {"common": "#95a5a6", "rare": "#70b9ff", "epic": "#ce9bff",
+            "legendary": "#f1c40f"}.get(rarity, "#9abaff")
+
+
 def showcase_sheet(cards):
-    """Render local CardCollect art with readable captions on one attachment."""
-    tiles = [(name, card_tile(raw, (300, 360))) for name, raw in cards]
-    if not any(tile for _, tile in tiles):
+    """Render card art with separate rarity and finish labels."""
+    tiles = [(name, card_tile(raw, (296, 360)), quality) for name, raw, quality in cards]
+    if not any(tile for _, tile, _ in tiles):
         return None
-    image = Image.new("RGB", (24 + 324 * len(tiles), 432), "#10182b")
+    image = Image.new("RGB", (24 + 324 * len(tiles), 464), "#10182b")
     draw = ImageDraw.Draw(image)
-    for index, (name, tile) in enumerate(tiles):
+    for index, (name, tile, (rarity, finish)) in enumerate(tiles):
         left = 24 + 324 * index
-        draw.rounded_rectangle((left-2, 18, left+302, 413), 8, fill="#1c2941", outline="#9abaff", width=2)
+        color = rarity_color(rarity)
+        draw.rounded_rectangle((left-2, 18, left+302, 445), 8, fill="#1c2941", outline=color, width=3)
         if tile:
-            image.paste(tile, (left, 20), tile)
+            image.paste(tile, (left+2, 22), tile)
         else:
             badge = medal(1)
             image.paste(badge, (left+108, 150), badge)
-        draw.text((left+150, 397), name[:22], font=font("Bold", 20), fill="white", anchor="mm")
+        draw.text((left+150, 401), name[:22], font=font("Bold", 20), fill="white", anchor="mm")
+        quality_label = e.card_quality_label((rarity, finish))
+        if quality_label:
+            draw.text((left+150, 428), quality_label, font=font("Bold", 18), fill=color, anchor="mm")
     return pack(image)
 
 

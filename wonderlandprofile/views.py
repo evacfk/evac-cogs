@@ -282,15 +282,23 @@ class Browser(Panel):
                     f"**Active collection · {have:,}/{total:,} ({fraction:.0%})**\n"
                     f"`{'━' * fill}{'─' * (12-fill)}`"
                 )
-                self.add_stats(embed, row, ["Unique cards", "Copies", "Sets", "Pull streak", "Prismatic"])
+                self.add_stats(embed, row, ["Unique cards", "Copies", "Sets", "Pull streak", "Holo", "Prismatic"])
                 cards = row.get("_showcase", [])[:3]
                 if cards:
-                    embed.add_field(name="Showcase", value=" · ".join(
-                        discord.utils.escape_markdown(name) for _, name in cards)[:1024], inline=False)
+                    qualities = row.get("_card_quality", {})
+                    rows = []
+                    for key, name in cards:
+                        quality = e.card_quality_label(qualities.get(key, ("", 0)))
+                        text = discord.utils.escape_markdown(name)
+                        rows.append(f"{text} · **{quality}**" if quality else text)
+                    embed.add_field(name="Showcase", value="\n".join(rows)[:1024], inline=False)
                     if not self.gallery_read:
                         art = await asyncio.gather(*(providers.artwork(self.cog.bot, self.member, key) for key, _ in cards))
-                        self.gallery = await asyncio.to_thread(renderer.showcase_sheet,
-                                                               [(name, raw) for (_, name), raw in zip(cards, art)])
+                        self.gallery = await asyncio.to_thread(
+                            renderer.showcase_sheet,
+                            [(name, raw, qualities.get(key, ("", 0)))
+                             for (key, name), raw in zip(cards, art, strict=True)],
+                        )
                         self.gallery_read = True
                     if self.gallery:
                         attachments.append(discord.File(BytesIO(self.gallery), filename="showcase.png"))
@@ -315,7 +323,9 @@ class Browser(Panel):
                 except Exception:
                     log.debug("Could not load Puzzle seasons", exc_info=True)
                     self.seasons = []
-            embed.description = "Puzzle standings by month (Pacific time)." if self.seasons else "No Puzzle seasons to show."
+            embed.title = "Puzzle season history"
+            embed.description = ("Monthly Puzzle results (Pacific time). See Games > Puzzle for lifetime totals."
+                                 if self.seasons else "No monthly Puzzle results yet. See Games > Puzzle for lifetime totals.")
             for month, row in self.seasons:
                 embed.add_field(name=month, value=(f"**{row.get('points', 0):,} points** · "
                                 f"{row.get('pieces_collected', 0):,} pieces · {row.get('puzzles_won', 0):,} wins"),

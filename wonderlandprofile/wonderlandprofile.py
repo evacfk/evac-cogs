@@ -12,7 +12,7 @@ from redbot.core.data_manager import cog_data_path
 from . import engine, media, providers, renderer, views
 
 log=logging.getLogger("red.wonderlandprofile")
-COG_VERSION="1.6.0"
+COG_VERSION="1.6.1"
 
 
 class WonderlandProfile(commands.Cog):
@@ -140,7 +140,9 @@ class WonderlandProfile(commands.Cog):
             signature = providers.signature(data, style.get("signature"))
             featured = None
             if signature and style.get("layout") == "Collector":
-                featured = (signature[1], await providers.artwork(self.bot, m, signature[0]))
+                card_id, card_name = signature
+                quality = data.get("_card_quality", {}).get(card_id, ("", 0))
+                featured = (card_name, await providers.artwork(self.bot, m, card_id), quality)
             result = await asyncio.to_thread(
                 renderer.draw, style, data, name, joined, av, raw, pins, featured, preview=preview
             )

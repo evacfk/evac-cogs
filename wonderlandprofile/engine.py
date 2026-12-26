@@ -302,6 +302,14 @@ def role_badge_style(style, owned):
     return updated
 
 
+CARD_FINISHES = {1: "Holo", 2: "Prismatic"}
+
+
+def card_quality_label(quality):
+    rarity, finish = quality
+    return " · ".join(part for part in (rarity.title(), CARD_FINISHES.get(finish, "")) if part)
+
+
 def banner_role(level, configured=None):
     roles = configured or LEVEL_ROLES
     if level in roles:
