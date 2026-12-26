@@ -157,14 +157,22 @@ def hits(r):
     return sum(0 <= 10 * v <= r["target"] for v in scores(r).values())
 
 
+def heading(r):
+    return f"🐇 **Rabbit Drop · {r['day']}/{DAYS} · {r['title']}**"
+
+
 def prompt(r):
     return (
-        f"🐇 **Rabbit Drop · {r['day']}/{DAYS} · {r['title']}**\n"
+        f"{heading(r)}\n"
         f"Pick three to get as close to **{r['target']} {r['unit']}** as you can without going over. "
         f"{r['clue']}\nType **`/rabbitdrop`** or tap Play. One lock-in per person until midnight Pacific. "
         "Your score and animation post in the round’s thread. Play by instinct and save spoilers for the finishers’ thread.\n"
         f"Team goal · {GOAL} players within 10% under or exactly on target. Top picks revealed tomorrow."
     )
+
+
+def closed_prompt(r):
+    return f"{heading(r)}\n**Day {r['day']} closed** · Target {r['target']} {r['unit']}\n\n{reveal(r)}"
 
 
 def board(r):

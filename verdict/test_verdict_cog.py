@@ -731,6 +731,68 @@ async def test_drop_pilot(env):
     assert len(env.chan.sent) == 15
 
 
+async def test_drop_closes_post_at_pacific_midnight(env, monkeypatch):
+    from unittest.mock import AsyncMock
+    from verdict import drop
+
+    now = ts(2026, 6, 7, 23, 59)
+    monkeypatch.setattr(drop, "time", types.SimpleNamespace(time=lambda: now))
+    await env.cog._drop_tick(env.g)
+    old = env.chan.sent[0]
+    assert [button.label for button in old.view.children] == ["Play", "Leaderboard", "My badges"]
+    async with env.conf.rabbit_drop() as state:
+        drop.game.record(state["rounds"][0], "42", [0, 1, 2])
+
+    now = ts(2026, 6, 8, 0)
+    await env.cog._drop_tick(env.g)
+    await env.cog._drop_tick(env.g)
+    assert "**Day 1 closed**" in old.content
+    assert "**Day 1 results**" in old.content
+    assert "/rabbitdrop" not in old.content
+    assert [button.label for button in old.view.children] == ["Leaderboard", "My badges"]
+    assert len(env.chan.sent) == 2
+    assert "Day 1 results" not in env.chan.sent[1].content
+    assert env.chan.sent[1].view.children[0].label == "Play"
+
+    for action, expected in (("board", "Movie Marathon"), ("stats", "Curious Rabbit"), ("play", "isn't open")):
+        cid = f"verdict:drop:2026-06-07:{action}"
+        click = Click(env.g, Member(env.g, 42), cid)
+        click.channel_id = env.chan.id
+        click.response.defer = AsyncMock()
+        await env.cog.handle_drop(click, cid)
+        assert expected in click.followups[-1]
+
+
+async def test_drop_repairs_legacy_post_after_pilot_finished(env):
+    from verdict import drop
+
+    r = drop.game.make_round(1, "2026-06-07")
+    old = await env.chan.send(
+        drop.game.prompt(r), view=drop.controls(r, [("play", "Play"), ("board", "Leaderboard")])
+    )
+    old.author = env.cog.bot.user
+    old.components = [types.SimpleNamespace(children=old.view.children)]
+    copy = await env.chan.send(old.content, view=old.view)
+    copy.author = types.SimpleNamespace(id=123)
+    copy.components = old.components
+    await env.conf.rabbit_drop.set({"rounds": [r], "finished": True})
+    await env.conf.drop_enabled.set(False)
+
+    async def history(**kwargs):
+        assert kwargs["after"].isoformat() == "2026-06-07T00:00:00-07:00"
+        assert kwargs["before"].isoformat() == "2026-06-08T00:00:00-07:00"
+        yield copy
+        yield old
+
+    env.chan.history = history
+    await env.cog._drop_tick(env.g, ts(2026, 6, 8))
+    assert "**Day 1 closed**" in old.content
+    assert "No entries." in old.content
+    assert [button.label for button in old.view.children] == ["Leaderboard", "My badges"]
+    assert "/rabbitdrop" in copy.content
+    assert len(env.chan.sent) == 2
+
+
 async def test_drop_private_review_race_and_share(env, monkeypatch):
     import asyncio
     from unittest.mock import AsyncMock

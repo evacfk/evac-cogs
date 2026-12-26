@@ -3,6 +3,7 @@
 import asyncio
 import logging
 import time
+from datetime import datetime, timedelta
 from io import BytesIO
 from uuid import NAMESPACE_URL, uuid5
 
@@ -11,9 +12,11 @@ import discord
 from . import drop_engine as game
 from . import engine
 from .acro import modal_value
+from .constants import HOME_TZ
 from .drop_art import animate, theme_for
 
 log = logging.getLogger(__name__)
+RESULT_ACTIONS = (("board", "Leaderboard"), ("stats", "My badges"))
 
 
 def controls(r, actions, *, select=False):
@@ -52,14 +55,62 @@ class DropMixin:
             await self.config.guild(guild).drop_enabled.set(bool(on))
         return "Rabbit Drop enabled for remaining rounds." if on else "Rabbit Drop paused."
 
+    async def _close_drop_post(self, guild, channel, r):
+        if r.get("post_channel_id"):
+            channel = guild.get_channel(r["post_channel_id"])
+        if not channel:
+            return False
+        try:
+            if r.get("message_id"):
+                message = channel.get_partial_message(r["message_id"])
+            else:
+                # Posts from before message IDs were saved are identified by their dated button.
+                start = datetime.fromisoformat(r["date"]).replace(tzinfo=HOME_TZ)
+                board_id = f"verdict:drop:{r['date']}:board"
+                async for candidate in channel.history(limit=None, after=start, before=start + timedelta(days=1)):
+                    if (
+                        candidate.author.id == self.bot.user.id
+                        and candidate.content.startswith(game.heading(r))
+                        and any(
+                            button.custom_id == board_id
+                            for row in candidate.components
+                            for button in row.children
+                        )
+                    ):
+                        message = candidate
+                        break
+                else:
+                    r["post_status"] = "missing"
+                    return True
+            view = controls(r, RESULT_ACTIONS)
+            try:
+                await message.edit(content=game.closed_prompt(r), view=view, allowed_mentions=discord.AllowedMentions.none())
+            finally:
+                view.stop()
+        except discord.NotFound:
+            r["post_status"] = "missing"
+        except discord.HTTPException:
+            log.warning("Could not close Rabbit Drop post for guild %s on %s", guild.id, r["date"])
+            return False
+        else:
+            r.update(post_status="closed", post_channel_id=channel.id, message_id=message.id)
+        return True
+
     async def _drop_tick(self, guild, now_ts=None):
         conf = self.config.guild(guild)
         async with self._lock(guild.id):
-            if not await conf.drop_enabled() or not await conf.enabled():
-                return
             today = engine.pt_date(time.time() if now_ts is None else now_ts)
             state = await conf.rabbit_drop()
             rounds = state.setdefault("rounds", [])
+            channel = guild.get_channel(await conf.channel_id() or 0)
+            updated = False
+            for r in rounds:
+                if r["date"] < today and not r.get("post_status"):
+                    updated |= await self._close_drop_post(guild, channel, r)
+            if updated:
+                await conf.rabbit_drop.set(state)
+            if not await conf.drop_enabled() or not await conf.enabled():
+                return
             if rounds and not state.get("finished"):
                 current = rounds[-1]
                 if current["thread_id"] and not current.get("named"):
@@ -74,13 +125,13 @@ class DropMixin:
                         await conf.rabbit_drop.set(state)
             if state.get("finished") or (rounds and rounds[-1]["date"] >= today):
                 return
-            channel = guild.get_channel(await conf.channel_id() or 0)
             if not channel:
                 return
             recap = ""
             if rounds:
                 old = rounds[-1]
-                recap = "\n\n" + game.reveal(old)
+                if old.get("post_status") != "closed":
+                    recap = "\n\n" + game.reveal(old)
                 if old["thread_id"] and not (await self._lock_thread(guild, old["thread_id"]))[0]:
                     async with conf.thread_cleanup() as cleanup:
                         if old["thread_id"] not in cleanup:
@@ -90,11 +141,12 @@ class DropMixin:
                 state["finished"] = True
             else:
                 r = game.make_round(len(rounds) + 1, today)
-                await send_card(
+                message = await send_card(
                     channel.send,
                     game.prompt(r) + recap,
-                    controls(r, [("play", "Play"), ("board", "Leaderboard"), ("stats", "My badges")]),
+                    controls(r, (("play", "Play"), *RESULT_ACTIONS)),
                 )
+                r.update(post_channel_id=channel.id, message_id=message.id)
                 rounds.append(r)
             await conf.rabbit_drop.set(state)
 
@@ -109,12 +161,6 @@ class DropMixin:
         uid = str(user.id)
         conf = self.config.guild(guild)
         send = interaction.followup.send
-        if (
-            not await conf.drop_enabled()
-            or not await conf.enabled()
-            or interaction.channel_id != await conf.channel_id()
-        ):
-            return await send("Play in the daily Verdict channel while Verdict is enabled.", ephemeral=True)
         if user.bot or await self._acro_is_lurker(user):
             return await send("Rabbit Drop is for active members.", ephemeral=True)
         if cid:
@@ -124,9 +170,22 @@ class DropMixin:
         async with self._lock(guild.id):
             state = await conf.rabbit_drop()
             rounds = state.get("rounds", [])
+            today = engine.pt_date(time.time())
+            channel_id = await conf.channel_id()
+            if stamp and stamp < today and action in ("board", "stats"):
+                for r in rounds:
+                    if r["date"] == stamp and interaction.channel_id == r.get("post_channel_id", channel_id):
+                        if action == "board":
+                            return await send_card(send, game.board(r), ephemeral=True)
+                        return await send(game.stats(rounds, uid), ephemeral=True)
+            if (
+                interaction.channel_id != channel_id
+                or not await conf.drop_enabled()
+                or not await conf.enabled()
+            ):
+                return await send("Play in the daily Verdict channel while Verdict is enabled.", ephemeral=True)
             if state.get("finished"):
                 return await send(game.summary(rounds) + "\n" + game.stats(rounds, uid), ephemeral=True)
-            today = engine.pt_date(time.time())
             if not rounds or rounds[-1]["date"] != today or (stamp and stamp != today):
                 return await send("This drop isn't open. Use today's Verdict channel post.", ephemeral=True)
             r = rounds[-1]
