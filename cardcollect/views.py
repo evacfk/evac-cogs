@@ -20,6 +20,7 @@ from . import embeds, engine, import_characters, imagegen, winter
 from .constants import (
     ACTIVITY_TIMEZONE,
     ART_UPLOAD_WAIT_SECONDS,
+    CARD_DETAIL_MAX_LENGTH,
     FIND_GRID_PAGE_SIZE,
     GALLERY_PAGE_SIZE,
     GALLERY_VIEW_TIMEOUT_SECONDS,
@@ -941,15 +942,51 @@ class CandidateView(_InvokerView):
             self._busy = False
 
 
+class EditCardModal(discord.ui.Modal):
+    name_input = discord.ui.TextInput(label="Name", max_length=CARD_DETAIL_MAX_LENGTH)
+    series_input = discord.ui.TextInput(label="Series", max_length=CARD_DETAIL_MAX_LENGTH, required=False)
+
+    def __init__(self, view, card):
+        super().__init__(title=f"Edit Card #{card.card_id}", timeout=300)
+        self.view = view
+        self.card_id = card.card_id
+        for field, value in ((self.name_input, card.name), (self.series_input, card.series)):
+            field.default = value
+            field.max_length = max(CARD_DETAIL_MAX_LENGTH, len(value))
+
+    async def on_submit(self, interaction: discord.Interaction):
+        view = self.view
+        if not await view._check_card_editor(interaction):
+            return
+        name, series = self.name_input.value.strip(), self.series_input.value.strip()
+        name = name if name != self.name_input.default.strip() else None
+        series = series if series != self.series_input.default.strip() else None
+        if name is None and series is None:
+            await interaction.response.send_message("No changes to save.", ephemeral=True)
+            return
+        await interaction.response.defer()
+        try:
+            await view.cog.update_card_details(view.member.guild, self.card_id, name=name, series=series)
+        except KeyError:
+            await interaction.followup.send("That card is no longer in the pool.", ephemeral=True)
+            return
+        except ValueError as exc:
+            await interaction.followup.send(str(exc), ephemeral=True)
+            return
+        if not view.is_finished() and view.card is not None and view.card.card_id == self.card_id:
+            await view._refresh(interaction)
+        await interaction.followup.send(f"Saved details for card #{self.card_id}.", ephemeral=True)
+
+
 class FindView(_InvokerView):
     """`.card find <query>`: a result list and a card page in one message.
 
     With several matches you get the list (a dropdown opens any of them); with
     exactly one you land on its page. A button switches between searching the
     whole pool and just your own cards. A card's page shows its art, rarity and
-    owners, plus what you can do with it: showcase or wishlist it, and -- for
-    admins -- change its rarity, swap its art, or retire it. A search that finds
-    nothing offers "Request this"."""
+    owners, plus what you can do with it: showcase or wishlist it, open the
+    staff editor, or retire it as an admin. An empty search offers "Request this".
+    """
 
     reject_text = "Only the person who searched can use this."
 
@@ -962,6 +999,8 @@ class FindView(_InvokerView):
         self.cards = []
         self.card = None  # the card whose page is open, or None for the list
         self.admin = False
+        self.staff = False
+        self._editing = False
         self.from_list = False
         self._listening = False
         self.requests_open = False
@@ -977,6 +1016,7 @@ class FindView(_InvokerView):
 
     async def open(self, send):
         self.admin = await self.cog._is_pool_admin(self.member)
+        self.staff = self.admin or await self.cog._is_pool_staff(self.member)
         self.cards = await self.cog.search_pool(self.member.guild, self.member, self.query, self.scope)
         if len(self.cards) == 1:
             self.card = self.cards[0]
@@ -1001,8 +1041,11 @@ class FindView(_InvokerView):
         self.requests_open = bool(await self.cog.config.guild(guild).request_channel_id())
         if self.card is not None:
             embed, file, quantity, _owners, state = await self.cog.card_detail(guild, self.member, self.card)
-            self.plan = await self.cog.upgrade_preview(guild, self.member, self.card.card_id) if quantity else None
-            self._build_detail(quantity, state)
+            if self._editing:
+                self._build_editor()
+            else:
+                self.plan = await self.cog.upgrade_preview(guild, self.member, self.card.card_id) if quantity else None
+                self._build_detail(quantity, state)
             return {"embed": embed, "file": file}
         embed = await self._list_embed()
         file = await self._grid_file() if self.mode == "grid" and self.cards else None
@@ -1148,41 +1191,52 @@ class FindView(_InvokerView):
             self.request_button = discord.ui.Button(label="Wrong one? Request another", style=discord.ButtonStyle.secondary, row=1)
             self.request_button.callback = self._on_request
             self.add_item(self.request_button)
-        if self.admin:
-            self.rarity = discord.ui.Select(
-                placeholder="Change rarity…",
-                options=[
-                    discord.SelectOption(label=t.title(), value=t, emoji=embeds.RARITY_EMOJI[t], default=(t == card.rarity))
-                    for t in TIERS
-                ],
+        if self.staff:
+            self.edit_card = discord.ui.Button(label="Edit Card", style=discord.ButtonStyle.secondary, row=2)
+            self.edit_card.callback = self._on_edit_card
+            self.add_item(self.edit_card)
+        if self.admin and not card.season_ended(engine.today_str(ACTIVITY_TIMEZONE)):
+            self.retire = discord.ui.Button(
+                label="Restore to drops" if card.retired else "Retire from drops",
+                style=discord.ButtonStyle.success if card.retired else discord.ButtonStyle.danger,
                 row=2,
             )
-            self.rarity.callback = self._on_rarity
-            self.add_item(self.rarity)
-            self.replace_art = discord.ui.Button(label="Replace art", style=discord.ButtonStyle.secondary, row=3)
-            self.replace_art.callback = self._on_replace_art
-            self.add_item(self.replace_art)
-            if not card.season_ended(engine.today_str(ACTIVITY_TIMEZONE)):
-                self.retire = discord.ui.Button(
-                    label="Restore to drops" if card.retired else "Retire from drops",
-                    style=discord.ButtonStyle.success if card.retired else discord.ButtonStyle.danger,
-                    row=3,
-                )
-                self.retire.callback = self._on_retire
-                self.add_item(self.retire)
+            self.retire.callback = self._on_retire
+            self.add_item(self.retire)
+
+    def _build_editor(self):
+        self.rarity = discord.ui.Select(
+            placeholder="Change rarity…",
+            options=[
+                discord.SelectOption(label=t.title(), value=t, emoji=embeds.RARITY_EMOJI[t], default=(t == self.card.rarity))
+                for t in TIERS
+            ],
+            row=1,
+        )
+        self.rarity.callback = self._on_rarity
+        self.add_item(self.rarity)
+        for label, callback in (
+            ("Name & Series", self._on_edit_details),
+            ("Replace art", self._on_replace_art),
+            ("Done", self._on_done_editing),
+        ):
+            button = discord.ui.Button(label=label, style=discord.ButtonStyle.secondary, row=2)
+            button.callback = callback
+            self.add_item(button)
 
     # -- shared refresh ------------------------------------------------------------
 
     async def _refresh(self, interaction: discord.Interaction, notice: str = None):
         """Re-render after a change and edit the message (and say what happened, privately)."""
-        if self.card is not None:  # pick up the card's latest rarity / retired state
-            self._grid_cache.clear()  # its art or rarity may have changed
-            fresh = await self.cog._card_by_id(self.member.guild, self.card.card_id)
-            if fresh is None:
-                self.cards = [card for card in self.cards if card.card_id != self.card.card_id]
-                self.card = None
-            else:
+        shown = self.card
+        if shown is not None:
+            self._grid_cache.clear()
+            fresh = await self.cog._card_by_id(self.member.guild, shown.card_id)
+            if self.card is shown:
                 self.card = fresh
+                if fresh is None:
+                    self.cards = [card for card in self.cards if card.card_id != shown.card_id]
+                    self._editing = False
         payload = await self.render()
         if interaction.response.is_done():
             await interaction.edit_original_response(view=self, **self._for_edit(payload))
@@ -1196,6 +1250,7 @@ class FindView(_InvokerView):
     async def _on_open(self, interaction: discord.Interaction):
         wanted = int(self.opener.values[0])
         self.card = next((c for c in self.cards if c.card_id == wanted), None)
+        self._editing = False
         self.from_list = True
         await self.cog._bump_stats(self.member.guild, find_opens=1)
         await interaction.response.defer()
@@ -1223,13 +1278,17 @@ class FindView(_InvokerView):
 
     async def _on_back(self, interaction: discord.Interaction):
         self.card = None
+        self._editing = False
         await interaction.response.defer()
+        self.cards = await self.cog.search_pool(self.member.guild, self.member, self.query, self.scope)
+        self._grid_cache.clear()
         await self._refresh(interaction)
 
     async def _on_scope(self, interaction: discord.Interaction):
         self.scope = "mine" if self.scope == "pool" else "pool"
         self.cards = await self.cog.search_pool(self.member.guild, self.member, self.query, self.scope)
         self.card = None
+        self._editing = False
         self.page = 0
         await interaction.response.defer()
         await self._refresh(interaction)
@@ -1284,21 +1343,45 @@ class FindView(_InvokerView):
         await interaction.response.defer()
         await self._refresh(interaction, text)
 
-    async def _on_rarity(self, interaction: discord.Interaction):
-        tier = self.rarity.values[0]
-        if tier == self.card.rarity:
-            await interaction.response.send_message(f"**{self.card.name}** is already {tier}.", ephemeral=True)
-            return
-        try:
-            card = await self.cog.apply_card_rarity(interaction.guild, self.card.card_id, tier)
-        except KeyError:
-            await interaction.response.send_message("That card is no longer in the pool.", ephemeral=True)
-            return
-        self.card = card
+    async def _check_card_editor(self, interaction: discord.Interaction) -> bool:
+        if not await self.interaction_check(interaction):
+            return False
+        if self.is_finished() or not await self.cog._is_pool_staff(interaction.user):
+            await interaction.response.send_message("This card editor is no longer available to you.", ephemeral=True)
+            return False
+        return True
+
+    async def _on_edit_card(self, interaction: discord.Interaction):
+        if await self._check_card_editor(interaction) and self.card is not None:
+            self._editing = True
+            await interaction.response.defer()
+            await self._refresh(interaction)
+
+    async def _on_done_editing(self, interaction: discord.Interaction):
+        self._editing = False
         await interaction.response.defer()
+        await self._refresh(interaction)
+
+    async def _on_edit_details(self, interaction: discord.Interaction):
+        card = self.card
+        if card is not None and await self._check_card_editor(interaction):
+            modal = EditCardModal(self, card)
+            self.cog._collection_views.add(modal)
+            await interaction.response.send_modal(modal)
+
+    async def _on_rarity(self, interaction: discord.Interaction):
+        card, tier = self.card, self.rarity.values[0]
+        if card is None or not await self._check_card_editor(interaction):
+            return
+        await interaction.response.defer()
+        try:
+            await self.cog.apply_card_rarity(interaction.guild, card.card_id, tier)
+        except KeyError:
+            await interaction.followup.send("That card is no longer in the pool.", ephemeral=True)
+            return
         await self._refresh(
             interaction,
-            f"**{card.name}** is now **{tier}**. This changes how it drops from now on and how it looks in "
+            f"Card #{card.card_id} is now **{tier}**. This changes how it drops from now on and how it looks in "
             "everyone's collection; duplicate tokens already issued keep the rarity they were made with.",
         )
 
@@ -1320,13 +1403,16 @@ class FindView(_InvokerView):
         )
 
     async def _on_replace_art(self, interaction: discord.Interaction):
+        card = self.card
+        if card is None or not await self._check_card_editor(interaction):
+            return
         if self._listening:
             await interaction.response.send_message("Already waiting for an image from you.", ephemeral=True)
             return
         self._listening = True
         prompt = _CancelUploadView()
         await interaction.response.send_message(
-            f"Send the new picture for **{self.card.name}** in this channel as an image upload "
+            f"Send the new picture for **{card.name}** in this channel as an image upload "
             f"(I'll wait {ART_UPLOAD_WAIT_SECONDS}s). Only the picture changes; owners keep their copies. "
             "Other chat is ignored. Press the button or type `cancel` to back out.",
             view=prompt,
@@ -1346,8 +1432,11 @@ class FindView(_InvokerView):
             if data is None:
                 await interaction.followup.send(f"{problem} The art was left as it was.", ephemeral=True)
                 return
+            if self.is_finished() or not await self.cog._is_pool_staff(interaction.user):
+                await interaction.followup.send("This card editor is no longer available to you.", ephemeral=True)
+                return
             try:
-                await self.cog.replace_card_art(interaction.guild, self.card.card_id, data)
+                await self.cog.replace_card_art(interaction.guild, card.card_id, data)
             except KeyError:
                 await interaction.followup.send("That card is no longer in the pool.", ephemeral=True)
                 return
@@ -1355,7 +1444,7 @@ class FindView(_InvokerView):
             payload = await self.render()
             if self.message is not None:
                 await self.message.edit(view=self, **self._for_edit(payload))
-            await interaction.followup.send(f"New art saved for **{self.card.name}**.", ephemeral=True)
+            await interaction.followup.send(f"New art saved for **{card.name}**.", ephemeral=True)
         finally:
             self._listening = False
 

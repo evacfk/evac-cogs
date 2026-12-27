@@ -61,13 +61,6 @@ class DuplicatePlan:
         return "\n".join(lines)
 
 
-async def can_delete(cog, member):
-    if await cog._is_pool_admin(member):
-        return True
-    is_mod = getattr(cog.bot, "is_mod", None)
-    return bool(is_mod is not None and await is_mod(member))
-
-
 def _member_references(data):
     copies = Counter(data.get("collection", ()))
     wishes = set(data.get("wishlist", ()))
@@ -115,7 +108,7 @@ async def _preview(cog, guild, pool, card_ids):
 
 async def preview(cog, guild, member, card_ids):
     async with cog._get_claim_lock(guild.id):
-        if not await can_delete(cog, member):
+        if not await cog._is_pool_staff(member):
             raise PanelError("You no longer have permission to delete cards.")
         pool = await cog.config.guild(guild).pool()
         return await _preview(cog, guild, pool, card_ids)
@@ -142,7 +135,7 @@ async def _unowned_duplicate_plan(cog, guild, pool):
 
 async def preview_unowned_duplicates(cog, guild, member):
     async with cog._get_claim_lock(guild.id):
-        if not await can_delete(cog, member):
+        if not await cog._is_pool_staff(member):
             raise PanelError("You don't have permission to delete cards.")
         pool = await cog.config.guild(guild).pool()
         return await _unowned_duplicate_plan(cog, guild, pool)
@@ -152,7 +145,7 @@ async def confirm(cog, guild, member, expected):
     card_ids = {card.card_id for card in expected.cards}
     conf = cog.config.guild(guild)
     async with cog._get_claim_lock(guild.id):
-        if not await can_delete(cog, member):
+        if not await cog._is_pool_staff(member):
             raise PanelError("You no longer have permission to delete cards.")
         # Imports and season launches write the whole guild group. Share their
         # lock and commit only the pool field to avoid overwriting other settings.

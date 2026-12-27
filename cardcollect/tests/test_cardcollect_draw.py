@@ -592,15 +592,88 @@ async def test_find_admin_controls_exist_only_for_admins_and_work(cog):
     assert not hasattr(plain.view, "rarity")
     msg = await find(cog, admin, guild, other, "nami")
     view = msg.view
-    assert view.rarity and view.replace_art and view.retire
+    assert view.edit_card in view.children and view.retire in view.children
+    assert not any(isinstance(item, discord.ui.Select) for item in view.children)
+    assert "Replace art" not in [item.label for item in view.children]
+    await view.edit_card.callback(AdminInteraction(admin, guild, message=msg))
+    assert "Replace art" in [getattr(item, "label", None) for item in view.children]
     view.rarity._values = ["legendary"]
     await view._on_rarity(AdminInteraction(admin, guild, message=msg))
     assert (await cog._card_by_id(guild, ids["Nami"])).rarity == "legendary"
+    done = next(item for item in view.children if getattr(item, "label", "") == "Done")
+    await done.callback(AdminInteraction(admin, guild, message=msg))
     await view._on_retire(AdminInteraction(admin, guild, message=msg))
     assert (await cog._card_by_id(guild, ids["Nami"])).retired is True
     assert view.retire.label.startswith("Restore")
     await view._on_retire(AdminInteraction(admin, guild, message=msg))
     assert (await cog._card_by_id(guild, ids["Nami"])).retired is False
+
+
+@pytest.mark.asyncio
+async def test_find_staff_can_edit_card_details_in_place(cog):
+    guild, admin, owner, review, channel = await request_setup(cog, 388)
+    card_id = (await _seed(cog, guild, admin, channel))["Nami"]
+    async with cog.config.guild(guild).pool() as pool:
+        pool[str(card_id)].update(series="Wan Pīsu", series_alt="One Piece", anilist_id=723)
+    owned = MemberState(collection=[card_id], showcase_card_ids=[card_id], finishes={card_id: 1})
+    await cog._save_member_state_by_id(guild, owner.id, owned)
+    original = await cog._card_by_id(guild, card_id)
+    art = cog._read_card_image(guild, card_id)
+    mod = FakeMember(3882, guild)
+
+    async def is_mod(member):
+        return member.id == mod.id
+
+    cog.bot.is_mod = is_mod
+    plain = await find(cog, owner, guild, channel, "Nami")
+    assert all(item.label != "Edit Card" for item in plain.view.children)
+    assert (await find(cog, admin, guild, channel, "Nami")).view.edit_card.label == "Edit Card"
+
+    msg = await find(cog, mod, guild, channel, "Nami")
+    await msg.view.edit_card.callback(AdminInteraction(mod, guild, message=msg))
+    assert msg.view.rarity in msg.view.children
+    assert "Replace art" in [getattr(item, "label", None) for item in msg.view.children]
+    click = AdminInteraction(mod, guild, message=msg)
+    details = next(item for item in msg.view.children if getattr(item, "label", "") == "Name & Series")
+    await details.callback(click)
+    modal = click.modal
+    assert (modal.name_input.default, modal.series_input.default) == ("Nami", "Wan Pīsu")
+    modal.name_input._value = "  Navigator Nami  "
+    modal.series_input._value = "  New World  "
+
+    # Recheck permission at submission, including when a mod loses the role.
+    cog.bot.is_mod = None
+    denied = AdminInteraction(mod, guild, message=msg)
+    await modal.on_submit(denied)
+    assert denied.sent[-1][1]["ephemeral"]
+    assert await cog._card_by_id(guild, card_id) == original
+    cog.bot.is_mod = is_mod
+
+    submit = AdminInteraction(mod, guild, message=msg)
+    await modal.on_submit(submit)
+    fresh = await cog._card_by_id(guild, card_id)
+    assert fresh.to_dict() == {**original.to_dict(), "name": "Navigator Nami", "series": "New World", "series_alt": ""}
+    assert cog._read_card_image(guild, card_id) == art
+    assert await state_of(cog, guild, owner) == owned
+    assert submit.original_edits[-1]["embed"].title == "Navigator Nami"
+    assert await cog.search_pool(guild, owner, "New World", "pool") == [fresh]
+    assert await cog.search_pool(guild, owner, "One Piece", "pool") == []
+
+
+@pytest.mark.asyncio
+async def test_card_detail_edit_keeps_series_alias_for_name_only_and_can_clear_series(cog):
+    guild, admin, owner, review, channel = await request_setup(cog, 389)
+    card_id = (await _seed(cog, guild, admin, channel))["Nami"]
+    async with cog.config.guild(guild).pool() as pool:
+        pool[str(card_id)]["series_alt"] = "Alt title"
+    with pytest.raises(ValueError, match="name"):
+        await cog.update_card_details(guild, card_id, name=" ", series="New title")
+    fresh = await cog.update_card_details(guild, card_id, name="Navigator Nami")
+    assert (fresh.series, fresh.series_alt) == ("One Piece", "Alt title")
+    fresh = await cog.update_card_details(guild, card_id, series=" ")
+    assert (fresh.series, fresh.series_alt) == ("", "")
+    with pytest.raises(KeyError):
+        await cog.update_card_details(guild, 999, name="Missing")
 
 
 @pytest.mark.asyncio
@@ -838,18 +911,25 @@ async def test_find_replace_art_swaps_only_the_picture(cog):
 
     guild, admin, asker, review, other = await request_setup(cog, 357)
     ids = await _seed(cog, guild, admin, other)
-    msg = await find(cog, admin, guild, other, "nami")
+
+    async def is_mod(member):
+        return member.id == asker.id
+
+    cog.bot.is_mod = is_mod
+    msg = await find(cog, asker, guild, other, "nami")
     view = msg.view
+    await view.edit_card.callback(AdminInteraction(asker, guild, message=msg))
+    replace_art = next(item for item in view.children if getattr(item, "label", "") == "Replace art")
     original = storage.read_card_image(cog.data_path, guild.id, ids["Nami"])
-    _queue_uploads(cog, FakeUpload(admin, other, "", b"junk"))
-    inter = _inter(admin, guild, other, msg)
-    await view.replace_art.callback(inter)
+    _queue_uploads(cog, FakeUpload(asker, other, "", b"junk"))
+    inter = _inter(asker, guild, other, msg)
+    await replace_art.callback(inter)
     assert storage.read_card_image(cog.data_path, guild.id, ids["Nami"]) == original
     assert "isn't an image" in inter.followups[-1][0]
     mine = fake_art_bytes((7, 7, 7))
-    _queue_uploads(cog, FakeUpload(admin, other, "", mine))
-    inter = _inter(admin, guild, other, msg)
-    await view.replace_art.callback(inter)
+    _queue_uploads(cog, FakeUpload(asker, other, "", mine))
+    inter = _inter(asker, guild, other, msg)
+    await replace_art.callback(inter)
     assert storage.read_card_image(cog.data_path, guild.id, ids["Nami"]) == mine
     assert "New art saved" in inter.followups[-1][0] and view._listening is False
     pool = await cog.config.guild(guild).pool()
@@ -1171,9 +1251,12 @@ async def test_find_and_candidate_art_prompts_offer_a_way_out(cog):
     guild, admin, asker, review, other = await request_setup(cog, 423)
     ids = await _seed(cog, guild, admin, other)
     msg = await find(cog, admin, guild, other, "nami")
+    await msg.view.edit_card.callback(AdminInteraction(admin, guild, message=msg))
     feed(cog, Chat(admin, other, "actually no"), Chat(admin, other, "cancel"))
     inter = _inter(admin, guild, other, msg)
-    await msg.view.replace_art.callback(inter)
+    replace_art = next(item for item in msg.view.children if getattr(item, "label", "") == "Replace art")
+    await replace_art.callback(inter)
+    assert "in this channel as an image upload" in inter.sent[0][0]
     assert "cancel" in inter.sent[0][0].lower() and isinstance(inter.sent[0][1]["view"], views._CancelUploadView)
     assert "Cancelled" in inter.followups[-1][0] and msg.view._listening is False
 

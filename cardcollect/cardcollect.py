@@ -45,6 +45,7 @@ from .tradeup_ui import TradeUpActions
 from .constants import (
     ACTIVITY_TIMEZONE,
     ART_MAX_UPLOAD_BYTES,
+    CARD_DETAIL_MAX_LENGTH,
     COG_VERSION,
     DAILY_STREAK_BONUS_EVERY,
     DUP_TIPS_SHOWN,
@@ -1363,16 +1364,22 @@ class CardCollect(winter.WinterActions, TradeUpActions, commands.Cog):
         is_admin = getattr(self.bot, "is_admin", None)
         return bool(is_admin is not None and await is_admin(member))
 
+    async def _is_pool_staff(self, member: discord.Member) -> bool:
+        if await self._is_pool_admin(member):
+            return True
+        is_mod = getattr(self.bot, "is_mod", None)
+        return bool(is_mod is not None and await is_mod(member))
+
     async def search_pool(self, guild: discord.Guild, member: discord.Member, query: str, scope: str) -> List[Card]:
         """Search the pool or the member's own collection. Seasonal cards stay
         discoverable after retirement so members can find spares to trade for.
-        Other retired cards are visible only to owners and admins."""
+        Other retired cards are visible only to owners and staff."""
         state = await self._member_state(member)
         owned = set(state.collection)
         pool = await self._pool_cards(guild)
         if scope == "mine":
             pool = [c for c in pool if c.card_id in owned]
-        elif not await self._is_pool_admin(member):
+        elif not await self._is_pool_staff(member):
             pool = [c for c in pool if not c.retired or c.limited_until or c.card_id in owned]
         pool = [c for c in pool if storage.card_image_exists(self.data_path, guild.id, c.card_id)]
         text = query.strip().lstrip("#").strip()
@@ -1431,10 +1438,10 @@ class CardCollect(winter.WinterActions, TradeUpActions, commands.Cog):
         """Search the pool by name, series or ID to see art, rarity, owners and wishlists.
 
         Open a card to wishlist or showcase it, or request a card missing from the pool.
-        Staff can run this without a query to review and delete cards.
+        Staff can edit a card from its page or run this without a query to review and delete cards.
         """
         if not query.strip():
-            if not await deletion.can_delete(self, ctx.author):
+            if not await self._is_pool_staff(ctx.author):
                 await ctx.send("Search by name, series or ID with `.card find <query>`.")
                 return
             view = PoolCleanupView(self, ctx.author)
@@ -1443,6 +1450,7 @@ class CardCollect(winter.WinterActions, TradeUpActions, commands.Cog):
             return
         await self._bump_stats(ctx.guild, find_searches=1)
         view = views.FindView(self, ctx.author, query.strip())
+        self._collection_views.add(view)
         await view.start(ctx)
 
     @card.group(name="duplicates", invoke_without_command=True)
@@ -1689,7 +1697,7 @@ class CardCollect(winter.WinterActions, TradeUpActions, commands.Cog):
             return discord.File(buf, filename=f"{name}.png")
         art_key = storage.art_fingerprint(image_bytes)
         # everything drawn on the card besides the art: change any of it and the render is redone
-        plate = engine.fold_text(f"{card.name}|{card.display_series}|{card.rarity}")
+        plate = repr((card.name, card.display_series, card.rarity))
         variant = f"f{finish}-q{quantity}-{storage.art_fingerprint(plate.encode())[:6]}-{COG_VERSION}"
         data = storage.read_render_cache(self.data_path, guild.id, card.card_id, art_key, variant)
         if data is None:
@@ -2856,18 +2864,45 @@ class CardCollect(winter.WinterActions, TradeUpActions, commands.Cog):
         await self._fulfil_requests(guild, [(e["card_id"], e["name"]) for e in added])
         return added
 
+    async def update_card_details(
+        self, guild: discord.Guild, card_id: int, *, name: Optional[str] = None, series: Optional[str] = None
+    ) -> Card:
+        """Update the supplied fields on one pool entry. An empty series clears it."""
+        if name is not None:
+            name = name.strip()
+            if not 1 <= len(name) <= CARD_DETAIL_MAX_LENGTH:
+                raise ValueError(f"The card name must be 1–{CARD_DETAIL_MAX_LENGTH} characters.")
+        if series is not None:
+            series = series.strip()
+            if len(series) > CARD_DETAIL_MAX_LENGTH:
+                raise ValueError(f"The series must be at most {CARD_DETAIL_MAX_LENGTH} characters.")
+
+        conf = self.config.guild(guild)
+        # Use the same lock order as pool cleanup, and share the guild lock with imports.
+        async with self._get_claim_lock(guild.id), conf.all(), conf.pool() as pool:
+            entry = pool.get(str(card_id))
+            if entry is None or entry.get(deletion.PENDING):
+                raise KeyError(card_id)
+            if name is not None:
+                entry["name"] = name
+            if series is not None and series != entry.get("series", ""):
+                entry["series"] = series
+                entry["series_alt"] = ""
+            return self._pool_card(card_id, entry, engine.today_str(ACTIVITY_TIMEZONE))
+
     async def apply_card_rarity(self, guild: discord.Guild, card_id: int, tier: str) -> Card:
         """Change one pool card's rarity (the dropdown on `.card info`). Raises
         KeyError if the card isn't in the pool and ValueError for a bad tier."""
         tier = tier.strip().lower()
         if tier not in TIERS:
             raise ValueError(f"Rarity must be one of: {', '.join(TIERS)}.")
-        async with self.config.guild(guild).pool() as pool:
+        conf = self.config.guild(guild)
+        async with conf.all(), conf.pool() as pool:
             entry = pool.get(str(card_id))
             if entry is None or entry.get(deletion.PENDING):
                 raise KeyError(card_id)
             entry["rarity"] = tier
-        return await self._card_by_id(guild, card_id)
+            return self._pool_card(card_id, entry, engine.today_str(ACTIVITY_TIMEZONE))
 
     async def set_card_retired(self, guild: discord.Guild, card_id: int, retired: bool) -> Card:
         """Retire a card from future drops, or put it back (the button on a
