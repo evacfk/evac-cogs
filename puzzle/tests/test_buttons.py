@@ -56,6 +56,25 @@ async def test_reveal_is_unavailable_during_an_active_round():
     assert response.kwargs["ephemeral"] is True
 
 
+async def test_post_offer_modal_shows_current_spares_and_missing_positions():
+    game = Gameplay()
+    active = {"started_ts": 1, "piece_rows": [3, 3], "inventories": {"1": [1, 2, 2]}}
+    current = {**active, "inventories": {"1": [1, 2, 2, 4, 4]}}
+    game._get_active = AsyncMock(return_value=current)
+    interaction = Obj(guild=1, user=Obj(id=1), response=Obj(
+        is_done=lambda: False, send_message=AsyncMock(), send_modal=AsyncMock(),
+    ))
+
+    await game.trading(interaction, active)
+    view = interaction.response.send_message.call_args.kwargs["view"]
+    await next(button for button in view.children if button.label == "Post offer").callback(interaction)
+
+    modal = interaction.response.send_modal.call_args.args[0]
+    components = modal.to_dict()["components"]
+    assert components[0]["content"] == "**Your spares:** 3, 5\n**You need:** 1, 4, 6"
+    assert [component["label"] for component in components[1:]] == ["Spare to give", "Missing position to receive"]
+
+
 async def test_alert_toggle_repaints_the_menu_in_green():
     class Prefs(dict):
         async def __aenter__(self): return self

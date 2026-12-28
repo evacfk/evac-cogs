@@ -301,10 +301,21 @@ class Gameplay:
         view = Controls(self)
 
         async def publish(j):
+            current = await self._get_active(j.guild)
+            if not current or current["started_ts"] != token:
+                raise ValueError("That round has ended.")
+            inv = Counter(current["inventories"].get(str(j.user.id), []))
+            spares = embeds.positions(p for p, count in inv.items() if count > 1)
+            missing = embeds.positions(set(range(e.total(current))) - inv.keys())
+
             async def confirm(k, give, want):
                 await self.play(k, token, "Offer", int(give)-1, int(want)-1)
-            await j.response.send_modal(Form(self, "Confirm open offer (replaces old)", confirm,
-                                        [("Spare to give",3,True), ("Missing position to receive",3,True)]))
+
+            await j.response.send_modal(Form(
+                self, "Confirm open offer (replaces old)", confirm,
+                [("Spare to give", 3, True), ("Missing position to receive", 3, True)],
+                description=f"**Your spares:** {spares}\n**You need:** {missing}",
+            ))
 
         view.add("Post offer", publish, style="success").add("Withdraw", self.play, token, "Cancel")
         offers = [(u, v) for u,v in a.get("offers", {}).items() if v[2]+86400 > time.time()]

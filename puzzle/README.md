@@ -149,7 +149,8 @@ deadlines are enforced at claim time. When the win threshold is reached on
 a shared drop, only that drop remains open until its deadline.
 
 Trades use spares only. Take spare on a recently claimed exclusive drop if
-you have one copy. Shared repeats also give spares. An offer confirms the
+you have one copy. Shared repeats also give spares. The Post offer form lists
+your spares and missing positions above the inputs. An offer confirms the
 owner's side. Another member confirms with Accept. The bot rechecks both
 inventories. No coins or reservations. Each pair can swap once in either
 direction per round. An offer expires after 24 hours or when the round ends.

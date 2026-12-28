@@ -43,15 +43,18 @@ class Controls(discord.ui.View):
 
 
 class Form(discord.ui.Modal):
-    def __init__(self, cog, title, callback, fields, upload=False):
+    def __init__(self, cog, title, callback, fields, upload=False, *, description=None):
         super().__init__(title=title, timeout=300)
         cog._controls.add(self)
         self.submit_action = callback
         self.inputs = []
+        show_description = description is not None and hasattr(discord.ui, "TextDisplay")
+        if show_description:
+            self.add_item(discord.ui.TextDisplay(description))
         for name, length, required in fields:
-            box = discord.ui.TextInput(label=name, max_length=length, required=required)
+            box = discord.ui.TextInput(label=None if show_description else name, max_length=length, required=required)
             self.inputs.append(box)
-            self.add_item(box)
+            self.add_item(discord.ui.Label(text=name, component=box) if show_description else box)
         self.upload = None
         if upload:
             if not hasattr(discord.ui, "FileUpload"):
