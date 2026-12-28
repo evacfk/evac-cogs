@@ -201,14 +201,14 @@ def prompt(r):
         goal = f"Pick three animals to get as close to **{target:,} kg total** as you can"
     elif r["title"] == AGE_GUESS:
         goal = f"Pick {count} people. Get their combined age as close to **{target} years** as you can"
+    elif r["title"] == "Movie Marathon":
+        goal = f"Pick {count} movies. Get as close to **{target} min** total as you can"
     else:
         goal = f"Pick {count} to get as close to **{target} {r['unit']}** as you can"
     return (
         f"{heading(r)}\n"
-        f"{goal} without going over. "
-        f"{r['clue']}\nType **`/rabbitdrop`** or tap Play. One lock-in per person until midnight Pacific. "
-        "Your score and animation post in the round’s thread. Play by instinct and save spoilers for the finishers’ thread.\n"
-        f"Team goal · {GOAL} players within 10% under or exactly on target. Top picks revealed tomorrow."
+        f"{goal} without going over.\n"
+        "Tap **Play** or type **`/rabbitdrop`** by midnight Pacific."
     )
 
 

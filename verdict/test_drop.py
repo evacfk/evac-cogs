@@ -15,7 +15,11 @@ def test_pilot():
         count = r.get("pick_count", 3)
         assert len(r["items"]) == len({n for n, v in r["items"]}) == 25
         assert sum(d.remaining(r, p) == 0 for p in combinations(range(25), count)) >= 2
-        assert "/rabbitdrop" in d.prompt(r)
+        heading, goal, action = d.prompt(r).splitlines()
+        assert heading == d.heading(r)
+        assert r["clue"] not in goal
+        assert goal.endswith("without going over.")
+        assert action == "Tap **Play** or type **`/rabbitdrop`** by midnight Pacific."
         picks = list(range(1, count + 1))
         assert d.record(r, "1", picks)
         assert not d.record(r, "1", list(range(5, 5 + count)))
