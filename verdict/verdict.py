@@ -26,7 +26,7 @@ from . import acro_engine, embeds, engine
 from . import panel as panel_specs
 from .acro import AcroMixin
 from .drop import DropMixin
-from .notifications import game_mentions, game_ping_role, wordle_tick
+from .notifications import claim_game_ping, game_mentions, wordle_tick
 from .settings_panel import PanelError, open_panel
 from .constants import (
     COG_VERSION, CONFIG_IDENTIFIER, CROSS, DEFAULT_GUILD, DEFAULT_MEMBER, KEEP_HISTORY, KEEP_MONTHS, MAX_PENDING_PER_USER,
@@ -193,7 +193,7 @@ class Verdict(DropMixin, AcroMixin, commands.Cog):
                    "submitter_id": q.get("submitter_id"), "message_id": None, "channel_id": channel.id,
                    "thread_id": thread.id if thread else None, "posted_ts": now_ts, "answers": {}, "predictions": {}}
             hour = await conf.question_hour()
-            role = await game_ping_role(guild, conf)
+            role = await claim_game_ping(guild, conf, engine.pt_date(now_ts))
             view = build_view("a", new["qid"], new["options"])
             try:
                 msg = await channel.send(
@@ -761,7 +761,7 @@ class Verdict(DropMixin, AcroMixin, commands.Cog):
 
     async def _apply_ping_role(self, guild, member, role) -> str:
         await self.config.guild(guild).ping_role_id.set(role.id if role else 0)
-        return f"Pinging {role.name}." if role else "Daily game and Wordle pings are off."
+        return f"Pinging {role.name} once a day." if role else "Daily game pings are off."
 
     async def _apply_mind_reader_role(self, guild, member, role) -> str:
         await self.config.guild(guild).mind_reader_role_id.set(role.id if role else None)

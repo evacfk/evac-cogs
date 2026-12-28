@@ -14,7 +14,7 @@ from . import engine
 from .acro import modal_value
 from .constants import HOME_TZ
 from .drop_art import animate, theme_for
-from .notifications import game_mentions, game_ping_role
+from .notifications import claim_game_ping, game_mentions
 
 log = logging.getLogger(__name__)
 RESULT_ACTIONS = (("board", "Leaderboard"), ("stats", "My badges"))
@@ -147,7 +147,7 @@ class DropMixin:
                 state["finished"] = True
             else:
                 r = game.make_round(len(rounds) + 1, today)
-                role = await game_ping_role(guild, conf)
+                role = await claim_game_ping(guild, conf, today)
                 ping = f"\n{role.mention}" if role else ""
                 message = await send_card(
                     channel.send,

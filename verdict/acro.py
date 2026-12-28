@@ -30,7 +30,7 @@ from .constants import (
     ACRO_THREE_LETTERS_FROM,
 )
 from .settings_panel import PanelError
-from .notifications import game_mentions, game_ping_role
+from .notifications import claim_game_ping, game_mentions
 
 log = logging.getLogger("red.evac-cogs.verdict")
 _DISCORD_ERRORS = (discord.Forbidden, discord.NotFound, discord.HTTPException)
@@ -124,8 +124,8 @@ class AcroMixin:
                    "phase": "submit", "started_ts": now_ts, "submit_ends_ts": now_ts + ACRO_SUBMIT_SECONDS,
                    "vote_ends_ts": None, "channel_id": channel.id, "message_id": None, "vote_message_id": None,
                    "entries": {}, "order": [], "removed": [], "votes": {}, "manual": manual}
+            role = None if manual else await claim_game_ping(guild, conf, engine.pt_date(now_ts))
             view = ui.submit_view(rid)
-            role = None if manual else await game_ping_role(guild, conf)
             try:
                 msg = await channel.send(content=role.mention if role else None, embed=ui.submit_embed(cur),
                                          view=view, allowed_mentions=game_mentions(role))

@@ -1,7 +1,7 @@
 """Config defaults and fixed values for verdict (Daily Verdict)."""
 from zoneinfo import ZoneInfo
 
-COG_VERSION = "1.12.0"
+COG_VERSION = "1.12.1"
 CONFIG_IDENTIFIER = 0x7E4D1C70
 HOME_TZ = ZoneInfo("America/Los_Angeles")
 
@@ -67,6 +67,7 @@ DEFAULT_GUILD = {
     "question_hour": DEFAULT_POST_HOUR,
     "post_hour": 9,  # legacy key retained solely to preserve existing Acrophobia times
     "ping_role_id": None,         # None uses the server's default role, 0 explicitly disables pings
+    "daily_game_ping": {},        # Pacific date reserved by the first game to ping
     "wordle_reminder_date": "",   # last successful reminder, Pacific date
     "mind_reader_role_id": None,  # monthly title
     "queue": [],                  # approved questions waiting their turn: {question, options, submitter_id}

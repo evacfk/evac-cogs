@@ -81,7 +81,7 @@ def build_specs():
              fmt=lambda v, g: f"{v['hour']}:00 Pacific" if v else "?", button="Edit…",
              fields=(Field("hour", "Pacific hour the question goes out (0-23)", value=lambda v: str(v["hour"]), max_length=2),)),
         Spec("ping_role", "Ping role", "Daily post", "role", get=_ping_role_get, apply=_apply("_apply_ping_role"),
-             fmt=_role_fmt("no ping"), clearable=True, help="Pinged for new daily games and the Wordle reminder."),
+             fmt=_role_fmt("no ping"), clearable=True, help="Pinged when the first game opens each Pacific day."),
         Spec("threads", "Discussion threads", "Daily post", "toggle", get=_conf("threads_enabled"),
              apply=_apply("_apply_threads"), help="A voters-only discussion thread per question."),
         Spec("drop_enabled", "Rabbit Drop pilot", "Daily post", "toggle", get=_conf("drop_enabled"),

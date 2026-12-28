@@ -116,24 +116,27 @@ async def test_tick_posts_once_a_day_at_the_right_hour(env):
     assert msg.embed.title.endswith("#1") and len(cur["options"]) >= 2
 
 
-async def test_daily_game_openings_ping_the_role(env):
+async def test_daily_game_openings_share_one_role_ping_per_day(env):
+    import asyncio
+
     role = env.g.add_role(1586972205412257792, "Daily Games")
     now = ts(2026, 10, 5)
     await env.conf.acro_enabled.set(True)
-    await env.cog._tick(env.g, now)
-    await env.cog._acro_tick(env.g, now)
-    await env.cog._drop_tick(env.g, now)
+    await asyncio.gather(env.cog._tick(env.g, now), env.cog._acro_tick(env.g, now), env.cog._drop_tick(env.g, now))
 
     assert len(env.chan.sent) == 3
-    for post in env.chan.sent:
-        assert role.mention in post.content
-        mentions = post.kw["allowed_mentions"]
-        assert mentions.roles == [role]
-        assert mentions.users is mentions.everyone is False
-    assert env.chan.sent[2].content.startswith("🐇 **Rabbit Drop")
+    pings = [post for post in env.chan.sent if role.mention in (post.content or "")]
+    assert len(pings) == 1
+    mentions = pings[0].kw["allowed_mentions"]
+    assert mentions.roles == [role]
+    assert mentions.users is mentions.everyone is False
+
+    await env.cog._drop_tick(env.g, ts(2026, 10, 6))
+    assert env.chan.sent[-1].content.startswith("🐇 **Rabbit Drop")
+    assert role.mention in env.chan.sent[-1].content
 
     await env.cog._apply_ping_role(env.g, None, None)
-    await env.cog._drop_tick(env.g, ts(2026, 10, 6))
+    await env.cog._drop_tick(env.g, ts(2026, 10, 7))
     assert role.mention not in env.chan.sent[-1].content
 
 
@@ -142,7 +145,7 @@ async def test_wordle_reminds_once_per_pacific_day_in_bot_commands(env):
 
     from verdict.notifications import wordle_tick
 
-    role = env.g.add_role(1586972205412257792, "Daily Games")
+    env.g.add_role(1586972205412257792, "Daily Games")
     channel = env.g.add_channel(1546909458582474772, "bot-commands")
     await env.conf.enabled.set(False)
 
@@ -153,8 +156,8 @@ async def test_wordle_reminds_once_per_pacific_day_in_bot_commands(env):
     assert not channel.sent
     await asyncio.gather(tick(5, 9), tick(5, 9))
     assert len(channel.sent) == 1
-    assert channel.sent[0].content == f"{role.mention} Play today’s Wordle with `/wordle`."
-    assert channel.sent[0].kw["allowed_mentions"].roles == [role]
+    assert channel.sent[0].content == "Play today’s Wordle with `/wordle`."
+    assert channel.sent[0].kw["allowed_mentions"].roles is False
     assert await env.conf.wordle_reminder_date() == "2026-10-05"
     await tick(6, 9)
     assert len(channel.sent) == 2

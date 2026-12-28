@@ -27,7 +27,7 @@ Use it to answer "does a cog already cover this?" and "what depends on this cog?
 - **secrethunt** 1.16.0: Retired Secret Hunt: a one-time command that unpins everything the hunt pinned.
 - **serverpulse** 1.8.1: Server activity analytics: busy/quiet hours, reports, heatmap, live board, digests, and an approval-gated weekly recap.
 - **tgfeed** tg-v4: Telegram forum group photos/videos -> Discord channels, media only, read-only and throttled.
-- **verdict** 1.12.0: Daily Verdict crowd questions, Acrophobia and the 14-day Rabbit Drop pilot.
+- **verdict** 1.12.1: Daily Verdict crowd questions, Acrophobia and the 14-day Rabbit Drop pilot.
 - **wonderdecay** 1.1.0: Wondercoin decay for inactive members, with a protected floor.
 - **wonderevents** 1.5.0: Movie and game nights: RSVP buttons, Discord scheduled events, votes, reminders and attendance.
 - **wonderland** 1.14.23: The Wonderland guidebook: .wld command guide, server map and mod cheat sheet, plus the intro form and member stats.
@@ -196,7 +196,7 @@ Needs: telethon · Config scopes: global
 Data: This cog stores no end-user data.
 
 ### verdict
-v1.12.0 · Verdict · 5488 lines · 150 tests
+v1.12.1 · Verdict · 5499 lines · 150 tests
 Commands:
 - `.verdict`: add, post, queue, remove, results, settings, suggest, top, version
 - Standalone: `.rabbitdrop`
