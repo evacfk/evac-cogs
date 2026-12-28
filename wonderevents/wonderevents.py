@@ -19,6 +19,8 @@ import logging
 import re
 import time
 from datetime import datetime, timedelta, timezone
+from io import BytesIO
+from urllib.parse import urlsplit
 
 import discord
 from redbot.core import Config, commands
@@ -49,6 +51,7 @@ from .constants import (
 log = logging.getLogger("red.evac-cogs.wonderevents")
 
 _DISCORD_ERRORS = (discord.Forbidden, discord.NotFound, discord.HTTPException)
+_IMAGE_EXTENSIONS = {"image/png": "png", "image/jpeg": "jpg", "image/gif": "gif", "image/webp": "webp"}
 _POLL_QUESTIONS = {"movie": "What should we watch?", "game": "What should we play?"}
 
 
@@ -77,10 +80,12 @@ class RSVPView(discord.ui.View):
 
 
 class EventModal(discord.ui.Modal):
-    def __init__(self, cog, *, guild_id: int, kind: str, host_id: int, event_id: int | None = None, values: dict | None = None):
+    def __init__(self, cog, *, guild_id: int, kind: str, host_id: int, event_id: int | None = None,
+                 values: dict | None = None, original_values: dict | None = None):
         super().__init__(title="Edit event" if event_id else "New event", timeout=900)
         self.cog, self.guild_id, self.kind, self.host_id, self.event_id = cog, guild_id, kind, host_id, event_id
         v = values or {}
+        self.original_values = original_values if original_values is not None else v
         self.f_title = discord.ui.TextInput(label="Title", max_length=100, default=v.get("title"))
         self.f_when = discord.ui.TextInput(
             label="When (your timezone unless you add one)", max_length=60, default=v.get("when"),
@@ -225,18 +230,21 @@ class WonderEvents(commands.Cog):
         async with self.config.guild(guild).events() as events:
             events[str(ev["id"])] = ev
 
-    async def _render(self, guild, ev: dict) -> None:
+    async def _render(self, guild, ev: dict, **message_changes) -> bool:
         """Re-draw the announcement (buttons removed once it's over)."""
         channel = guild.get_channel(ev.get("channel_id") or 0)
         if channel is None or not ev.get("message_id"):
-            return
+            return False
         over = ev.get("ended") or ev.get("cancelled")
         try:
             await channel.get_partial_message(ev["message_id"]).edit(
                 embed=embeds.event_embed(ev, guild_id=guild.id), view=None if over else self.rsvp_view,
+                **message_changes,
             )
+            return True
         except _DISCORD_ERRORS:
             log.warning("wonderevents: could not update the post for event #%s", ev["id"])
+            return False
 
     async def _scheduled(self, guild, ev):
         seid = ev.get("scheduled_event_id")
@@ -255,17 +263,31 @@ class WonderEvents(commands.Cog):
     async def handle_form(self, interaction, modal: EventModal) -> None:
         guild = interaction.guild
         vals = modal.values()
-        tz = await self._member_tz(interaction.user)
+        is_edit = modal.event_id is not None
+        original = modal.original_values
+        replace_image = not is_edit or vals["image"] != (original.get("image") or "")
+        start = None
+        image = None
         try:
-            start = engine.parse_when(vals["when"], datetime.now(timezone.utc), tz)
-        except engine.WhenError as exc:
+            if not is_edit or vals["when"] != original.get("when"):
+                tz = await self._member_tz(interaction.user)
+                start = engine.parse_when(vals["when"], datetime.now(timezone.utc), tz)
+            if replace_image and vals["image"] and not (is_edit and vals["image"].lower() == "remove"):
+                url = urlsplit(vals["image"])
+                if url.scheme not in ("http", "https") or not url.hostname:
+                    raise ValueError("Enter a direct image URL beginning with https://.")
+                if url.hostname in {"cdn.discordapp.com", "media.discordapp.net"}:
+                    raise ValueError("Discord image links expire. For an uploaded poster, leave the URL blank "
+                                     "and attach the file to `.event edit <ID>` once the event is posted.")
+                image = vals["image"]
+        except ValueError as exc:
             retry = OpenFormView(self, author_id=interaction.user.id, label="Fix it", guild_id=modal.guild_id,
-                                 kind=modal.kind, host_id=modal.host_id, event_id=modal.event_id, values=vals)
+                                 kind=modal.kind, host_id=modal.host_id, event_id=modal.event_id, values=vals,
+                                 original_values=original)
             await interaction.response.send_message(f"\N{WARNING SIGN} {exc}", view=retry, ephemeral=True)
             return
         if not vals["title"]:
             vals["title"] = "Event"
-        image = vals["image"] if vals["image"].startswith(("http://", "https://")) else None
         if modal.event_id is None:
             await interaction.response.defer(ephemeral=True, thinking=True)
             ev, note = await self.create_event(guild, kind=modal.kind, host_id=modal.host_id, title=vals["title"],
@@ -276,7 +298,7 @@ class WonderEvents(commands.Cog):
         else:
             await interaction.response.defer(ephemeral=True, thinking=True)
             note = await self.update_event(guild, modal.event_id, title=vals["title"], start=start,
-                                           desc=vals["desc"], image=image)
+                                           desc=vals["desc"], image=image, replace_image=replace_image)
             await interaction.followup.send(note, ephemeral=True)
 
     async def create_event(self, guild, *, kind, host_id, title, start, desc, image, options, created_by):
@@ -346,17 +368,72 @@ class WonderEvents(commands.Cog):
             log.exception("wonderevents: could not post the poll")
             return None
 
-    async def update_event(self, guild, event_id, *, title, start, desc, image):
+    def _image_path(self, guild_id, filename):
+        from redbot.core.data_manager import cog_data_path
+
+        return cog_data_path(self) / "event_images" / str(guild_id) / filename
+
+    def _remove_image_file(self, guild_id, filename):
+        if filename:
+            try:
+                self._image_path(guild_id, filename).unlink(missing_ok=True)
+            except OSError:
+                log.warning("wonderevents: could not remove event image %s", filename, exc_info=True)
+
+    async def _replace_event_image(self, guild, event_id, attachment):
+        extension = _IMAGE_EXTENSIONS.get(attachment.content_type)
+        if extension is None:
+            return "Attach a PNG, JPEG, GIF or WebP image."
+        if attachment.size > getattr(guild, "filesize_limit", 10 * 1024 * 1024):
+            return "That image is too large for me to upload in this server."
+        try:
+            data = await attachment.read()
+        except _DISCORD_ERRORS:
+            return "I couldn't download that image. Try attaching it again."
+
+        async with self._lock(guild.id):
+            ev = await self._get_event(guild, event_id)
+            if ev is None:
+                return "That event doesn't exist."
+            old_image = ev.get("image_attachment")
+            filename = f"event-{event_id}-{attachment.id}.{extension}"
+            path = self._image_path(guild.id, filename)
+            try:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(data)
+            except OSError:
+                log.warning("wonderevents: could not save the image for event #%s", event_id, exc_info=True)
+                return "I couldn't save that image."
+            ev.update(image=None, image_attachment=filename)
+            with BytesIO(data) as stream:
+                posted = await self._render(guild, ev, attachments=[discord.File(stream, filename=filename)])
+            if not posted:
+                if old_image != filename:
+                    self._remove_image_file(guild.id, filename)
+                return "I couldn't update the original event post."
+            await self._save_event(guild, ev)
+            if old_image != filename:
+                self._remove_image_file(guild.id, old_image)
+        return f"\N{WHITE HEAVY CHECK MARK} Updated the image on event #{event_id}."
+
+    async def update_event(self, guild, event_id, *, title, start, desc, image, replace_image=True):
         async with self._lock(guild.id):
             ev = await self._get_event(guild, event_id)
             if ev is None or ev.get("cancelled") or ev.get("ended"):
                 return "That event doesn't exist or is already over."
-            moved = abs(ev["start_ts"] - start.timestamp()) > 1
-            ev.update(title=title[:100], desc=desc[:1000] if desc else "", image=image, start_ts=start.timestamp())
+            moved = start is not None and abs(ev["start_ts"] - start.timestamp()) > 1
+            ev.update(title=title[:100], desc=desc[:1000] if desc else "")
             if moved:
-                ev.update(reminded=False, started=False, last_sample=0)
+                ev.update(start_ts=start.timestamp(), reminded=False, started=False, last_sample=0)
+            old_image = None
+            if replace_image:
+                old_image = ev.pop("image_attachment", None)
+                ev["image"] = image
+            changes = {"attachments": []} if old_image else {}
+            if not await self._render(guild, ev, **changes):
+                return "I couldn't update the original event post."
             await self._save_event(guild, ev)
-        await self._render(guild, ev)
+            self._remove_image_file(guild.id, old_image)
         role = guild.get_role(ev.get("role_id") or 0)
         if role is not None:
             try:
@@ -366,8 +443,13 @@ class WonderEvents(commands.Cog):
         se = await self._scheduled(guild, ev)
         if se is not None:
             try:
-                await se.edit(name=ev["title"], description=(ev["desc"] or ev["title"])[:1000],
-                              start_time=start.astimezone(timezone.utc))
+                times = {}
+                if moved:
+                    times = {
+                        "start_time": start.astimezone(timezone.utc),
+                        "end_time": start.astimezone(timezone.utc) + timedelta(minutes=ev["duration"]),
+                    }
+                await se.edit(name=ev["title"], description=(ev["desc"] or ev["title"])[:1000], **times)
             except _DISCORD_ERRORS:
                 pass
         if moved and ev.get("message_id"):
@@ -376,7 +458,7 @@ class WonderEvents(commands.Cog):
             if channel is not None and going:
                 try:
                     await channel.send(
-                        f"\N{SPIRAL CALENDAR PAD} **{ev['title']}** moved to <t:{int(ev['start_ts'])}:F> "
+                        f"\N{SPIRAL CALENDAR PAD} **{ev['title']}** moved to <t:{int(ev['start_ts'])}:F> (your local time) "
                         + " ".join(f"<@{u}>" for u in going[:40]),
                         reference=channel.get_partial_message(ev["message_id"]),
                         allowed_mentions=discord.AllowedMentions(users=True, roles=False, everyone=False),
@@ -390,16 +472,17 @@ class WonderEvents(commands.Cog):
     async def handle_rsvp(self, interaction, choice: str) -> None:
         guild = interaction.guild
         message_id = interaction.message.id
+        await interaction.response.defer()
         async with self._lock(guild.id):
             events = await self.config.guild(guild).events()
             ev = next((e for e in events.values() if e.get("message_id") == message_id), None)
             if ev is None or ev.get("ended") or ev.get("cancelled"):
-                await interaction.response.send_message("This event is over.", ephemeral=True)
+                await interaction.followup.send("This event is over.", ephemeral=True)
                 return
             engine.toggle_rsvp(ev.setdefault("rsvp", {}), interaction.user.id, choice)
             await self._save_event(guild, ev)
-        await self._sync_role(guild, ev, interaction.user)
-        await interaction.response.edit_message(embed=embeds.event_embed(ev, guild_id=guild.id), view=self.rsvp_view)
+            await self._sync_role(guild, ev, interaction.user)
+            await interaction.edit_original_response(embed=embeds.event_embed(ev, guild_id=guild.id), view=self.rsvp_view)
 
     async def _sync_role(self, guild, ev, member) -> None:
         """Going or Maybe holds the event role; anything else (or toggling off) drops it."""
@@ -453,11 +536,14 @@ class WonderEvents(commands.Cog):
                 fresh = await self._get_event(guild, ev_id)  # a button/edit may have landed meanwhile
                 if fresh is None:
                     continue
+                actions = engine.due_actions(fresh, now_ts, remind)
+                if not actions:
+                    continue
                 for action in actions:
                     await getattr(self, f"_do_{action}")(guild, fresh, now_ts)
                 await self._save_event(guild, fresh)
-            if {"start", "end"} & set(actions):
-                await self._render(guild, fresh)
+                if {"start", "end"} & set(actions):
+                    await self._render(guild, fresh)
 
     async def _ping_reply(self, guild, ev, text, ids):
         channel = guild.get_channel(ev.get("channel_id") or 0)
@@ -601,8 +687,15 @@ class WonderEvents(commands.Cog):
 
     @event.command(name="edit")
     async def event_edit(self, ctx: commands.Context, event_id: int):
-        """Change an event's title, time, description or image."""
+        """Edit an event. Attach an image to the command to replace the poster."""
         if not await self._require_host(ctx):
+            return
+        attachments = getattr(getattr(ctx, "message", None), "attachments", ())
+        if attachments:
+            if len(attachments) != 1:
+                await ctx.send("Attach one image to replace the event poster.")
+                return
+            await ctx.send(await self._replace_event_image(ctx.guild, event_id, attachments[0]))
             return
         ev = await self._get_event(ctx.guild, event_id)
         if ev is None or ev.get("ended") or ev.get("cancelled"):
@@ -613,7 +706,10 @@ class WonderEvents(commands.Cog):
         view = OpenFormView(self, author_id=ctx.author.id, label="Edit the event", guild_id=ctx.guild.id,
                             kind=ev["kind"], host_id=ev.get("host_id") or ctx.author.id, event_id=event_id,
                             values={"title": ev["title"], "when": when, "desc": ev.get("desc"), "image": ev.get("image")})
-        await ctx.send(f"Editing event #{event_id}.", view=view)
+        prompt = f"Editing event #{event_id}. To upload a poster, attach it to `.event edit {event_id}`."
+        if ev.get("image_attachment"):
+            prompt += " Type `remove` in the Image URL field to remove the current poster."
+        await ctx.send(prompt, view=view)
 
     @event.command(name="cancel")
     async def event_cancel(self, ctx: commands.Context, event_id: int):
@@ -628,7 +724,7 @@ class WonderEvents(commands.Cog):
             ev["cancelled"] = True
             await self._drop_role(ctx.guild, ev)
             await self._save_event(ctx.guild, ev)
-        await self._render(ctx.guild, ev)
+            await self._render(ctx.guild, ev)
         se = await self._scheduled(ctx.guild, ev)
         if se is not None:
             try:

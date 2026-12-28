@@ -99,9 +99,6 @@ class Interaction:
             def is_done(self):
                 return False
 
-            async def edit_message(self, **kw):
-                outer.edits.append(kw)
-
             async def send_message(self, text=None, **kw):
                 outer.sent.append((text, kw))
 
@@ -116,6 +113,9 @@ class Interaction:
                 outer.sent.append((text, kw))
 
         self.response, self.followup = Resp(), Followup()
+
+    async def edit_original_response(self, **kw):
+        self.edits.append(kw)
 
 
 async def test_create_posts_pings_schedules_and_votes(env):
@@ -419,3 +419,80 @@ async def test_removed_setter_commands_are_gone(env):
         assert not hasattr(env.mod.WonderEvents, gone)
     for kept in ("event_list", "event_create", "event_edit", "event_cancel", "event_poll", "event_settings", "event_version"):
         assert hasattr(env.mod.WonderEvents, kept)
+
+
+async def test_event_times_are_labeled_next_to_the_timestamp(env):
+    await _setup(env)
+    ev, _ = await _create(env, options=())
+    field = env.chan.sent[0].embed.fields[0]
+    assert f"<t:{int(ev['start_ts'])}:F> (your local time)" in field.value
+    assert f"<t:{int(ev['start_ts'])}:f> (your local time)" in env.mod.embeds.list_text([ev])
+
+
+async def test_event_edit_upload_replaces_poster_on_original_message(env, monkeypatch, tmp_path):
+    from redbot.core import data_manager
+
+    await _setup(env)
+    ev, _ = await _create(env)
+    post, poll = env.chan.sent
+    await env.cog.handle_rsvp(Interaction(env.guild, 5, message=post), "going")
+    monkeypatch.setattr(data_manager, "cog_data_path", lambda cog: tmp_path)
+    image = b"poster bytes"
+
+    async def read():
+        return image
+
+    attachment = types.SimpleNamespace(id=99, content_type="image/png", size=len(image), read=read)
+    replies = []
+
+    async def send(text=None, **kw):
+        replies.append(text)
+
+    ctx = types.SimpleNamespace(
+        guild=env.guild, author=types.SimpleNamespace(
+            id=42, guild=env.guild, roles=[types.SimpleNamespace(id=723377047950590033)],
+        ),
+        message=types.SimpleNamespace(attachments=[attachment]), send=send,
+    )
+    fn = getattr(env.mod.WonderEvents.event_edit, "callback", env.mod.WonderEvents.event_edit)
+    await fn(env.cog, ctx, ev["id"])
+    assert "Updated the image" in replies[-1]
+    saved = await env.cog._get_event(env.guild, ev["id"])
+    assert (saved["message_id"], saved["poll_message_id"]) == (post.id, poll.id)
+    assert saved["start_ts"] == ev["start_ts"] and saved["rsvp"] == {"5": "going"}
+    assert len(env.chan.sent) == 2
+    assert list(tmp_path.rglob("*.png"))[0].read_bytes() == image
+    assert post.attachments[0].filename == saved["image_attachment"]
+    it = Interaction(env.guild, 6, message=post)
+    await env.cog.handle_rsvp(it, "maybe")
+    edited = it.edits[0]["embed"]
+    url = edited.image.url if hasattr(edited, "image") else edited.image_url
+    assert url == f"attachment://{saved['image_attachment']}"
+
+
+async def test_event_edit_image_link_keeps_original_start_after_event_begins(env, monkeypatch):
+    await _setup(env)
+    ev, _ = await _create(env, options=())
+    await env.cog._tick(env.guild, START.timestamp() + 30)
+    monkeypatch.setattr(env.mod, "datetime", type("D", (), {
+        "now": staticmethod(lambda tz=None: datetime(2026, 10, 18, 1, 1, tzinfo=timezone.utc)),
+        "fromtimestamp": datetime.fromtimestamp,
+    }))
+    it = Interaction(env.guild, 42)
+    it.user.roles = [types.SimpleNamespace(id=723377047950590033)]
+
+    async def send(text=None, **kw):
+        await it.response.send_message(text, **kw)
+
+    ctx = types.SimpleNamespace(guild=env.guild, author=it.user, send=send)
+    fn = getattr(env.mod.WonderEvents.event_edit, "callback", env.mod.WonderEvents.event_edit)
+    await fn(env.cog, ctx, ev["id"])
+    _, prompt = it.sent[-1]
+    form = env.mod.EventModal(env.cog, **prompt["view"].modal_kw)
+    vals = form.values()
+    vals["image"] = "https://example.com/new-poster.png"
+    monkeypatch.setattr(form, "values", lambda: vals)
+    await env.cog.handle_form(it, form)
+    saved = await env.cog._get_event(env.guild, ev["id"])
+    assert saved["started"] and saved["start_ts"] == ev["start_ts"]
+    assert saved["image"] == vals["image"]

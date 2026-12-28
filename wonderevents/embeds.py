@@ -28,7 +28,7 @@ def event_embed(ev: dict, *, guild_id: int):
     else:
         title, color = f"{emoji} {ev['title']}", COLOR_EVENT
     e = discord.Embed(title=title[:256], description=(ev.get("desc") or None), color=discord.Color(color))
-    e.add_field(name="\N{SPIRAL CALENDAR PAD} When", value=f"<t:{ts}:F>\n<t:{ts}:R>", inline=True)
+    e.add_field(name="\N{SPIRAL CALENDAR PAD} When", value=f"<t:{ts}:F> (your local time)\n<t:{ts}:R>", inline=True)
     if ev.get("host_id"):
         e.add_field(name="\N{MICROPHONE} Host", value=f"<@{ev['host_id']}>", inline=True)
     lists = engine.rsvp_lists(ev.get("rsvp") or {})
@@ -41,9 +41,11 @@ def event_embed(ev: dict, *, guild_id: int):
         e.add_field(name="\N{BELL} Reminder from Discord",
                     value=f"[Click *Interested* here](https://discord.com/events/{guild_id}/{ev['scheduled_event_id']})",
                     inline=False)
-    if ev.get("image"):
+    if ev.get("image_attachment"):
+        e.set_image(url=f"attachment://{ev['image_attachment']}")
+    elif ev.get("image"):
         e.set_image(url=ev["image"])
-    e.set_footer(text=f"Event #{ev['id']} · times show in your own timezone")
+    e.set_footer(text=f"Event #{ev['id']}")
     return e
 
 
@@ -54,5 +56,5 @@ def list_text(events: list[dict]) -> str:
     for ev in events:
         going = len(engine.rsvp_lists(ev.get("rsvp") or {})["going"])
         state = " (LIVE)" if ev.get("started") else ""
-        lines.append(f"`#{ev['id']}` {ev.get('emoji') or ''} **{ev['title']}**{state} — <t:{int(ev['start_ts'])}:f> · {going} going")
+        lines.append(f"`#{ev['id']}` {ev.get('emoji') or ''} **{ev['title']}**{state} — <t:{int(ev['start_ts'])}:f> (your local time) · {going} going")
     return "\n".join(lines)

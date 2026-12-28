@@ -132,8 +132,8 @@ PAGES = (
         Entry(".userinfo [@user]", "details about a member", requires=("userinfo",)),
     )),
     Page("community", "🎉", "Community & Events", "What's happening in the server.", (
-        Entry(".event list", "upcoming and live events", requires=("event list",)),
-        Entry(".event mytz", "set your timezone for event times", requires=("event mytz",)),
+        Entry(".event list", "upcoming and live events in your local time", requires=("event list",)),
+        Entry(".event mytz", "set the timezone used when you type event times", requires=("event mytz",)),
         Entry(".hg", "The Hunger Games: volunteer, sponsor a tribute, your stats and the Hall of Victors",
               requires=("hg",)),
         Entry(".hg wager", "open your private wager panel in #bot-commands during the predictions pilot. "
@@ -175,6 +175,7 @@ PAGES = (
         Entry(".card diagnostics", "usage report and a read-only card rotation shortlist", requires=("card diagnostics",)),
         Entry(".event adventure", "start The Lost Lantern cooperative pilot in this channel. Add cancel to end it early", requires=("event adventure",)),
         Entry(".event create <kind>", "schedule a movie or game night", requires=("event create",)),
+        Entry(".event edit <ID>", "edit an event or attach a new poster to the command", requires=("event edit",)),
         Entry("{cmds}", "open a settings panel (needs Manage Server)",
               expand=("lurkerset", "minigamehub", "rejoinwatch", "celebrations", "puzzle", "introform", "introcleanup",
                       "gambleset", "duelset", "wonderjackset", "redditfeed", "tgfeed")),
