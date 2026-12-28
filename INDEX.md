@@ -29,8 +29,8 @@ Use it to answer "does a cog already cover this?" and "what depends on this cog?
 - **tgfeed** tg-v4: Telegram forum group photos/videos -> Discord channels, media only, read-only and throttled.
 - **verdict** 1.12.1: Daily Verdict crowd questions, Acrophobia and the 14-day Rabbit Drop pilot.
 - **wonderdecay** 1.1.0: Wondercoin decay for inactive members, with a protected floor.
-- **wonderevents** 1.5.1: Movie and game nights: RSVP buttons, Discord scheduled events, votes, reminders and attendance.
-- **wonderland** 1.14.24: The Wonderland guidebook: .wld command guide, server map and mod cheat sheet, plus the intro form and member stats.
+- **wonderevents** 1.5.2: Movie and game nights: RSVP buttons, Discord scheduled events, votes, reminders and attendance.
+- **wonderland** 1.14.25: The Wonderland guidebook: .wld command guide, server map and mod cheat sheet, plus the intro form and member stats.
 - **wonderlandprofile** 1.8.0: Avatar-matched member cards, achievements and a private profile studio.
 - **wonderpet** 1.4.0: One server pet raised together in #cuddle: daily free care, coin treats, weekly top carers, evolution.
 
@@ -213,7 +213,7 @@ Needs: no extra pip packages · Config scopes: guild
 Data: This cog stores each member's ID, last activity time and whether they were warned about decay.
 
 ### wonderevents
-v1.5.1 · WonderEvents · 1451 lines · 37 tests
+v1.5.2 · WonderEvents · 1499 lines · 38 tests
 Commands:
 - `.event|events`: adventure, attendance, cancel, create, edit, list, mytz, poll, regulars, settings, version
 Links: calls characterbuild
@@ -221,7 +221,7 @@ Needs: no extra pip packages · Config scopes: guild, member
 Data: This cog stores, per event, the user IDs of members who RSVP'd and how many minutes each member spent in voice while the event ran, plus a staff member's chosen timezone…
 
 ### wonderland
-v1.14.24 · IntroCleanup, IntroForm, MyStats, Wonderland · 4945 lines · 313 tests
+v1.14.25 · IntroCleanup, IntroForm, MyStats, Wonderland · 4945 lines · 313 tests
 Commands:
 - `.introcleanup|ic`: settings, sweep
 - `.introform`: panel, prune, settings

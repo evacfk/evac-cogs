@@ -174,7 +174,7 @@ PAGES = (
               requires=("lumi say",)),
         Entry(".card diagnostics", "usage report and a read-only card rotation shortlist", requires=("card diagnostics",)),
         Entry(".event adventure", "start The Lost Lantern cooperative pilot in this channel. Add cancel to end it early", requires=("event adventure",)),
-        Entry(".event create <kind>", "schedule a movie or game night", requires=("event create",)),
+        Entry(".event create <kind>", "schedule a movie or game night. Attach an image to the command to use it as the poster", requires=("event create",)),
         Entry(".event edit <ID>", "edit an event or attach a new poster to the command", requires=("event edit",)),
         Entry("{cmds}", "open a settings panel (needs Manage Server)",
               expand=("lurkerset", "minigamehub", "rejoinwatch", "celebrations", "puzzle", "introform", "introcleanup",

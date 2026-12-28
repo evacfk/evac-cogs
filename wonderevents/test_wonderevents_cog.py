@@ -496,3 +496,41 @@ async def test_event_edit_image_link_keeps_original_start_after_event_begins(env
     saved = await env.cog._get_event(env.guild, ev["id"])
     assert saved["started"] and saved["start_ts"] == ev["start_ts"]
     assert saved["image"] == vals["image"]
+
+
+async def test_create_command_uses_uploaded_poster_after_retry(env, monkeypatch, tmp_path):
+    from redbot.core import data_manager
+
+    await _setup(env)
+    monkeypatch.setattr(data_manager, "cog_data_path", lambda cog: tmp_path)
+    monkeypatch.setattr(env.mod, "datetime", type("D", (), {
+        "now": staticmethod(lambda tz=None: datetime(2026, 10, 3, tzinfo=timezone.utc)),
+    }))
+    data = b"poster bytes"
+
+    async def read():
+        return data
+
+    attachment = types.SimpleNamespace(id=100, content_type="image/png", size=len(data), read=read)
+    it = Interaction(env.guild, 42)
+    it.user.roles = [types.SimpleNamespace(id=723377047950590033)]
+    ctx = types.SimpleNamespace(guild=env.guild, author=it.user, send=it.response.send_message,
+                                message=types.SimpleNamespace(attachments=[attachment]))
+    command = getattr(env.mod.WonderEvents.event_create, "callback", env.mod.WonderEvents.event_create)
+    await command(env.cog, ctx, "movie")
+    _, prompt = it.sent[-1]
+    form = env.mod.EventModal(env.cog, **prompt["view"].modal_kw)
+    await env.cog.handle_form(it, form)
+    _, retry = it.sent[-1]
+    form = env.mod.EventModal(env.cog, **retry["view"].modal_kw)
+    vals = {**form.values(), "when": "Oct 17 6pm PT"}
+    monkeypatch.setattr(form, "values", lambda: vals)
+    await env.cog.handle_form(it, form)
+    assert "Posted event #1" in it.sent[-1][0]
+    ev = await env.cog._get_event(env.guild, 1)
+    post = env.chan.sent[0]
+    filename = post.kw["file"].filename
+    assert ev["image_attachment"] == filename and ev["image"] is None
+    url = post.embed.image.url if hasattr(post.embed, "image") else post.embed.image_url
+    assert url == f"attachment://{filename}"
+    assert list(tmp_path.rglob(filename))[0].read_bytes() == data

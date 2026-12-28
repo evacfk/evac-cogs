@@ -81,11 +81,13 @@ class RSVPView(discord.ui.View):
 
 class EventModal(discord.ui.Modal):
     def __init__(self, cog, *, guild_id: int, kind: str, host_id: int, event_id: int | None = None,
-                 values: dict | None = None, original_values: dict | None = None):
+                 values: dict | None = None, original_values: dict | None = None,
+                 attachment: discord.Attachment | None = None):
         super().__init__(title="Edit event" if event_id else "New event", timeout=900)
         self.cog, self.guild_id, self.kind, self.host_id, self.event_id = cog, guild_id, kind, host_id, event_id
         v = values or {}
         self.original_values = original_values if original_values is not None else v
+        self.attachment = attachment
         self.f_title = discord.ui.TextInput(label="Title", max_length=100, default=v.get("title"))
         self.f_when = discord.ui.TextInput(
             label="When (your timezone unless you add one)", max_length=60, default=v.get("when"),
@@ -93,8 +95,6 @@ class EventModal(discord.ui.Modal):
         )
         self.f_desc = discord.ui.TextInput(label="Description", style=discord.TextStyle.paragraph, required=False,
                                            max_length=1000, default=v.get("desc"))
-        self.f_image = discord.ui.TextInput(label="Image URL (optional)", required=False, max_length=400,
-                                            default=v.get("image"), placeholder="https://… poster or banner")
         self.add_item(self.f_title)
         self.add_item(self.f_when)
         self.add_item(self.f_desc)
@@ -105,7 +105,11 @@ class EventModal(discord.ui.Modal):
                 max_length=600, default=v.get("options"), placeholder="Project Hail Mary\nDune: Part Two\n…",
             )
             self.add_item(self.f_options)
-        self.add_item(self.f_image)
+        self.f_image = None
+        if attachment is None:
+            self.f_image = discord.ui.TextInput(label="Image URL (optional)", required=False, max_length=400,
+                                                default=v.get("image"), placeholder="https://… poster or banner")
+            self.add_item(self.f_image)
 
     def values(self) -> dict:
         return {
@@ -113,7 +117,7 @@ class EventModal(discord.ui.Modal):
             "when": (self.f_when.value or "").strip(),
             "desc": (self.f_desc.value or "").strip(),
             "options": (self.f_options.value or "").strip() if self.f_options else "",
-            "image": (self.f_image.value or "").strip(),
+            "image": (self.f_image.value or "").strip() if self.f_image else "",
         }
 
     async def on_submit(self, interaction):
@@ -278,12 +282,12 @@ class WonderEvents(commands.Cog):
                     raise ValueError("Enter a direct image URL beginning with https://.")
                 if url.hostname in {"cdn.discordapp.com", "media.discordapp.net"}:
                     raise ValueError("Discord image links expire. For an uploaded poster, leave the URL blank "
-                                     "and attach the file to `.event edit <ID>` once the event is posted.")
+                                     "and attach the file to your `.event create` or `.event edit` message.")
                 image = vals["image"]
         except ValueError as exc:
             retry = OpenFormView(self, author_id=interaction.user.id, label="Fix it", guild_id=modal.guild_id,
                                  kind=modal.kind, host_id=modal.host_id, event_id=modal.event_id, values=vals,
-                                 original_values=original)
+                                 original_values=original, attachment=modal.attachment)
             await interaction.response.send_message(f"\N{WARNING SIGN} {exc}", view=retry, ephemeral=True)
             return
         if not vals["title"]:
@@ -293,7 +297,7 @@ class WonderEvents(commands.Cog):
             ev, note = await self.create_event(guild, kind=modal.kind, host_id=modal.host_id, title=vals["title"],
                                                start=start, desc=vals["desc"], image=image,
                                                options=engine.poll_options(vals["options"], POLL_MAX_OPTIONS),
-                                               created_by=interaction.user.id)
+                                               created_by=interaction.user.id, attachment=modal.attachment)
             await interaction.followup.send(note, ephemeral=True)
         else:
             await interaction.response.defer(ephemeral=True, thinking=True)
@@ -301,13 +305,20 @@ class WonderEvents(commands.Cog):
                                            desc=vals["desc"], image=image, replace_image=replace_image)
             await interaction.followup.send(note, ephemeral=True)
 
-    async def create_event(self, guild, *, kind, host_id, title, start, desc, image, options, created_by):
+    async def create_event(self, guild, *, kind, host_id, title, start, desc, image, options, created_by,
+                           attachment=None):
         gconf = self.config.guild(guild)
         settings = await gconf.all()
         k = (await self._kinds(guild)).get(kind) or {}
         channel = guild.get_channel(settings["channel_id"] or 0)
         if channel is None:
             return None, "Set the events channel first: open `.event settings` and pick it."
+        data = None
+        if attachment is not None:
+            try:
+                data = await self._read_image(guild, attachment)
+            except ValueError as exc:
+                return None, str(exc)
         async with self._lock(guild.id):
             event_id = await gconf.next_id()
             await gconf.next_id.set(event_id + 1)
@@ -320,7 +331,14 @@ class WonderEvents(commands.Cog):
             "reminded": False, "started": False, "ended": False, "cancelled": False, "last_sample": 0,
             "created_by": created_by, "created_ts": time.time(),
         }
+        filename = None
+        if attachment is not None:
+            filename = await self._save_image(guild, event_id, attachment, data)
+            if filename is None:
+                return None, "I couldn't save that image."
+            ev.update(image=None, image_attachment=filename)
         notes = []
+        se = None
         if hasattr(guild, "create_scheduled_event"):
             try:
                 se = await guild.create_scheduled_event(
@@ -341,11 +359,21 @@ class WonderEvents(commands.Cog):
         host = f"<@{host_id}> is hosting" if host_id else "Join us for"
         content = f"{role.mention + ' ' if role else ''}{host} **{ev['title']}**! Hit **Going** to get pinged and the event role."
         try:
-            msg = await channel.send(
-                content=content, embed=embeds.event_embed(ev, guild_id=guild.id), view=self.rsvp_view,
-                allowed_mentions=discord.AllowedMentions(roles=[role] if role else False, users=False, everyone=False),
-            )
+            with BytesIO(data) as stream:
+                upload = {"file": discord.File(stream, filename=filename)} if filename else {}
+                msg = await channel.send(
+                    content=content, embed=embeds.event_embed(ev, guild_id=guild.id), view=self.rsvp_view,
+                    allowed_mentions=discord.AllowedMentions(roles=[role] if role else False, users=False, everyone=False),
+                    **upload,
+                )
         except _DISCORD_ERRORS:
+            self._remove_image_file(guild.id, filename)
+            await self._drop_role(guild, ev)
+            if se is not None:
+                try:
+                    await se.cancel()
+                except _DISCORD_ERRORS:
+                    log.warning("wonderevents: could not cancel unposted event #%s", event_id)
             return None, f"I couldn't post in {channel.mention}."
         ev["message_id"] = msg.id
         if len(options) >= 2:
@@ -380,29 +408,41 @@ class WonderEvents(commands.Cog):
             except OSError:
                 log.warning("wonderevents: could not remove event image %s", filename, exc_info=True)
 
-    async def _replace_event_image(self, guild, event_id, attachment):
-        extension = _IMAGE_EXTENSIONS.get(attachment.content_type)
-        if extension is None:
-            return "Attach a PNG, JPEG, GIF or WebP image."
+    async def _read_image(self, guild, attachment):
+        if attachment.content_type not in _IMAGE_EXTENSIONS:
+            raise ValueError("Attach a PNG, JPEG, GIF or WebP image.")
         if attachment.size > getattr(guild, "filesize_limit", 10 * 1024 * 1024):
-            return "That image is too large for me to upload in this server."
+            raise ValueError("That image is too large for me to upload in this server.")
         try:
-            data = await attachment.read()
-        except _DISCORD_ERRORS:
-            return "I couldn't download that image. Try attaching it again."
+            return await attachment.read()
+        except _DISCORD_ERRORS as exc:
+            raise ValueError("I couldn't download that image. Try attaching it again.") from exc
+
+    async def _save_image(self, guild, event_id, attachment, data):
+        extension = _IMAGE_EXTENSIONS[attachment.content_type]
+        filename = f"event-{event_id}-{attachment.id}.{extension}"
+        path = self._image_path(guild.id, filename)
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            await asyncio.to_thread(path.write_bytes, data)
+        except OSError:
+            log.warning("wonderevents: could not save the image for event #%s", event_id, exc_info=True)
+            return None
+        return filename
+
+    async def _replace_event_image(self, guild, event_id, attachment):
+        try:
+            data = await self._read_image(guild, attachment)
+        except ValueError as exc:
+            return str(exc)
 
         async with self._lock(guild.id):
             ev = await self._get_event(guild, event_id)
             if ev is None:
                 return "That event doesn't exist."
             old_image = ev.get("image_attachment")
-            filename = f"event-{event_id}-{attachment.id}.{extension}"
-            path = self._image_path(guild.id, filename)
-            try:
-                path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_bytes(data)
-            except OSError:
-                log.warning("wonderevents: could not save the image for event #%s", event_id, exc_info=True)
+            filename = await self._save_image(guild, event_id, attachment, data)
+            if filename is None:
                 return "I couldn't save that image."
             ev.update(image=None, image_attachment=filename)
             with BytesIO(data) as stream:
@@ -668,7 +708,7 @@ class WonderEvents(commands.Cog):
 
     @event.command(name="create")
     async def event_create(self, ctx: commands.Context, kind: str, host: discord.Member = None):
-        """Create an event: `.event create movie` (or `game`, or any kind in `.event settings`). Optional host."""
+        """Create a movie, game or custom event. Attach a poster to the command to upload it."""
         if not await self._require_host(ctx):
             return
         kinds = await self._kinds(ctx.guild)
@@ -680,10 +720,18 @@ class WonderEvents(commands.Cog):
         if not await self.config.guild(ctx.guild).channel_id():
             await ctx.send("Set the events channel first: open `.event settings` and pick it.")
             return
+        attachments = ctx.message.attachments
+        if len(attachments) > 1:
+            await ctx.send("Attach one image to use as the event poster.")
+            return
+        attachment = attachments[0] if attachments else None
         label = kinds[kind].get("label") or kind.title()
         view = OpenFormView(self, author_id=ctx.author.id, guild_id=ctx.guild.id, kind=kind,
-                            host_id=(host or ctx.author).id, values={"title": label})
-        await ctx.send(f"{kinds[kind].get('emoji', '')} New **{label}**: fill in the form.", view=view)
+                            host_id=(host or ctx.author).id, values={"title": label}, attachment=attachment)
+        prompt = f"{kinds[kind].get('emoji', '')} New **{label}**: fill in the form."
+        if attachment is not None:
+            prompt += " I’ll use the attached image as the poster."
+        await ctx.send(prompt, view=view)
 
     @event.command(name="edit")
     async def event_edit(self, ctx: commands.Context, event_id: int):
