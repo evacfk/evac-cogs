@@ -87,6 +87,7 @@ async def test_alert_toggle_repaints_the_menu_in_green():
 @pytest.mark.parametrize(
     ("kind", "pieces", "expected"),
     [
+        (None, [], set()),
         (None, [], {4}),
         ("Standard", [0], {1, 2}),
         ("Team", [1], {1, 2, 3}),
@@ -95,7 +96,7 @@ async def test_alert_toggle_repaints_the_menu_in_green():
         ("Golden", [], {1, 2, 6}),
     ],
 )
-async def test_notify_players_sends_one_dm_per_matching_drop(kind, pieces, expected):
+async def test_notify_players_pings_matching_members_in_the_drop_channel(kind, pieces, expected):
     prefs = {
         "1": ["All drops"],
         "2": ["All drops", "Missing pieces", "Special drops"],
@@ -105,9 +106,11 @@ async def test_notify_players_sends_one_dm_per_matching_drop(kind, pieces, expec
         "6": ["Special drops"],
         "7": [],
     }
-    members = {uid: Obj(id=uid, send=AsyncMock()) for uid in range(1, 8)}
+    if not expected:
+        del prefs["4"]
+    members = {uid: Obj(id=uid, mention=f"<@{uid}>", send=AsyncMock()) for uid in range(1, 8)}
     guild = Obj(name="Wonderland", get_member=members.get)
-    channel = Obj(permissions_for=lambda member: Obj(view_channel=member.id != 5))
+    channel = Obj(send=AsyncMock(), permissions_for=lambda member: Obj(view_channel=member.id != 5))
     message = Obj(channel=channel, jump_url="https://discord.example/drop")
     active = {"image_id": 1, "inventories": {"2": [0], "3": [0]}}
     item = None if kind is None else {"kind": kind, "pieces": pieces}
@@ -116,9 +119,15 @@ async def test_notify_players_sends_one_dm_per_matching_drop(kind, pieces, expec
 
     await game.notify_players(guild, active, message, item)
 
-    for uid, member in members.items():
-        if uid in expected:
-            member.send.assert_awaited_once()
-            assert message.jump_url in member.send.await_args.args[0]
-        else:
-            member.send.assert_not_awaited()
+    for member in members.values():
+        member.send.assert_not_awaited()
+    if not expected:
+        channel.send.assert_not_awaited()
+        return
+    channel.send.assert_awaited_once()
+    args, kwargs = channel.send.await_args
+    assert message.jump_url in args[0]
+    assert {word for word in args[0].split() if word.startswith("<@")} == {
+        members[uid].mention for uid in expected
+    }
+    assert kwargs["allowed_mentions"].to_dict() == {"parse": [], "users": sorted(expected)}

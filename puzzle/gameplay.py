@@ -43,6 +43,7 @@ class Gameplay:
 
     async def notify_players(self, guild, a, message, item=None):
         prefs = await self.config.guild(guild).subscriptions()
+        recipients = []
         for uid, modes in prefs.items():
             member = guild.get_member(int(uid))
             if not member or not message.channel.permissions_for(member).view_channel or not modes:
@@ -56,12 +57,21 @@ class Gameplay:
                 if not (rare and "Special drops" in modes or
                         uid in a["inventories"] and wanted and "Missing pieces" in modes):
                     continue
+            recipients.append(member)
+
+        label = f"{item['kind']} drop" if item else "New puzzle"
+        # Keep each batch within Discord's message and allowed-mentions limits.
+        for start in range(0, len(recipients), 50):
+            batch = recipients[start:start + 50]
+            pings = " ".join(member.mention for member in batch)
             try:
-                await member.send(f"{guild.name} | Puzzle #{a['image_id']} | "
-                                  + (item["kind"] + " drop" if item else "New puzzle")
-                                  + f"\n{message.jump_url}", allowed_mentions=discord.AllowedMentions.none())
+                await message.channel.send(
+                    f"{pings}\nPuzzle #{a['image_id']} · {label} <{message.jump_url}>",
+                    allowed_mentions=discord.AllowedMentions(
+                        users=batch, roles=False, everyone=False, replied_user=False),
+                )
             except discord.HTTPException:
-                continue
+                log.warning("Could not send puzzle alerts for message %s", message.id, exc_info=True)
 
     def notify_later(self, *args):
         task = asyncio.create_task(self.notify_players(*args))
@@ -325,7 +335,7 @@ class Gameplay:
             on = label in modes
             view.add(f"{label}: {'on' if on else 'off'}", self.alerts, label, style="success" if on else "secondary",
                      emoji="\N{BELL}" if on else "\N{BELL WITH CANCELLATION STROKE}")
-        text = "Pick what the bot should message you about. Green is on."
+        text = "Choose which puzzle posts should ping you in the channel. Green is on."
         if toggle:  # repaint the same private menu instead of stacking a new one per press
             return await i.response.edit_message(content=text, view=view)
         await reply(i, text, view=view)
