@@ -12,6 +12,7 @@ DAYS = 14
 GOAL = 5
 ANIMAL_WEIGH_IN = "Animal Weigh-In"
 AGE_GUESS = "Age Guess"
+FLIGHT_CLUB = "Flight Club"
 PICK_WORDS = {3: "three", 4: "four"}
 WEIGHT_BANDS = (1, 5, 10, 25, 50, 100, 200, 400, 800, 1500, 3000, 6000)
 
@@ -66,7 +67,7 @@ DECKS = (
         },
     ),
     (
-        "Flight Club",
+        FLIGHT_CLUB,
         "mi",
         "The game uses approximate direct distances.",
         {
@@ -120,7 +121,7 @@ def make_round(day, today, rng=None):
     # The first three rounds started before Age Guess joined the rotation.
     cycle, deck_index = divmod(day - 4, len(DECKS)) if day > 3 else (0, day - 1)
     title, unit, clue, deck = DECKS[deck_index]
-    pick_count = 3
+    pick_count = 4 if title == FLIGHT_CLUB else 3
     if title == AGE_GUESS:
         pick_count += cycle % 2
         day_date = date.fromisoformat(today)
@@ -196,7 +197,10 @@ def prompt(r):
     target = r["target"]
     count = PICK_WORDS[r.get("pick_count", 3)]
     if r["unit"] == "mi":
-        goal = f"Pick three flights from Los Angeles. Get as close to **{target:,} miles total** as you can"
+        goal = (
+            f"Pick {count} destinations. Add their distances from Los Angeles and get as close to "
+            f"**{target:,} miles** as you can"
+        )
     elif r["title"] == ANIMAL_WEIGH_IN:
         goal = f"Pick three animals to get as close to **{target:,} kg total** as you can"
     elif r["title"] == AGE_GUESS:
@@ -298,7 +302,7 @@ def room_name(r):
     category = {
         "Movie Marathon": "Movies",
         "Market Run": "Shopping",
-        "Flight Club": "Flights",
+        FLIGHT_CLUB: "Flights",
         ANIMAL_WEIGH_IN: "Animals",
         AGE_GUESS: "Ages",
     }

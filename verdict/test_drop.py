@@ -40,9 +40,20 @@ def test_flight_club_uses_direct_miles_and_a_single_target():
     assert first["items"] == second["items"]
     assert first["unit"] == "mi"
     assert all(value >= 200 and value % 100 == 0 for _, value in first["items"])
-    assert "Pick three flights from Los Angeles" in d.prompt(first)
-    assert f"{first['target']:,} miles total" in d.prompt(first)
-    assert "detour" not in d.prompt(first)
+    assert first["pick_count"] == second["pick_count"] == 4
+    assert d.prompt(first).splitlines()[1] == (
+        "Pick four destinations. Add their distances from Los Angeles and get as close to "
+        f"**{first['target']:,} miles** as you can without going over."
+    )
+    with pytest.raises(ValueError, match="Choose four different items"):
+        d.validate(first, [0, 1, 2])
+    d.validate(first, [0, 1, 2, 3])
+
+    # Saved rounds keep the pick count and target they were posted with.
+    legacy = dict(first, pick_count=3, target=11_400)
+    assert "Pick three destinations" in d.prompt(legacy)
+    assert "**11,400 miles**" in d.prompt(legacy)
+    d.validate(legacy, [0, 1, 2])
 
 
 def test_age_guess_uses_age_on_the_round_date_and_varies_pick_count():
