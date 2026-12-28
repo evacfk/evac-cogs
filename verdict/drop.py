@@ -14,6 +14,7 @@ from . import engine
 from .acro import modal_value
 from .constants import HOME_TZ
 from .drop_art import animate, theme_for
+from .notifications import game_mentions, game_ping_role
 
 log = logging.getLogger(__name__)
 RESULT_ACTIONS = (("board", "Leaderboard"), ("stats", "My badges"))
@@ -44,11 +45,11 @@ def controls(r, actions, *, select=False):
     return view
 
 
-async def send_card(send, text, view=None, **kwargs):
+async def send_card(send, text, view=None, *, allowed_mentions=None, **kwargs):
     try:
         if view:
             kwargs["view"] = view
-        return await send(text, allowed_mentions=discord.AllowedMentions.none(), **kwargs)
+        return await send(text, allowed_mentions=allowed_mentions or discord.AllowedMentions.none(), **kwargs)
     finally:
         if view:
             view.stop()
@@ -146,10 +147,13 @@ class DropMixin:
                 state["finished"] = True
             else:
                 r = game.make_round(len(rounds) + 1, today)
+                role = await game_ping_role(guild, conf)
+                ping = f"\n{role.mention}" if role else ""
                 message = await send_card(
                     channel.send,
-                    game.prompt(r) + recap,
+                    game.prompt(r) + ping + recap,
                     controls(r, (("play", "Play"), *RESULT_ACTIONS)),
+                    allowed_mentions=game_mentions(role),
                 )
                 r.update(post_channel_id=channel.id, message_id=message.id)
                 rounds.append(r)

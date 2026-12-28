@@ -26,6 +26,7 @@ from . import acro_engine, embeds, engine
 from . import panel as panel_specs
 from .acro import AcroMixin
 from .drop import DropMixin
+from .notifications import game_mentions, game_ping_role, wordle_tick
 from .settings_panel import PanelError, open_panel
 from .constants import (
     COG_VERSION, CONFIG_IDENTIFIER, CROSS, DEFAULT_GUILD, DEFAULT_MEMBER, KEEP_HISTORY, KEEP_MONTHS, MAX_PENDING_PER_USER,
@@ -144,6 +145,10 @@ class Verdict(DropMixin, AcroMixin, commands.Cog):
                     await self._drop_tick(guild)
                 except Exception:
                     log.exception("verdict: Rabbit Drop tick failed for guild %s", guild.id)
+                try:
+                    await wordle_tick(guild, self.config.guild(guild), self._lock(guild.id), time.time())
+                except Exception:
+                    log.exception("verdict: Wordle reminder failed for guild %s", guild.id)
             # an open Acrophobia round ends its phases on the clock, so check a bit more often while one is open
             await asyncio.sleep(15 if self._acro_active else TICK_SECONDS)
 
@@ -188,14 +193,14 @@ class Verdict(DropMixin, AcroMixin, commands.Cog):
                    "submitter_id": q.get("submitter_id"), "message_id": None, "channel_id": channel.id,
                    "thread_id": thread.id if thread else None, "posted_ts": now_ts, "answers": {}, "predictions": {}}
             hour = await conf.question_hour()
-            role = guild.get_role(await conf.ping_role_id() or 0)
+            role = await game_ping_role(guild, conf)
             view = build_view("a", new["qid"], new["options"])
             try:
                 msg = await channel.send(
                     content=role.mention if role else None,
                     embed=embeds.question_embed(new, yesterday=yesterday, award=award, post_hour=hour,
                                                 yesterday_thread_id=public_thread_id), view=view,
-                    allowed_mentions=discord.AllowedMentions(roles=[role] if role else False, users=False, everyone=False),
+                    allowed_mentions=game_mentions(role),
                 )
             except _DISCORD_ERRORS:
                 log.warning("verdict: could not post in channel %s", channel.id)
@@ -755,8 +760,8 @@ class Verdict(DropMixin, AcroMixin, commands.Cog):
         return f"Daily question at {hour}:00 Pacific."
 
     async def _apply_ping_role(self, guild, member, role) -> str:
-        await self.config.guild(guild).ping_role_id.set(role.id if role else None)
-        return f"Pinging {role.name}." if role else "No ping on the daily post."
+        await self.config.guild(guild).ping_role_id.set(role.id if role else 0)
+        return f"Pinging {role.name}." if role else "Daily game and Wordle pings are off."
 
     async def _apply_mind_reader_role(self, guild, member, role) -> str:
         await self.config.guild(guild).mind_reader_role_id.set(role.id if role else None)

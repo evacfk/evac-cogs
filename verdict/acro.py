@@ -30,6 +30,7 @@ from .constants import (
     ACRO_THREE_LETTERS_FROM,
 )
 from .settings_panel import PanelError
+from .notifications import game_mentions, game_ping_role
 
 log = logging.getLogger("red.evac-cogs.verdict")
 _DISCORD_ERRORS = (discord.Forbidden, discord.NotFound, discord.HTTPException)
@@ -124,8 +125,10 @@ class AcroMixin:
                    "vote_ends_ts": None, "channel_id": channel.id, "message_id": None, "vote_message_id": None,
                    "entries": {}, "order": [], "removed": [], "votes": {}, "manual": manual}
             view = ui.submit_view(rid)
+            role = None if manual else await game_ping_role(guild, conf)
             try:
-                msg = await channel.send(embed=ui.submit_embed(cur), view=view)
+                msg = await channel.send(content=role.mention if role else None, embed=ui.submit_embed(cur),
+                                         view=view, allowed_mentions=game_mentions(role))
             except _DISCORD_ERRORS:
                 log.warning("verdict: could not post Acrophobia in channel %s", channel.id)
                 return f"I couldn't post in {channel.mention}."

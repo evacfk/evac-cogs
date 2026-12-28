@@ -4,6 +4,7 @@ Specs only; every change goes through the cog's `_apply_*` methods. `add`, `queu
 stay commands (staff), and `.verdict` itself shows a member's record.
 """
 from .constants import ACRO_MAX_ENTRIES
+from .notifications import game_ping_role
 from .settings_panel import Field, Spec
 
 INTRO = ("Pick a section, then a setting. Changes save as soon as you choose. Staff keep `.verdict add`, `queue`, "
@@ -42,6 +43,11 @@ async def _hour_get(cog, guild):
     return {"hour": await cog.config.guild(guild).question_hour()}
 
 
+async def _ping_role_get(cog, guild):
+    role = await game_ping_role(guild, cog.config.guild(guild))
+    return role.id if role else None
+
+
 async def _approvers_get(cog, guild):
     return {"ids": await cog.config.guild(guild).approver_ids()}
 
@@ -74,8 +80,8 @@ def build_specs():
         Spec("hour", "Post hour", "Daily post", "modal", get=_hour_get, apply=_apply("_apply_hour"),
              fmt=lambda v, g: f"{v['hour']}:00 Pacific" if v else "?", button="Edit…",
              fields=(Field("hour", "Pacific hour the question goes out (0-23)", value=lambda v: str(v["hour"]), max_length=2),)),
-        Spec("ping_role", "Ping role", "Daily post", "role", get=_conf("ping_role_id"), apply=_apply("_apply_ping_role"),
-             fmt=_role_fmt("no ping"), clearable=True, help="Pinged on each daily post. Clear to stop pinging."),
+        Spec("ping_role", "Ping role", "Daily post", "role", get=_ping_role_get, apply=_apply("_apply_ping_role"),
+             fmt=_role_fmt("no ping"), clearable=True, help="Pinged for new daily games and the Wordle reminder."),
         Spec("threads", "Discussion threads", "Daily post", "toggle", get=_conf("threads_enabled"),
              apply=_apply("_apply_threads"), help="A voters-only discussion thread per question."),
         Spec("drop_enabled", "Rabbit Drop pilot", "Daily post", "toggle", get=_conf("drop_enabled"),

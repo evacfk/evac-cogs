@@ -116,6 +116,51 @@ async def test_tick_posts_once_a_day_at_the_right_hour(env):
     assert msg.embed.title.endswith("#1") and len(cur["options"]) >= 2
 
 
+async def test_daily_game_openings_ping_the_role(env):
+    role = env.g.add_role(1586972205412257792, "Daily Games")
+    now = ts(2026, 10, 5)
+    await env.conf.acro_enabled.set(True)
+    await env.cog._tick(env.g, now)
+    await env.cog._acro_tick(env.g, now)
+    await env.cog._drop_tick(env.g, now)
+
+    assert len(env.chan.sent) == 3
+    for post in env.chan.sent:
+        assert role.mention in post.content
+        mentions = post.kw["allowed_mentions"]
+        assert mentions.roles == [role]
+        assert mentions.users is mentions.everyone is False
+    assert env.chan.sent[2].content.startswith("🐇 **Rabbit Drop")
+
+    await env.cog._apply_ping_role(env.g, None, None)
+    await env.cog._drop_tick(env.g, ts(2026, 10, 6))
+    assert role.mention not in env.chan.sent[-1].content
+
+
+async def test_wordle_reminds_once_per_pacific_day_in_bot_commands(env):
+    import asyncio
+
+    from verdict.notifications import wordle_tick
+
+    role = env.g.add_role(1586972205412257792, "Daily Games")
+    channel = env.g.add_channel(1546909458582474772, "bot-commands")
+    await env.conf.enabled.set(False)
+
+    async def tick(day, hour):
+        await wordle_tick(env.g, env.conf, env.cog._lock(env.g.id), ts(2026, 10, day, hour))
+
+    await tick(5, 8)
+    assert not channel.sent
+    await asyncio.gather(tick(5, 9), tick(5, 9))
+    assert len(channel.sent) == 1
+    assert channel.sent[0].content == f"{role.mention} Play today’s Wordle with `/wordle`."
+    assert channel.sent[0].kw["allowed_mentions"].roles == [role]
+    assert await env.conf.wordle_reminder_date() == "2026-10-05"
+    await tick(6, 9)
+    assert len(channel.sent) == 2
+    assert not env.chan.sent
+
+
 async def test_queue_goes_before_seeds_and_credits_submitter(env):
     async with env.conf.queue() as q:
         q.append({"question": "Q one?", "options": ["a", "b"], "submitter_id": 42})
@@ -647,7 +692,7 @@ async def test_roles_and_approvers(env):
     assert await env.conf.ping_role_id() == 900 and await env.conf.mind_reader_role_id() == 900
     await env.cog._apply_ping_role(env.g, None, None)
     await env.cog._apply_mind_reader_role(env.g, None, None)
-    assert await env.conf.ping_role_id() is None and await env.conf.mind_reader_role_id() is None
+    assert await env.conf.ping_role_id() == 0 and await env.conf.mind_reader_role_id() is None
     a, b = Member(env.g, 111111111111111111), Member(env.g, 222222222222222222)
     msg = await env.cog._apply_approvers(env.g, None, {"ids": "<@111111111111111111>, 222222222222222222 111111111111111111"})
     assert await env.conf.approver_ids() == [a.id, b.id] and "user111111111111111111" in msg

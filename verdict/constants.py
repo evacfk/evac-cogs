@@ -1,7 +1,7 @@
 """Config defaults and fixed values for verdict (Daily Verdict)."""
 from zoneinfo import ZoneInfo
 
-COG_VERSION = "1.11.5"
+COG_VERSION = "1.12.0"
 CONFIG_IDENTIFIER = 0x7E4D1C70
 HOME_TZ = ZoneInfo("America/Los_Angeles")
 
@@ -14,6 +14,9 @@ STAFF_ROLE_IDS = (            # may add/queue/remove questions (config stays adm
 TICK_SECONDS = 60
 EARLY_MANUAL_HOURS = 6        # a manual post this many hours (or more) before the posting hour does not use up the day
 DEFAULT_POST_HOUR = 0
+DAILY_GAMES_ROLE_ID = 1586972205412257792
+BOT_COMMANDS_CHANNEL_ID = 1546909458582474772
+WORDLE_REMINDER_HOUR = 9       # Pacific
 MIN_OPTIONS, MAX_OPTIONS = 2, 4
 MAX_QUESTION_LEN, MAX_OPTION_LEN = 200, 40
 MAX_PENDING_PER_USER = 3
@@ -63,7 +66,8 @@ DEFAULT_GUILD = {
     "approver_ids": [],           # extra users whose tick/cross counts (the bot owner always counts)
     "question_hour": DEFAULT_POST_HOUR,
     "post_hour": 9,  # legacy key retained solely to preserve existing Acrophobia times
-    "ping_role_id": None,         # optional role pinged on the daily post
+    "ping_role_id": None,         # None uses the server's default role, 0 explicitly disables pings
+    "wordle_reminder_date": "",   # last successful reminder, Pacific date
     "mind_reader_role_id": None,  # monthly title
     "queue": [],                  # approved questions waiting their turn: {question, options, submitter_id}
     "pending": {},                # review message id -> {question, options, submitter_id}
