@@ -94,12 +94,14 @@ LEGACY_LEVEL_NAMES = {
     for name, old_level in LEGACY_LEVEL_BADGES.items()
 }
 
+RETIRED_PUZZLE_GUESS_METRIC = "First guesses"
+
 RULES = {}
 for metric, targets, names in [
     ("Pieces",[1,100,500],"First Steps|Dedicated Collector|Mosaic"),
     ("Puzzle wins",[1,5,25],"Last Piece|Puzzle Master|Grandmaster"),
     ("Trades",[1,10,50],"Exchange|Master Trader|Merchant"),
-    ("First guesses",[1,5,20],"Sleuth|Detective|Inspector"),
+    (RETIRED_PUZZLE_GUESS_METRIC,[1,5,20],"Sleuth|Detective|Inspector"),
     ("Halfway",[1],"Getting Somewhere"),("Near misses",[1],"So Close"),
     ("Late wins",[1],"Underdog"),("Team wins",[1],"Team Player"),
     ("Unique cards",[10,100,250],"First Binder|Curator|Archivist"),
@@ -136,7 +138,10 @@ def achievement_rules(data=None, archived=()):
     configured = (data or {}).get("_roles", {})
     rules = {
         key: rule for key, rule in RULES.items()
-        if rule.metric != "Level" or not configured or rule.target in configured or key in archived
+        if key in archived or (
+            rule.metric != RETIRED_PUZZLE_GUESS_METRIC
+            and (rule.metric != "Level" or not configured or rule.target in configured)
+        )
     }
     levels = set(configured)
     levels.update(int(key[6:]) for key in archived if key.startswith("level:") and key[6:].isdigit())
@@ -258,7 +263,6 @@ REQUIREMENTS = {
     "Pieces": "Collect {n} puzzle {unit}.",
     "Puzzle wins": "Win {n} {unit}.",
     "Trades": "Complete {n} puzzle {unit}.",
-    "First guesses": "Be first to correctly identify {n} puzzle {unit}.",
     "Halfway": "Collect at least half the pieces in a puzzle.",
     "Near misses": "Finish a puzzle round just one piece short.",
     "Late wins": "Win a puzzle after joining late.",
@@ -284,7 +288,7 @@ REQUIREMENTS = {
 }
 
 UNITS = {
-    "Pieces": "piece", "Puzzle wins": "puzzle", "Trades": "trade", "First guesses": "image",
+    "Pieces": "piece", "Puzzle wins": "puzzle", "Trades": "trade",
     "Unique cards": "card", "Sets": "set", "Prismatic": "card", "Quest sets": "set",
     "Duel wins": "duel", "Arena wins": "edition", "Predictions": "result", "Bumps": "time",
     "Minigame wins": "minigame", "Stars": "star", "Messages": "message", "Voice hours": "hour",
@@ -294,6 +298,8 @@ UNITS = {
 
 def badge_requirement(name, data=None):
     rule = achievement_rules(data, (name,))[name]
+    if rule.metric == RETIRED_PUZZLE_GUESS_METRIC:
+        return "Retired puzzle guessing achievement."
     unit = UNITS.get(rule.metric, "")
     if unit and rule.target != 1:
         unit += "s"
@@ -349,7 +355,7 @@ def role_badge_style(style, owned):
 
 
 TITLE_ICONS = {
-    "Pieces": "🧩", "Puzzle wins": "🧩", "Trades": "🧩", "First guesses": "🔎",
+    "Pieces": "🧩", "Puzzle wins": "🧩", "Trades": "🧩", RETIRED_PUZZLE_GUESS_METRIC: "🔎",
     "Unique cards": "🃏", "Sets": "🃏", "Prismatic": "💎", "Duel wins": "⚔️",
     "Quest sets": "📜", "Quest best": "📜", "Pet best": "🐾", "Stars": "⭐",
     "Arena wins": "🏆", "Predictions": "🔮", "Minigame wins": "🎮", "Bumps": "📣",

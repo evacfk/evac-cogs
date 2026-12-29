@@ -21,7 +21,7 @@ Use it to answer "does a cog already cover this?" and "what depends on this cog?
 - **lumi** 1.4.1: Lumi in voice for Wonderland.
 - **lurker** 2.7.0: Auto-hide inactive members behind a Lurker role.
 - **minigamehub** 1.8.0: Unified, config-driven minigame spawner (pet/mathdrop/hunt/lootdrop).
-- **puzzle** 2.2.4: Image-reveal puzzle game with an auto-rotating image pool.
+- **puzzle** 2.2.5: Image-reveal puzzle game with an auto-rotating image pool.
 - **redditfeed** source-v10: Config-driven subreddit-to-channel image feed (Arctic Shift-backed, swappable source).
 - **rejoinwatch** 1.1.0: Tracks voluntary leaves; warns rejoiners and flags repeat leavers to mods with a ban button.
 - **secrethunt** 1.16.0: Retired Secret Hunt: a one-time command that unpins everything the hunt pinned.
@@ -30,8 +30,8 @@ Use it to answer "does a cog already cover this?" and "what depends on this cog?
 - **verdict** 1.12.1: Daily Verdict crowd questions, Acrophobia and the 14-day Rabbit Drop pilot.
 - **wonderdecay** 1.1.0: Wondercoin decay for inactive members, with a protected floor.
 - **wonderevents** 1.5.2: Movie and game nights: RSVP buttons, Discord scheduled events, votes, reminders and attendance.
-- **wonderland** 1.14.25: The Wonderland guidebook: .wld command guide, server map and mod cheat sheet, plus the intro form and member stats.
-- **wonderlandprofile** 1.8.0: Avatar-matched member cards, achievements and a private profile studio.
+- **wonderland** 1.14.26: The Wonderland guidebook: .wld command guide, server map and mod cheat sheet, plus the intro form and member stats.
+- **wonderlandprofile** 1.8.1: Avatar-matched member cards, achievements and a private profile studio.
 - **wonderpet** 1.4.0: One server pet raised together in #cuddle: daily free care, coin treats, weekly top carers, evolution.
 
 ## Cogs
@@ -149,7 +149,7 @@ Needs: no extra pip packages · Config scopes: guild, member
 Data: This cog stores per-user game statistics (wins, streaks, daily payout totals) and per-guild configuration.
 
 ### puzzle
-v2.2.4 · Puzzle · 3046 lines · 47 tests
+v2.2.5 · Puzzle · 2999 lines · 50 tests
 Commands:
 - `.puzzle`: addimage, delimage, gallery, images, leaderboard, migratepool, mypieces, next, retire, settings, skip, start, status, stop, testrun, teststop, unretire, version
 Links: called by wonderland, wonderlandprofile
@@ -221,7 +221,7 @@ Needs: no extra pip packages · Config scopes: guild, member
 Data: This cog stores, per event, the user IDs of members who RSVP'd and how many minutes each member spent in voice while the event ran, plus a staff member's chosen timezone…
 
 ### wonderland
-v1.14.25 · IntroCleanup, IntroForm, MyStats, Wonderland · 4945 lines · 313 tests
+v1.14.26 · IntroCleanup, IntroForm, MyStats, Wonderland · 4945 lines · 313 tests
 Commands:
 - `.introcleanup|ic`: settings, sweep
 - `.introform`: panel, prune, settings
@@ -232,7 +232,7 @@ Needs: Pillow · Config scopes: guild
 Data: The guide stores only the channel and message IDs of any published copy.
 
 ### wonderlandprofile
-v1.8.0 · WonderlandProfile · 2469 lines · 48 tests
+v1.8.1 · WonderlandProfile · 2478 lines · 49 tests
 Commands:
 - `.wprofile`: levelups{preview}, route, settings
 Links: calls bumpreward, cardcollect, dailyquests, duel, hungergames, minigamehub, puzzle, verdict, wonderpet; optional/external Casino, LevelUp

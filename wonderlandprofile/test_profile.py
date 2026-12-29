@@ -762,3 +762,19 @@ async def test_featured_card_and_reward_controls_explain_their_source():
     frames = next(item for item in studio.children if getattr(item, "placeholder", "") == "Unlocked frames")
     thorn = next(option for option in frames.options if option.label == "Thorns")
     assert thorn.description == "Full House · Complete 1 card set."
+
+
+async def test_retired_puzzle_achievements_preserve_earned_badges():
+    from types import SimpleNamespace
+
+    from wonderlandprofile import engine, providers
+
+    async def profile(member):
+        return {"detective": 5, "badges": ["Detective"]}
+
+    data = await providers.read("Puzzle", SimpleNamespace(get_puzzle_profile=profile), None)
+    assert "First guesses" not in data
+    assert engine.earned(data) == ["Detective", "Sleuth"]
+    assert "Inspector" not in engine.achievement_rules(data, engine.earned(data))
+    assert "Sleuth" not in engine.achievement_rules()
+    assert "retired" in engine.badge_requirement("Sleuth").lower()

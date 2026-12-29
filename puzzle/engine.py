@@ -3,7 +3,6 @@ from collections import Counter
 from datetime import datetime
 import math
 import random
-import re
 from zoneinfo import ZoneInfo
 
 PACIFIC = ZoneInfo("America/Los_Angeles")
@@ -55,34 +54,6 @@ def special(a):
                           weights=[75, 10, 7, 5, 3])[0]
     # Bonus claims require an already revealed pool. Never replace a scheduled draw.
     return "Standard" if kind in ("Mystery", "Golden") and len(revealed(a)) < 2 else kind
-
-
-def normalize(s):
-    return " ".join(re.findall(r"\w+", s.casefold()))
-
-
-def answers(text):
-    items = [s.strip() for s in text.split("|")]
-    keys = {normalize(s) for s in items}
-    if not 1 <= len(items) <= 3 or "" in keys or len(keys) != len(items) or max(map(len, items)) > 80:
-        raise ValueError("Enter 1 to 3 different answers separated by |, each up to 80 characters.")
-    return items
-
-
-def guess(a, uid, value, now):
-    if not a.get("answers"):
-        raise ValueError("No answer key for this legacy image.")
-    if uid in a.get("insiders", []):
-        raise ValueError("Image contributors and answer setters cannot guess their own puzzle.")
-    if not normalize(value):
-        raise ValueError("Enter a guess.")
-    attempts = a.setdefault("guesses", {})
-    if attempts.get(uid) == day(now):
-        raise ValueError("You already guessed today. Try again after Pacific midnight.")
-    attempts[uid] = day(now)
-    if normalize(value) in map(normalize, a["answers"]):
-        a.setdefault("detective", uid)
-    return "Guess recorded. The first correct guess will be announced at the reveal."
 
 
 def check_offer(a, uid, give, want):
@@ -229,15 +200,13 @@ def record(a, stats, seasons, now, closing=False):
     board = seasons.setdefault(month, {})
     for key in sorted(seasons)[:-13]:
         del seasons[key]
-    users = set(a["inventories"]) | set(a.get("guesses", {}))
-    for uid in users:
+    for uid, inventory in a["inventories"].items():
         s = stats.setdefault(uid, {"pieces_collected": 0, "puzzles_won": 0})
-        n = len(set(a["inventories"].get(uid, [])))
+        n = len(set(inventory))
         t = total(a)
         won = int(uid) in a["completions"] and closing
         values = dict(pieces_collected=n, trades=a.get("trades", {}).get(uid, 0),
                       half=int(2*n >= t and not a.get("coop")), puzzles_won=int(won),
-                      detective=int(closing and a.get("detective") == uid),
                       near=int(closing and n == t-1 and not a.get("coop")),
                       underdog=int(won and uid in a.get("late", [])),
                       team=int(closing and a.get("team_win", False) and n > 0))
@@ -253,6 +222,7 @@ def record(a, stats, seasons, now, closing=False):
                 s[field] = s.get(field, 0) + diff
                 row[field] = row.get(field, 0) + diff
                 previous[field] = amount
+        # Keep points awarded before the Detective category was retired.
         row["points"] = sum(row.get(k, 0)*v for k, v in
                             dict(pieces_collected=1, half=2, puzzles_won=10, detective=5, team=5, tasks=2).items())
         if closing:
@@ -270,9 +240,9 @@ def record(a, stats, seasons, now, closing=False):
 def summary(a, now):
     counts = {u: len(set(v)) for u, v in a["inventories"].items()}
     return dict(image=a["image_id"], end=now, seconds=int(now-a["started_ts"]),
-                players=sorted(set(counts) | set(a.get("guesses", {}))),
+                players=sorted(counts),
                 pieces=sum(counts.values()), trades=len(a.get("pairs", [])),
-                winners=a["completions"], detective=a.get("detective"),
+                winners=a["completions"],
                 unfinished=sum(0 < n < total(a) for n in counts.values()) if not a.get("coop") else 0,
                 coop=bool(a.get("coop")))
 
@@ -314,17 +284,15 @@ def voted_image(a, pool):
     return None
 
 
-def daily_task(a, now, uid=None):
+def daily_task(a, now):
     if a.get("coop"):
         return "Contribute to the team"
     tasks = ["Claim a new position", "Collect a spare"]
-    if a.get("answers") and uid not in a.get("insiders", []):
-        tasks.append("Guess the image")
     return tasks[datetime.fromtimestamp(now, PACIFIC).date().toordinal() % len(tasks)]
 
 
 def challenge(a, uid, action, now):
-    if daily_task(a, now, uid) != action or a.get("daily_done", {}).get(uid) == day(now):
+    if daily_task(a, now) != action or a.get("daily_done", {}).get(uid) == day(now):
         return False
     a.setdefault("daily_done", {})[uid] = day(now)
     return True

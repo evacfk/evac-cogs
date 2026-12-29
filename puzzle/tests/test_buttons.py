@@ -39,7 +39,7 @@ async def test_closed_drop_swaps_claim_for_spare():
 
 async def test_every_action_is_reachable():
     c = cog()
-    assert set(views.FRONT) | set(views.MORE) >= {k[8:] for k in OLD_KEYS} - {"Reveal", "spare"}
+    assert set(views.FRONT) | set(views.MORE) >= {k[8:] for k in OLD_KEYS} - {"Reveal", "spare", "Guess"}
     assert len(views.more(c).children) == len(views.MORE)
 
 
@@ -150,3 +150,16 @@ async def test_notify_players_pings_matching_members_in_the_drop_channel(kind, p
         members[uid].mention for uid in expected
     }
     assert kwargs["allowed_mentions"].to_dict() == {"parse": [], "users": sorted(expected)}
+
+
+async def test_guess_is_gone_from_more_and_old_buttons_give_piece_guidance():
+    assert "Guess" not in views.MORE
+    game = Gameplay()
+    game._get_active = AsyncMock()
+    interaction = Obj(guild=1, user=Obj(id=1, bot=False), response=Obj(
+        is_done=lambda: False, send_message=AsyncMock(), send_modal=AsyncMock(),
+    ))
+    await game.board_action(interaction, "Guess")
+    game._get_active.assert_not_awaited()
+    interaction.response.send_modal.assert_not_awaited()
+    assert "My Puzzle" in interaction.response.send_message.call_args.args[0]

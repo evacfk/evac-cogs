@@ -13,6 +13,7 @@ from PIL import Image, ImageDraw, ImageFont
 from redbot.core import Config, bank, commands
 from redbot.core.data_manager import cog_data_path
 from redbot.core.bot import Red
+from redbot.core.utils.chat_formatting import pagify
 from discord.ext import tasks
 
 from . import engine as e, embeds
@@ -62,7 +63,7 @@ class Puzzle(Gameplay, Images, commands.Cog):
     per person across every round.
     """
 
-    __version__ = "2.2.4"
+    __version__ = "2.2.5"
 
     def __init__(self, bot: Red):
         self.bot = bot
@@ -779,9 +780,8 @@ class Puzzle(Gameplay, Images, commands.Cog):
         conf = self.config.guild(guild)
         active["blitz"] = meta.get("theme", "").casefold() == "weekend blitz"
         active["theme_options"] = e.theme_choices(pool, image_id)
-        active.update(answers=meta.get("answers", []), theme=meta.get("theme",""),
+        active.update(theme=meta.get("theme", ""),
                       submitted_by=meta.get("submitted_by"), credited={}, revealed=[],
-                      insiders=[str(meta.get(k)) for k in ("added_by", "submitted_by","setter")],
                       previous=await conf.last_round(), coop=(await conf.round_count()+1)%5 == 0)
         async with self._guild_lock(guild.id):
             if await conf.active() is not None:
@@ -795,8 +795,7 @@ class Puzzle(Gameplay, Images, commands.Cog):
                     "Collect every position to win. Trade spare pieces once per pair.")
             theme = active["theme"] or "Mystery image"
             msg = await self.say(channel, f"Puzzle #{image_id} | {theme} | {total} pieces\n{mode} "
-                                 "Use Claim on each drop and My Puzzle to see your board."
-                                 + (" Guess privately once per Pacific day." if active["answers"] else ""))
+                                 "Use Claim on each drop and My Puzzle to see your board.")
             if msg:
                 self.notify_later(guild, active, msg)
         await self._update_live_status(guild)
@@ -881,8 +880,7 @@ class Puzzle(Gameplay, Images, commands.Cog):
                     if str(image_id) in pool:
                         pool[str(image_id)].update(retired=True, won_by=list(winners), won_at=int(now),
                             pieces_posted=active["posted_total"], won_after_seconds=report["seconds"],
-                            contributors=list(active["inventories"]) if active.get("coop") else [],
-                            detective=active.get("detective"))
+                            contributors=list(active["inventories"]) if active.get("coop") else [])
                 async with conf.history() as history:
                     history.append(report)
                     del history[:-100]
@@ -1202,31 +1200,52 @@ class Puzzle(Gameplay, Images, commands.Cog):
         """Show the loaded puzzle cog version."""
         await ctx.send(f"puzzle v{self.__version__}")
 
+    async def _upload_layout(self, guild, size):
+        if not size:
+            count = await self.config.guild(guild).next_piece_count()
+            return self._compute_layout(count or DEFAULT_PIECE_COUNT)
+        rows = self._parse_size(size)
+        if rows is None:
+            raise ValueError(
+                f"`size` must be either a piece count between {MIN_PIECE_COUNT} and "
+                f"{MAX_PIECE_COUNT} (e.g. `7`), or a grid like `3x3` with each side between 2 and 10."
+            )
+        return rows
+
     @puzzle.command(name="addimage")
     @commands.admin_or_permissions(manage_guild=True)
-    async def puzzle_addimage(self, ctx: commands.Context, size: Optional[str] = None):
-        """In staff chat, attach images and set each answer privately. Optional size: 7 or 4x4."""
+    async def puzzle_addimage(self, ctx: commands.Context, size: Optional[str] = None, *, theme: str = ""):
+        """Attach images in staff chat. Optionally give a size (e.g. 4x4), then a public theme."""
         if not ctx.message.attachments:
             await ctx.send("Attach one or more images with this command.")
             return
+        try:
+            rows = await self._upload_layout(ctx.guild, size)
+        except ValueError as exc:
+            await ctx.send(str(exc))
+            return
+        if len(theme) > 50:
+            await ctx.send("Use a public theme of 50 characters or fewer.")
+            return
 
-        if size is None:
-            next_piece_count = await self.config.guild(ctx.guild).next_piece_count()
-            rows = self._compute_layout(next_piece_count or DEFAULT_PIECE_COUNT)
-        else:
-            rows = self._parse_size(size)
-            if rows is None:
-                await ctx.send(
-                    f"`size` must be either a piece count between {MIN_PIECE_COUNT} and "
-                    f"{MAX_PIECE_COUNT} (e.g. `7`), or a grid like `3x3` with each side between 2 and 10."
-                )
-                return
-
-        view = Controls(self)
-        for idx, attachment in enumerate(ctx.message.attachments,1):
-            view.add(f"{idx}. {attachment.filename}", self.key_form, attachment, rows)
-        await ctx.send("Open each image below to privately enter 1 to 3 accepted answers. "
-                       "Use a staff channel for uploads. Nothing is added until submitted.", view=view)
+        results = []
+        added = False
+        async with ctx.typing():
+            for attachment in ctx.message.attachments:
+                name = discord.utils.escape_markdown(attachment.filename)
+                try:
+                    image_id = await self.add_image(ctx.guild, ctx.author.id, attachment, rows, theme)
+                except ValueError as exc:
+                    results.append(f"{name} | {exc}")
+                except discord.HTTPException:
+                    results.append(f"{name} | Couldn't download this attachment. Try uploading it again.")
+                else:
+                    added = True
+                    results.append(f"{name} | Added #{image_id} with {sum(rows)} pieces.")
+            if added:
+                await self._resume_if_paused(ctx.guild)
+        for page in pagify("\n".join(results), delims=["\n"], page_length=1950):
+            await ctx.send(page, allowed_mentions=discord.AllowedMentions.none())
 
     @puzzle.command(name="leaderboard", aliases=["lb"])
     async def puzzle_leaderboard(self, ctx: commands.Context):
@@ -1835,5 +1854,5 @@ class Puzzle(Gameplay, Images, commands.Cog):
                          f"{current[0]} / {current[1]} | previous: {prior[0]} / {prior[1]}")
             lines.append(e.report(history))
             lines.append(f"Pending submissions: {len(await guild_conf.pending_images())}")
-            view.add("Review submission", self.review).add("Key older image", self.backfill)
+            view.add("Review submission", self.review)
         await ctx.send("\n".join(lines)[:1950], **({"view":view} if view.children else {}))

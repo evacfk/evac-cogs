@@ -17,7 +17,7 @@ ROSTER_DELAY = 2  # seconds; keeps a burst of claims to one message edit
 class Gameplay:
     async def save_progress(self, guild, a, closing=False):
         conf = self.config.guild(guild)
-        participants = set(a["inventories"]) | set(a.get("guesses", {}))
+        participants = a["inventories"]
         async with conf.lifetime_stats() as stats, conf.seasons() as seasons:
             previous = {uid: dict(stats.get(uid, {})) for uid in participants}
             e.record(a, stats, seasons, time.time(), closing)
@@ -33,7 +33,6 @@ class Gameplay:
                     "Pieces": row.get("pieces_collected", 0),
                     "Puzzle wins": row.get("puzzles_won", 0),
                     "Trades": row.get("trades", 0),
-                    "First guesses": row.get("detective", 0),
                 })
 
     async def get_puzzle_profile(self, member):
@@ -145,11 +144,6 @@ class Gameplay:
             elif action == "Catch up":
                 n = e.catch_up(a, uid, now)
                 text = f"Added {n} catch-up piece(s)."
-            elif action == "Guess":
-                text = e.guess(a, uid, args[0], now)
-                e.challenge(a, uid, "Guess the image", now)
-                await self.save_progress(guild, a)
-                return text
             elif action == "Vote":
                 if not a.get("coop") or uid not in a["inventories"] or args[0] not in a.get("theme_options", []):
                     raise ValueError("Contribute a piece to vote.")
@@ -243,21 +237,13 @@ class Gameplay:
             return await self.show_season(i)
         if action == "More":
             return await reply(i, "More puzzle options", view=more(self))
-        if action == "Reveal":
+        if action in ("Reveal", "Guess"):
             return await reply(i, "Use My Puzzle to see your progress. The full image is posted when the puzzle is solved.")
         a = await self._get_active(i.guild)
         if not a:
             raise ValueError("No active puzzle.")
         token = a["started_ts"]
         mid = str(i.message.id)
-        if action == "Guess":
-            if not a.get("answers"):
-                raise ValueError("Guessing opens on an image with an answer key.")
-
-            async def guess(j, text):
-                await self.play(j, token, "Guess", text)
-
-            return await i.response.send_modal(Form(self, "Private guess", guess, [("One guess per Pacific day",80,True)]))
         if action == "Trades":
             return await self.trading(i, a)
         if action == "Standings":
@@ -271,7 +257,7 @@ class Gameplay:
             info = f"#{a['image_id']} | {len(owned)}/{e.total(a)}"
             stats = await self.get_puzzle_profile(i.user)
             now = time.time()
-            task = "Complete" if stats.get("last_task") == e.day(now) else e.daily_task(a, now, uid)
+            task = "Complete" if stats.get("last_task") == e.day(now) else e.daily_task(a, now)
             info += f"\nDaily challenge (+2 season points): {task}"
             info += "\nBadges: " + (", ".join(stats["badges"]) or "No badges yet")
             info += (f"\nBest: {stats.get('best_percent',0)}% | Best streak: {stats.get('best_streak',0)} rounds"

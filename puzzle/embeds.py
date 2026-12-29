@@ -94,10 +94,6 @@ def name(guild, uid):
 def recap(guild, a, r):
     lines = [f"Puzzle #{a['image_id']} | {r['seconds']//3600}h {r['seconds']%3600//60}m",
              f"{len(r['players'])} players | {r['pieces']} distinct claims | {r['trades']} trades"]
-    if a.get("answers"):
-        lines.append("Answer: " + discord.utils.escape_markdown(a["answers"][0]))
-    if r.get("detective"):
-        lines.append("First correct guess: " + name(guild, r["detective"]))
     if a.get("submitted_by"):
         lines.append("Submitted by " + name(guild, a["submitted_by"]))
     if a.get("coop"):
@@ -116,7 +112,7 @@ def recap(guild, a, r):
 def season(guild, month, board):
     lines = [f"**{month} Pacific | Puzzle season**"]
     for field, label in (("points", "Champion"), ("pieces_collected", "Collector"),
-                         ("detective", "Detective"), ("team", "Community")):
+                         ("team", "Community")):
         if board:
             uid = max(board, key=lambda u: board[u].get(field, 0))
             if board[uid].get(field):

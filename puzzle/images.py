@@ -1,21 +1,22 @@
-"""Private answer keys and a staff-reviewed submission queue."""
+"""Image uploads and a staff-reviewed submission queue."""
 import asyncio
 import hashlib
 import io
-import time
 
 import discord
 from PIL import Image
 
-from . import engine as e
 from .views import Controls, Form, reply
 
 
 def validate(data):
-    with Image.open(io.BytesIO(data)) as img:
-        if img.width * img.height > 16000000 or min(img.size) < 10:
-            raise ValueError("Use an image at least 10 pixels wide and tall, up to 16 megapixels.")
-        img.verify()
+    try:
+        with Image.open(io.BytesIO(data)) as img:
+            if img.width * img.height > 16000000 or min(img.size) < 10:
+                raise ValueError("Use an image at least 10 pixels wide and tall, up to 16 megapixels.")
+            img.verify()
+    except (OSError, SyntaxError, Image.DecompressionBombError) as exc:
+        raise ValueError("Use a valid image up to 16 megapixels.") from exc
 
 
 def admin(i):
@@ -52,87 +53,70 @@ class Images:
 
         async def reject(j):
             admin(j)
-            async with self.config.guild(j.guild).pending_images() as q:
-                if q.get(uid, [None])[0] != key:
-                    raise ValueError("Already reviewed.")
-                del q[uid]
-            path.unlink(missing_ok=True)
+            async with self._guild_lock(j.guild.id):
+                async with self.config.guild(j.guild).pending_images() as queue:
+                    if queue.get(uid, [None])[0] != key:
+                        raise ValueError("Already reviewed.")
+                    del queue[uid]
+                path.unlink(missing_ok=True)
             await reply(j, "Submission declined.")
 
         async def approve(j):
             admin(j)
-            await self.key_form(j, pending=(uid, key, path))
-        view = Controls(self).add("Approve with answers", approve).add("Decline", reject)
-        await reply(i, f"From <@{uid}> | Suggested theme: {theme}", view=view,
-                    **({"file":discord.File(path, filename="submission.png")} if path.exists() else {}))
 
-    async def key_form(self, i, attachment=None, rows=None, pending=None, existing=None):
-        admin(i)
-
-        async def submit(j, raw, theme, size):
-            admin(j)
-            keys = e.answers(raw)
-            await j.response.defer(ephemeral=True, thinking=True)
-            conf = self.config.guild(j.guild)
-            layout = self._parse_size(size) if size else rows or self._compute_layout(await conf.next_piece_count() or 9)
-            if not layout:
-                raise ValueError("Use 2 to 25 pieces or a grid such as 4x4.")
-            async with self._guild_lock(j.guild.id):
-                if existing:
-                    async with conf.pool() as pool:
-                        meta = pool.get(existing)
-                        if not meta or meta.get("retired") or meta.get("answers"):
-                            raise ValueError("Already keyed or unavailable.")
-                        meta.update(answers=keys, theme=theme, setter=j.user.id)
-                    a = await self._get_active(j.guild)
-                    if a and str(a["image_id"]) == existing:
-                        a.update(answers=keys, theme=theme, insiders=[str(meta.get("added_by")), str(j.user.id)])
-                        await conf.active.set(a)
-                    return await reply(j, f"Saved private answers for #{existing}.")
-                if pending:
-                    uid, key, path = pending
-                    if (await conf.pending_images()).get(uid, [None])[0] != key:
-                        raise ValueError("Already reviewed.")
-                    data = await asyncio.to_thread(path.read_bytes)
-                else:
-                    if attachment.size > 8*1024**2:
-                        raise ValueError("Use an image up to 8 MB.")
-                    data = await attachment.read()
-                await asyncio.to_thread(validate, data)
-                digest = hashlib.sha256(data).hexdigest()
-                if any(m.get("image_hash") == digest for m in (await conf.pool()).values()):
-                    raise ValueError("This image is already in the pool.")
-                image_id = await conf.next_id()
-                await conf.next_id.set(image_id+1)
-                folder = self._image_dir(j.guild.id, image_id)
-                _, width, height = await asyncio.to_thread(self._slice_image, data, layout, folder)
-                async with conf.pool() as pool:
-                    pool[str(image_id)] = dict(piece_rows=layout, img_w=width, img_h=height,
-                        added_by=j.user.id, filename=attachment.filename if attachment else "submission.png",
-                        image_hash=digest, retired=False, answers=keys, theme=theme,
-                        submitted_by=int(uid) if pending else None)
-                if pending:
-                    async with conf.pending_images() as q:
-                        q.pop(uid, None)
+            async def submit(interaction, public_theme, size):
+                admin(interaction)
+                await interaction.response.defer(ephemeral=True, thinking=True)
+                guild = interaction.guild
+                rows = await self._upload_layout(guild, size)
+                conf = self.config.guild(guild)
+                async with self._guild_lock(guild.id):
+                    async with conf.pending_images() as queue:
+                        if queue.get(uid, [None])[0] != key:
+                            raise ValueError("Already reviewed.")
+                        if not path.exists():
+                            raise ValueError("The submission file is missing. Decline it so the member can resubmit.")
+                        data = await asyncio.to_thread(path.read_bytes)
+                        image_id = await self._store_image(
+                            guild, interaction.user.id, data, rows, "submission.png",
+                            public_theme or theme, submitted_by=int(uid),
+                        )
+                        del queue[uid]
                     path.unlink(missing_ok=True)
-            await reply(j, f"Added #{image_id} with {sum(layout)} pieces and {len(keys)} accepted answer(s).")
-            await self._resume_if_paused(j.guild)
+                await self._resume_if_paused(guild)
+                await reply(interaction, f"Added #{image_id} with {sum(rows)} pieces.")
 
-        fields = [("Answers (1-3, separated by |)",242,True), ("Public theme (no spoilers)",50,False),
-                  ("Size override (new images only)",5,False)]
-        await i.response.send_modal(Form(self, "Private puzzle answer key", submit, fields))
+            fields = [("Public theme (blank keeps suggestion)", 50, False),
+                      ("Size override (e.g. 4x4)", 5, False)]
+            await j.response.send_modal(Form(self, "Approve puzzle image", submit, fields))
 
-    async def backfill(self, i):
-        admin(i)
-        pool = await self.config.guild(i.guild).pool()
-        for key, meta in pool.items():
-            if meta.get("retired") or meta.get("answers"):
-                continue
-            view = Controls(self).add("Set answers", self.key_form, None, None, None, key)
-            path = self._image_dir(i.guild.id, int(key)) / "full.png"
-            return await reply(i, f"Unkeyed image #{key}", view=view,
-                               **({"file":discord.File(path)} if path.exists() else {}))
-        raise ValueError("All playable images have answer keys.")
+        view = Controls(self).add("Approve", approve).add("Decline", reject)
+        await reply(i, f"From <@{uid}> | Suggested theme: {theme}", view=view,
+                    **({"file": discord.File(path, filename="submission.png")} if path.exists() else {}))
+
+    async def add_image(self, guild, author_id, attachment, rows, theme):
+        if attachment.size > 8 * 1024**2:
+            raise ValueError("Use an image up to 8 MB.")
+        data = await attachment.read()
+        async with self._guild_lock(guild.id):
+            return await self._store_image(guild, author_id, data, rows, attachment.filename, theme)
+
+    async def _store_image(self, guild, author_id, data, rows, filename, theme, *, submitted_by=None):
+        """Save a validated image while the caller holds the guild lock."""
+        await asyncio.to_thread(validate, data)
+        conf = self.config.guild(guild)
+        digest = hashlib.sha256(data).hexdigest()
+        if any(meta.get("image_hash") == digest for meta in (await conf.pool()).values()):
+            raise ValueError("This image is already in the pool.")
+        image_id = await conf.next_id()
+        await conf.next_id.set(image_id + 1)
+        folder = self._image_dir(guild.id, image_id)
+        _, width, height = await asyncio.to_thread(self._slice_image, data, rows, folder)
+        async with conf.pool() as pool:
+            pool[str(image_id)] = dict(piece_rows=rows, img_w=width, img_h=height,
+                added_by=author_id, filename=filename, image_hash=digest, retired=False,
+                theme=theme, submitted_by=submitted_by)
+        return image_id
 
     async def gallery_page(self, i, page=0):
         pool = await self.config.guild(i.guild).pool()

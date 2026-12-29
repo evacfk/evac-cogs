@@ -24,10 +24,9 @@ folder into wherever your other local Red cogs live, then in Discord:
 1. `[p]puzzle` (admins) — opens the settings panel. Pick the puzzle channel
    first: that's where pieces get posted.
 2. In staff chat, use `[p]puzzle addimage 4x4` with images attached.
-   Open each button within five minutes. Supply one to three private answers
-   separated by |, for example `Hana | Hana the husky | Husky`. The optional
-   theme is public. Existing images still rotate. Use Key older image under
-   `[p]puzzle settings` to enable guessing for them.
+   The command adds valid attachments straight to the pool. Omit the size to
+   use the server default, or add an optional public theme after an explicit
+   size, as in `[p]puzzle addimage 4x4 Pets`.
 3. In the panel, optionally set the posting interval (random range in hours,
    re-rolled after every post so the schedule can't be camped; defaults to
    4-8), how many winners end a round (defaults to 1), and the winner role:
@@ -130,7 +129,7 @@ Everything is under `[p]puzzle`. "Admin" means admin or Manage Server.
 Press Claim on a drop to collect it; you get private feedback. The drop itself
 lists everyone who claimed it, split into New piece and Duplicate. The list
 updates about two seconds after a claim and stays once the drop closes. More
-opens Guess, Catch up, Standings, Season and Submit image. My Puzzle shows the
+opens Catch up, Standings, Season and Submit image. My Puzzle shows the
 pieces you've collected (or the team's pieces in a community round), your daily
 challenge and bests. The full image is posted when the puzzle is solved.
 Use Alerts to opt into pings in the puzzle channel for new puzzles, special drops, positions
@@ -158,12 +157,10 @@ Catch up once per Pacific day when two or more pieces behind. New collectors
 joining after the leader reaches halfway can get up to a quarter of a board.
 Catch-up cannot tie or pass the leader.
 
-Guess privately once per Pacific day. Capitalization, spacing and punctuation
-are normalized. The earliest correct guess wins Detective recognition at
-reveal. Image contributors and answer setters cannot guess their own image.
 Staff should upload and review in private. Submit image needs discord.py 2.7
 file upload support. Review submission under settings lets staff decline or
-approve with an answer key. One pending image per member, 25 total, 8 MB each.
+approve with an optional theme and size override. One pending image per
+member, 25 total, 8 MB each.
 
 Every fifth completed rotation is cooperative. Each member contributes up to
 one third of the board per Pacific day, rounded up. Use Trades during a team
@@ -172,8 +169,8 @@ Team contributors earn a badge and season points. Competitive wins retain
 the configured payout and rotating role. No new coin rewards or costs.
 
 Monthly Pacific scoring gives one point per new position, two at halfway in
-competitive play, two for the daily challenge, ten per win, five for first
-correct guess and five for a team finish. Daily challenge points are separate
+competitive play, two for the daily challenge, ten per win, and five for a
+team finish. Daily challenge points are separate
 from Wonderland quests. Only distinct drop claims dispatch quest credit.
 Season keeps up to 13 months. Gallery supports image browsing. Badges also
 appear in mystats. Integrations can call await cog.get_puzzle_profile(member).

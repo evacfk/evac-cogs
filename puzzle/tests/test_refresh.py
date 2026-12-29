@@ -76,20 +76,6 @@ def test_trade_pair():
     assert not round_data().get("pairs")
 
 
-def test_answers():
-    from puzzle import engine as e
-    for bad in ("", "a|b|c|d", "a|A", "a||b", "!!!"):
-        with pytest.raises(ValueError):
-            e.answers(bad)
-    a = round_data()
-    a["answers"] = e.answers("Hana | My husky | Dog")
-    e.guess(a, "4", " My HUSKY! ", 100)
-    e.guess(a, "5", "hana", 110)
-    assert a["detective"] == "4"
-    with pytest.raises(ValueError):
-        e.guess(a, "4", "dog", 111)
-
-
 def test_bonuses_and_team():
     from puzzle import engine as e
     a = round_data()
@@ -129,7 +115,6 @@ def test_record_and_rollover():
     a = round_data()
     a["inventories"] = {"1":[0,1,2,3], "2":[0,1,2]}
     a["completions"] = [1]
-    a["detective"] = "2"
     e.record(a, stats, seasons, 100)
     e.record(a, stats, seasons, 100)
     assert stats["1"]["pieces_collected"] == 4
@@ -180,7 +165,6 @@ async def test_real_red_round(config_fr, monkeypatch, tmp_path):
         a = await conf.active()
         uid = next(iter(a["inventories"]))
         assert (await conf.lifetime_stats())[uid]["pieces_collected"] == 1
-        await cog.change(guild,guild.get_member(int(uid)),"Guess","DOG")
         for mid in (12,13,14):
             message.id=mid
             await cog._post_next_piece(guild)
@@ -189,7 +173,7 @@ async def test_real_red_round(config_fr, monkeypatch, tmp_path):
             await cog.change(guild,guild.get_member(int(uid)),"Claim",mid)
         assert await conf.active() is None
         assert (await conf.lifetime_stats())[uid]["puzzles_won"] == 1
-        assert (await conf.history())[0]["detective"] == uid
+        assert (await conf.history())[0]["players"] == [uid]
         assert await conf.paused_for_pool()
     finally:
         cog.cog_unload()
@@ -271,3 +255,21 @@ def test_daily_task_credited_once_across_rounds():
         e.record(a,stats,seasons,1)
     assert stats["1"]["tasks"] == 1
     assert seasons["1969-12"]["1"]["points"] == 4
+
+
+def test_finishing_legacy_round_ignores_guesses_and_keeps_earned_points():
+    from puzzle import engine as e
+
+    a = round_data()
+    a.update(inventories={"1": [0, 1]}, answers=["dog"], guesses={"2": e.day(100)}, detective="2")
+    stats = {"1": {"detective": 5}}
+    seasons = {e.day(100)[:7]: {"1": {"detective": 5, "points": 25}}}
+    e.record(a, stats, seasons, 100, closing=True)
+
+    assert set(stats) == {"1"}
+    assert stats["1"]["detective"] == 5
+    assert "Detective" in stats["1"]["badges"]
+    assert seasons[e.day(100)[:7]]["1"]["points"] == 29
+    summary = e.summary(a, 100)
+    assert summary["players"] == ["1"] and "detective" not in summary
+    assert {e.daily_task(a, n * 86400) for n in range(6)} == {"Claim a new position", "Collect a spare"}

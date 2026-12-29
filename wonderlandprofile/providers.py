@@ -4,7 +4,7 @@ import logging
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
-from .engine import tenure_label
+from .engine import RETIRED_PUZZLE_GUESS_METRIC, RULES, tenure_label
 
 from redbot.core import bank
 
@@ -74,9 +74,12 @@ async def read(key,c,m):
         return level(c,m)
     if key=="Puzzle":
         row=await c.get_puzzle_profile(m)
-        fields=["pieces_collected","puzzles_won","trades","detective","team","near","half","underdog","tasks"]
-        labels=["Pieces","Puzzle wins","Trades","First guesses","Team wins","Near misses","Halfway","Late wins","Puzzle tasks"]
-        return dict(zip(labels,[row.get(k,0) for k in fields]),_badges=row.get("badges",[]))
+        fields=["pieces_collected","puzzles_won","trades","team","near","half","underdog","tasks"]
+        labels=["Pieces","Puzzle wins","Trades","Team wins","Near misses","Halfway","Late wins","Puzzle tasks"]
+        badges = set(row.get("badges", []))
+        badges.update(name for name, rule in RULES.items()
+                      if rule.metric == RETIRED_PUZZLE_GUESS_METRIC and row.get("detective", 0) >= rule.target)
+        return dict(zip(labels,[row.get(k,0) for k in fields]),_badges=sorted(badges))
     if key=="DailyQuests":
         summary=await c.quest_summary(m) or {}
         data={"Quest streak":summary.get("streak",0),"Quest best":summary.get("best",0),
