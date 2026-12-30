@@ -484,7 +484,9 @@ class CollectionView(_InvokerView):
         payload = {"content": None, "embed": None, "file": None}
         wish_cards, pings_off = (), False
         if self.mode == "sets":
-            self.pages = await self.cog.sets_pages(guild, state, whose)
+            sets = engine.build_sets(await self.cog._pool_cards(guild))
+            rows = engine.set_progress(sets, state.collection)
+            self.pages = await self.cog.sets_pages(guild, state, whose, sets=sets, rows=rows)
             self.page = min(self.page, len(self.pages) - 1)
             payload["embed"] = self.pages[self.page]
         elif self.mode == "wishlist":
@@ -526,6 +528,12 @@ class CollectionView(_InvokerView):
                     label += f" (page {self.page + 1}/{len(self.pages)})"
                 payload["content"] = label
         self._rebuild(wish_cards, pings_off)
+        if self.own and self.mode == "sets":
+            from .finish_set import page_gaps
+            from .finish_ui import add_picker
+            gaps = page_gaps(sets, rows, state, self.page)
+            if gaps:
+                add_picker(self, gaps)
         return payload
 
     @staticmethod
@@ -1589,8 +1597,9 @@ class TradeView(discord.ui.View):
                 value=await self.cog.describe_offer(guild, member, offer["cards"], offer["coins"]),
                 inline=True,
             )
+        kind = "set" if self.offers[self.a.id].get("finish_target") else "wishlist"
         embed.description = note or (
-            ("Suggested wishlist trade. Review both offers before accepting. "
+            (f"Suggested {kind} trade. Review both offers before accepting. "
              if any(offer.get("spare_only") for offer in self.offers.values()) else "")
             + "Use **Set my offer** to enter cards by name or number and add any wondercoin. "
             "When you both press **Accept**, everything swaps at once. Changing an offer clears both accepts."

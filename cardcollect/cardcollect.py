@@ -37,7 +37,7 @@ import discord
 from redbot.core import Config, bank, commands
 from redbot.core.data_manager import cog_data_path
 
-from . import curation, deletion, embeds, engine, imagegen, import_characters, sources, storage, views, whosthat_art, winter
+from . import curation, deletion, embeds, engine, finish_set, imagegen, import_characters, sources, storage, views, whosthat_art, winter
 from . import panel as panel_specs
 from .pool_cleanup import PoolCleanupView
 from .settings_panel import PanelError, open_panel
@@ -1176,15 +1176,16 @@ class CardCollect(winter.WinterActions, TradeUpActions, commands.Cog):
         entries.sort(key=lambda e: engine.gallery_sort_key(e[0]))
         return entries
 
-    async def sets_pages(self, guild: discord.Guild, state: MemberState, whose: str) -> List[discord.Embed]:
-        sets = engine.build_sets(await self._pool_cards(guild))
+    async def sets_pages(self, guild: discord.Guild, state: MemberState, whose: str, *, sets=None, rows=None) -> List[discord.Embed]:
+        if sets is None:
+            sets = engine.build_sets(await self._pool_cards(guild))
         names = {series: members[0].display_series for series, members in sets.items()}
         featured = await self.featured_series(guild)
         if featured in names:
             names[featured] = f"\U0001f31f {names[featured] or featured}"
-        pages = embeds.sets_pages(
-            engine.set_progress(sets, state.collection), set(state.sets_claimed), whose, len(sets), names
-        )
+        if rows is None:
+            rows = engine.set_progress(sets, state.collection)
+        pages = embeds.sets_pages(rows, set(state.sets_claimed), whose, len(sets), names)
         winter_cards = [card for card in sets.get(winter.SERIES, ()) if card.limited_until]
         if winter_cards:
             embeds.add_winter_checklist(pages[0], winter_cards, state.collection, engine.today_str(ACTIVITY_TIMEZONE))
@@ -1216,6 +1217,21 @@ class CardCollect(winter.WinterActions, TradeUpActions, commands.Cog):
                 message = f"Added **{card.name}** to your wishlist. You'll be pinged when it drops."
             await self._save_member_state(member, state)
         return message
+
+    async def wish_for_gap(self, member, wanted):
+        """An add-only action. A stale preview must never remove an existing wish."""
+        guild = member.guild
+        async with self._get_claim_lock(guild.id):
+            state = await self._member_state(member)
+            if not finish_set.gap(await self._pool_cards(guild), state, wanted):
+                return "Your set changed. Open Sets again.", False
+            if wanted in state.wishlist:
+                return "Already on your wishlist.", True
+            if len(state.wishlist) >= WISHLIST_MAX:
+                return f"Your wishlist is full ({WISHLIST_MAX}). Remove a card from Wishlist first.", False
+            state.wishlist.append(wanted)
+            await self._save_member_state(member, state)
+            return "Added to your wishlist.", True
 
     async def set_wish_pings(self, member: discord.Member, off: bool) -> None:
         async with self._get_claim_lock(member.guild.id):
@@ -2300,12 +2316,14 @@ class CardCollect(winter.WinterActions, TradeUpActions, commands.Cog):
             return
         await self.send_trade(ctx.send, ctx.author, member)
 
-    async def send_trade(self, send, author, member, *, suggested=None):
+    async def send_trade(self, send, author, member, *, suggested=None, finish_target=None):
         view = views.TradeView(self, author, member)
         if suggested is not None:
             give, get = suggested
             view.offers[author.id].update(cards=[give], spare_only=True)
             view.offers[member.id].update(cards=[get], spare_only=True)
+            if finish_target is not None:
+                view.offers[author.id]["finish_target"] = finish_target
         view.message = await send(
             content=f"{member.mention}, {author.mention} wants to trade cards with you.",
             embed=await view.build_embed(),
@@ -2313,12 +2331,16 @@ class CardCollect(winter.WinterActions, TradeUpActions, commands.Cog):
             allowed_mentions=discord.AllowedMentions(users=[member], roles=False, everyone=False),
         )
 
-    async def trade_matches(self, member):
+    async def trade_matches(self, member, *, wanted=None, pool=None):
         guild = member.guild
         mine = await self._member_state(member)
+        if wanted is not None:
+            mine.wishlist = [wanted]  # transient intent, not a saved wishlist change
         if not mine.wishlist or len(set(mine.collection)) == len(mine.collection):
             return []
-        cards = {card.card_id: card for card in await self._pool_cards(guild)}
+        if pool is None:
+            pool = await self._pool_cards(guild)
+        cards = {card.card_id: card for card in pool}
         pool_ids = set(cards)
         matches = []
         for member_id, data in (await self.config.all_members(guild)).items():
@@ -2402,6 +2424,10 @@ class CardCollect(winter.WinterActions, TradeUpActions, commands.Cog):
                     cards[cid] = card
                 if offer["coins"] and not await bank.can_spend(giver, offer["coins"]):
                     return f"{giver.display_name} doesn't have {offer['coins']:,} wondercoin any more."
+            target = a_offer.get("finish_target") if b_offer.get("spare_only") else None
+            if target is not None and (b_offer["cards"] != [target] or
+                                       not finish_set.gap(await self._pool_cards(guild), states[a.id], target)):
+                return "The set changed. Open Sets again for a fresh suggestion."
             from .trade_payment import settle
             import copy
             originals = copy.deepcopy(states)
@@ -2425,7 +2451,7 @@ class CardCollect(winter.WinterActions, TradeUpActions, commands.Cog):
                 await self._award_set_roles(guild, receiver, len(states[receiver.id].sets_claimed))
             for member in (a, b):
                 self._publish_collection_milestones(guild.id, member.id, states[member.id])
-        await self._bump_stats(guild, trades=1)
+        await self._bump_stats(guild, trades=1, finish_completed=int(target is not None))
         tokens = [f"{receiver.display_name} already had 2 copies of **{card.name}**, so it became a duplicate token "
                   "(for upgrades, or `.card sell`)"
                   for receiver, card, outcome in outcomes if outcome == "sell_token"]

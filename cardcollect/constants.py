@@ -115,6 +115,7 @@ WISHLIST_NAMES_MAX = 10
 # Series sets: a series needs at least this many (active) cards to count as a
 # set; completing one pays SET_BONUS_BASE + SET_BONUS_PER_CARD per card, once.
 SET_MIN_CARDS = 3
+SETS_PAGE_SIZE = 15
 SET_BONUS_BASE = 5000
 SET_BONUS_PER_CARD = 500
 
@@ -169,7 +170,7 @@ CARD_DETAIL_MAX_LENGTH = 100  # name and series entered in the Edit Card form
 GALLERY_VIEW_TIMEOUT_SECONDS = 180  # a stale pager after this just stops responding
 
 # bumped on every deploy so `.card version` can confirm the new build is live
-COG_VERSION = "2.37.1"
+COG_VERSION = "2.38.0"
 
 UPLOAD_CANCELLED = "cancelled"  # what wait_for_upload returns when the admin backs out
 UPLOAD_CANCEL_WORDS = ("cancel", "stop", "nevermind", "never mind", "exit", "quit")

@@ -10,7 +10,7 @@ from typing import Dict, List, Optional, Sequence, Tuple
 import discord
 
 from . import import_characters, winter
-from .constants import ACTIVITY_TIMEZONE, DRAW_NAMES_MAX, SCORE_POINTS, SET_MIN_CARDS, TIERS, WISHLIST_MAX
+from .constants import ACTIVITY_TIMEZONE, DRAW_NAMES_MAX, SCORE_POINTS, SET_MIN_CARDS, SETS_PAGE_SIZE, TIERS, WISHLIST_MAX
 from .imagegen import RARITY_COLORS
 from .models import Card, SellToken, SeriesPreview
 
@@ -211,6 +211,15 @@ def diagnostics_embed(
                    f"Coin burned on extras: **{stats.get('coin_extra_packs', 0):,}**"
                    + (f"\nWinter Packs: **{stats['winter_packs']}** · Coin burned: **{stats.get('coin_winter_packs', 0):,}**"
                       if stats.get("winter_packs") else "")),
+            inline=False,
+        )
+    if stats and stats.get("finish_opens"):
+        embed.add_field(
+            name="Finish this set",
+            value=(f"Previews: **{stats['finish_opens']}** ({stats.get('finish_seasonal', 0)} seasonal) · "
+                   f"No swap found: **{stats.get('finish_no_match', 0)}**\n"
+                   f"Offers posted: **{stats.get('finish_posts', 0)}** · "
+                   f"Sets finished by swap: **{stats.get('finish_completed', 0)}**"),
             inline=False,
         )
     if stats and stats.get("find_searches"):
@@ -516,7 +525,7 @@ def sets_pages(
         mark = "✅" if done else "▫️"
         paid = " 🏆" if done and series in claimed else ""
         lines.append(f"{mark} **{discord.utils.escape_markdown(names.get(series) or series)[:60]}** `{bar}` {have}/{total}{paid}")
-    page_size = 15
+    page_size = SETS_PAGE_SIZE
     page_count = (len(lines) + page_size - 1) // page_size
     summary = f"{complete} complete of {total_sets} sets · finishing one pays a wondercoin bonus once"
     pages = []
