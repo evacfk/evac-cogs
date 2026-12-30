@@ -317,3 +317,13 @@ async def test_last_7_days_means_calendar_days(mm):
     mm.group.store["stats"]["daily"] = {
         (today - timedelta(days=d)).isoformat(): {"duels": 1, "players": [d]} for d in (0, 3, 6, 7, 10, 20)}
     assert "Last 7 days: 3 duels, 3 different players" in await mm.cog._apply_usage(mm.guild, None, None)
+
+
+async def test_requeued_search_counted_once_on_original_day(mm):
+    yesterday = time.time() - 86400
+    entry = match.Waiting(mm.players[1], 500, yesterday, time.time() + 5)
+    await mm.cog._mm_reached(mm.guild, entry)
+    mm.cog._mm_requeue(mm.guild, entry)
+    await mm.cog._mm_reached(mm.guild, entry)
+    stats = await mm.cog.config.guild(mm.guild).stats()
+    assert stats["daily"][engine.day_key(yesterday)]["reached"] == 1

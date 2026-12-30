@@ -106,7 +106,7 @@ async def test_closed_dms_do_not_expose_greeting_or_stats(override_data_path):
         cog._speak.assert_awaited_once()
         message.channel.send.assert_not_awaited()
         stats = await cog.config.member(message.author).greetings()
-        assert stats["gm"]["count"] == 1
+        assert stats["gm"]["count"] == 0
         assert stats["gn"]["count"] == 0
     finally:
         await cog.cog_unload()

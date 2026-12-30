@@ -13,7 +13,7 @@ from . import engine, media, providers, renderer, views
 from .profile_route import ProfileRoute
 
 log=logging.getLogger("red.wonderlandprofile")
-COG_VERSION="1.8.1"
+COG_VERSION="1.8.2"
 
 
 class WonderlandProfile(commands.Cog):

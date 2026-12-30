@@ -63,7 +63,7 @@ class Puzzle(Gameplay, Images, commands.Cog):
     per person across every round.
     """
 
-    __version__ = "2.2.5"
+    __version__ = "2.2.6"
 
     def __init__(self, bot: Red):
         self.bot = bot
@@ -632,9 +632,12 @@ class Puzzle(Gameplay, Images, commands.Cog):
                 paid += 1
             except Exception:
                 log.exception("Failed to pay the puzzle win payout to %s in guild %s", user_id, guild.id)
-        if not paid:
+        if not winners:
             return None
         currency = await bank.get_currency_name(guild)
+        if paid < len(winners):
+            log.warning("Puzzle payouts in %s: %s of %s confirmed", guild.id, paid, len(winners))
+            return f"Prize payments confirmed for {paid} of {len(winners)} winners ({amount:,} {currency} each)."
         who = "Each winner" if paid > 1 else "The winner"
         return f"\N{MONEY BAG} {who} earned {amount:,} {currency}."
 

@@ -1,4 +1,4 @@
-VERSION = "1.1.0"
+VERSION = "1.1.1"
 
 GUILD_DEFAULTS = {
     "enabled": False,
@@ -12,6 +12,7 @@ GUILD_DEFAULTS = {
     "users": {},            # {str(user_id): {"seen": unix time, "warned": bool}}
     "backfilled": False,
     "onetime_done": False,
+    "run_review": {},
     "last_run": "",         # LA date of the last daily run
     "total": 0,
 }

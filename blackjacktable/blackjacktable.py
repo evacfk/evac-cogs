@@ -129,6 +129,7 @@ class BlackjackTable(commands.Cog):
             self, identifier=0xB1AC4AC7, force_registration=True
         )
         self.config.register_guild(
+            payment_done={},
             escrow={}, bank_reviews={},
             enabled=True,
             min_bet=10,
@@ -421,7 +422,13 @@ class BlackjackTable(commands.Cog):
     @checks.admin_or_permissions(manage_guild=True)
     async def wonderjackset(self, ctx: commands.Context) -> None:
         """Open the blackjack table settings panel."""
+        from .payment_review import case_id
+        data = await self.config.guild(ctx.guild).all()
+        closed = data.get("payment_done", {})
+        count = sum(case_id(key, row) not in closed for key, row in data["bank_reviews"].items())
         intro = panel_specs.INTRO + await self._wagers.status(ctx.guild)
+        if data["bank_reviews"]:
+            intro += f" {count} still open. Use Payment review for a private list."
         await open_panel(ctx, self, panel_specs.build_specs(), title="Blackjack table", intro=intro)
 
     @wonderjackset.command(name="version")

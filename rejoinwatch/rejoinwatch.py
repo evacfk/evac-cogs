@@ -159,7 +159,7 @@ class RejoinWatch(commands.Cog):
             # Held across the settle delay so a fast rejoin waits for this leave to be recorded.
             if self.SETTLE_SECONDS:
                 await asyncio.sleep(self.SETTLE_SECONDS)
-            if await self._removed_by_staff(guild, user.id):
+            if await self._removed_by_staff(guild, user.id) is not False:
                 return
             retention = await cfg.retention_days()
             async with self._guild_lock(guild.id):
@@ -170,15 +170,15 @@ class RejoinWatch(commands.Cog):
         embed = embeds.leave_alert(user.id, user.name, stamps, retention)
         await self._post_mod(guild, embed, views.ban_view(user.id))
 
-    async def _removed_by_staff(self, guild, user_id: int) -> bool:
-        """True when this leave was a kick, ban or prune rather than the member's own choice."""
+    async def _removed_by_staff(self, guild, user_id: int) -> Optional[bool]:
+        """None when unknown. True when this leave was a kick, ban or prune rather than the member's own choice."""
         now = time.time()
         noted = self._recent_bans.pop((guild.id, user_id), None)
         if noted is not None and engine.is_recent(now, noted, constants.BAN_NOTE_TTL_SECONDS):
             return True
         me = guild.me
         if me is None or not me.guild_permissions.view_audit_log:
-            return False  # can't tell: counted as a leave. `.rejoinwatch settings` shows this.
+            return None
         try:
             for action in (discord.AuditLogAction.kick, discord.AuditLogAction.ban):
                 async for entry in guild.audit_logs(limit=10, action=action):
@@ -191,7 +191,8 @@ class RejoinWatch(commands.Cog):
                 if engine.is_recent(now, entry.created_at.timestamp(), constants.AUDIT_WINDOW_SECONDS):
                     return True
         except (discord.Forbidden, discord.HTTPException):
-            log.warning("rejoinwatch: audit log lookup failed in %s; counting this leave", guild.id)
+            log.warning("rejoinwatch: audit log lookup failed in %s; skipping uncertain leave", guild.id)
+            return None
         return False
 
     # ------------------------------------------------------------- joins
@@ -377,7 +378,7 @@ class RejoinWatch(commands.Cog):
         role_text = "<@&%s>" % mod_role if mod_role else "none"
         audit_text = (
             "yes, kicks and bans are ignored" if audit
-            else "NO, kicks and prunes will be counted as leaves"
+            else "NO, departures without audit evidence are skipped"
         )
         lines = [
             "**RejoinWatch** v%s" % constants.VERSION,

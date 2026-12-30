@@ -51,6 +51,7 @@ async def _lead_get(cog, guild):
 
 
 def build_specs():
+    from .payment_review import review_spec
     return [
         Spec("enabled", "Bump rewards", "Basics", "toggle", get=_conf("enabled"), apply=_apply("_apply_enabled"),
              help="Rewards, reminders and the daily board. Needs the bump channel first."),
@@ -80,4 +81,5 @@ def build_specs():
              fields=(Field("seconds", f"Seconds before ready (0 to {engine.MAX_LEAD_SECONDS})",
                            value=lambda v: str(v["seconds"]), max_length=5),),
              help="The single reminder goes out this long before the server can be bumped."),
+        review_spec("Rewards", "payment_cases"),
     ]

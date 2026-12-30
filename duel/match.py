@@ -37,6 +37,7 @@ class Waiting:
     joined: float
     expires: float
     interaction: Any = None              # the one that opened the search: lets us edit its private note
+    reached: bool = False  # this same Waiting instance survives requeues
 
 
 class WagerModal(discord.ui.Modal):
@@ -135,18 +136,22 @@ class MatchMixin:
         """Public: how many people are searching right now."""
         return len(self._mm_queue(guild))
 
-    async def open_matchmaking(self, interaction: discord.Interaction) -> None:
+    async def open_matchmaking(self, interaction: discord.Interaction):
         """Public: the Find a duel button. Asks for a limit, or shows the search that's already running."""
         guild, member = interaction.guild, interaction.user
         say = interaction.response.send_message
         waiting = self._mm_queue(guild).get(member.id)
         if waiting is not None:
-            return await say(await self._mm_search_text(guild, waiting), view=SearchView(self), ephemeral=True)
+            await say(await self._mm_search_text(guild, waiting), view=SearchView(self), ephemeral=True)
+            return "opened"
         problem, low, top = await self._mm_problem(guild, member)
         if problem:
-            return await say(problem, ephemeral=True)
+            await say(problem, ephemeral=True)
+            return "unavailable"
         last = int(await self.config.member(member).mm_limit() or 0)
         await interaction.response.send_modal(WagerModal(self, low, top, max(low, min(last or low, top))))
+
+        return "opened"
 
     async def join_matchmaking(self, interaction: discord.Interaction, text: str) -> None:
         guild, member = interaction.guild, interaction.user
@@ -167,8 +172,10 @@ class MatchMixin:
         self._mm_queue(guild)[member.id] = entry
         self._mm_changed(guild)
         self._mm_wake(guild)
-        await say(await self._mm_search_text(guild, entry), view=SearchView(self), ephemeral=True)
-        await self._mm_count(guild, searches=1, searcher=member.id)
+        try:
+            await say(await self._mm_search_text(guild, entry), view=SearchView(self), ephemeral=True)
+        finally:
+            await self._mm_count(guild, on=engine.day_key(entry.joined), searches=1, tracked=1, searcher=member.id)
 
     def leave_matchmaking(self, guild, user_id: int) -> bool:
         gone = self._mm_queue(guild).pop(user_id, None) is not None
@@ -310,6 +317,8 @@ class MatchMixin:
                 view=view, allowed_mentions=discord.AllowedMentions(users=[a.member, b.member]))
             await self._mm_count(guild, matches=1)
             for entry in (a, b):
+                await self._mm_reached(guild, entry)
+            for entry in (a, b):
                 self._mm_spawn(self._mm_note(entry, f"⚔️ **Match found!** Press Ready: {message.jump_url}"))
             await view.wait()
             if len(view.ready) == 2:
@@ -358,11 +367,16 @@ class MatchMixin:
 
     # ------------------------------------------------------------ counts
 
-    async def _mm_count(self, guild, searcher: int = 0, **counts) -> None:
+    async def _mm_reached(self, guild, entry):
+        if not entry.reached:
+            entry.reached = True
+            await self._mm_count(guild, on=engine.day_key(entry.joined), reached=1)
+
+    async def _mm_count(self, guild, searcher: int = 0, on=None, **counts) -> None:
         """searches / matches / expired per day, and who searched. Never worth breaking a match over."""
         try:
             async with self.config.guild(guild).stats() as s:
-                day = s.setdefault("daily", {}).setdefault(engine.day_key(), {"duels": 0, "players": []})
+                day = s.setdefault("daily", {}).setdefault(on or engine.day_key(), {"duels": 0, "players": []})
                 for key, n in counts.items():
                     day[key] = day.get(key, 0) + n
                 if searcher and searcher not in day.setdefault("searchers", []):

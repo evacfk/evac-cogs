@@ -215,7 +215,11 @@ class Lumi(commands.Cog):
                 fallback=text.split("] ", 1)[1],
             )
         except discord.Forbidden:
-            return  # Keep the greeting private when the member's DMs are closed.
+            async with self.config.member(message.author).greetings() as stats:
+                if stats[greeting]["next_at"] == now + GREETING_COOLDOWN:
+                    stats[greeting]["count"] -= 1
+                    stats[greeting]["next_at"] = time() + 60
+            return  # Never fall back to the public channel.
 
     @commands.group(invoke_without_command=True)
     @commands.guild_only()

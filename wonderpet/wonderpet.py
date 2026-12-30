@@ -342,7 +342,7 @@ class WonderPet(commands.Cog):
                      {"Pet best": state["best_streak"]})
         return state["streak"]
 
-    async def handle_action(self, interaction, kind: str) -> None:
+    async def handle_action(self, interaction, kind: str) -> str:
         guild, member, now = interaction.guild, interaction.user, self._now()
         gconf, mconf = self.config.guild(guild), self.config.member(member)
         msgs: list = []
@@ -351,14 +351,14 @@ class WonderPet(commands.Cog):
             pet = s["pet"]
             if not pet or not pet["alive"]:
                 await interaction.response.send_message("There's no pet right now. A new egg is on its way.", ephemeral=True)
-                return
+                return "unavailable"
             today = engine.local_date(now).isoformat()
             daily = engine.daily_for(await mconf.daily(), today)
             if daily["used"]:
                 await interaction.response.send_message(
                     f"You already used your free care today ({_VERBS[daily['used']]} {pet['name']}). "
                     f"Come back tomorrow, or give a treat.", ephemeral=True)
-                return
+                return "no claim"
             events = engine.advance(pet, now)
             if any(e.startswith("lost:") or e == "retired" for e in events):
                 msgs = await self._process(guild, s, pet, events, now)
@@ -385,6 +385,7 @@ class WonderPet(commands.Cog):
         await self._send_all(guild, s, msgs)
         if changed or msgs:
             self._request_render(guild)
+        return "confirmed" if changed else "unavailable"
 
     async def open_treat_menu(self, interaction) -> None:
         guild = interaction.guild
@@ -422,6 +423,13 @@ class WonderPet(commands.Cog):
                 await interaction.response.send_message(
                     f"You've given {s['treat_cap']} treats today already. Come back tomorrow.", ephemeral=True)
                 return
+            now = self._now()
+            events = engine.advance(pet, now)
+            if not pet["alive"]:
+                msgs = await self._process(guild, s, pet, events, now)
+                await interaction.response.send_message("This pet has left. You weren't charged.", ephemeral=True)
+                await self._send_all(guild, s, msgs)
+                return
             price = engine.treat_price(key, s["treat_price"])
             try:
                 await bank.withdraw_credits(member, price)
@@ -429,7 +437,6 @@ class WonderPet(commands.Cog):
                 currency = await bank.get_currency_name(guild)
                 await interaction.response.send_message(f"You need {price:,} {currency} for that.", ephemeral=True)
                 return
-            events = engine.advance(pet, now)
             engine.give_treat(pet, key, member.id)
             daily["treats"] += 1
             events += engine.advance(pet, now)

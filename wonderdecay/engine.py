@@ -42,10 +42,10 @@ def needs_warning(record: dict, balance: int, now: float, inactive_days: int, wa
     return days_inactive(record["seen"], now) >= max(inactive_days - warn_days, 0)
 
 
-def backfill(account_ids, users: dict, found: dict, now: float, lookback_days: int) -> dict:
+def backfill(account_ids, users: dict, found: dict, now: float, lookback_days: int, *, incomplete=False) -> dict:
     """New user records: the latest of what is already tracked and what history showed.
 
-    A bank account with neither is marked last seen `lookback_days` ago.
+    Without full coverage, start a new observation window for unknown accounts.
     """
     ids = {str(u) for u in account_ids} | set(users) | {str(u) for u in found}
     out = {}
@@ -55,7 +55,7 @@ def backfill(account_ids, users: dict, found: dict, now: float, lookback_days: i
             known.append(users[uid]["seen"])
         if int(uid) in found:
             known.append(found[int(uid)])
-        seen = max(known) if known else now - lookback_days * DAY
+        seen = max(known) if known else (now if incomplete else now - lookback_days * DAY)
         old = users.get(uid)
         warned = bool(old and old.get("warned"))
         out[uid] = {"seen": seen, "warned": warned}

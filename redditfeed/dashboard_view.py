@@ -12,6 +12,7 @@ not escaped twice).
 PAGE_TEMPLATE = """\
 <div class="redditfeed-page">
   <h3>RedditFeed</h3>
+  {% if health %}<p>{{ health|e }}</p>{% endif %}
   <p class="text-muted">Subreddit feeds posting into {{ guild_name|e }}.</p>
 
   {% if rows %}

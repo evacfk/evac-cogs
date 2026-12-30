@@ -240,20 +240,37 @@ class QuestsMixin:
             log.exception("quests: working out %s's payday failed, using the guild base payday", member.id)
             return int(base)
 
+    async def _q_credit(self, member, state, keys, amount, kind):
+        """Persist completion before paying. Never replay an uncertain deposit."""
+        from redbot.core import bank
+        cases = self.config.guild(member.guild).payment_cases
+        ref = f"{state['day']}-{member.id}-{kind}-{'-'.join(sorted(keys))}"
+        async with cases() as pending:
+            if ref in pending:
+                return False
+            pending[ref] = dict(uid=member.id, step=kind + " credit unconfirmed",
+                                amount=amount, ts=int(time.time()))
+        await self.config.member(member).quests.set(state)
+        try:
+            await bank.deposit_credits(member, amount)
+        except Exception:
+            log.exception("quests: verify %s before any adjustment", ref)
+            return False
+        state["earned"] = int(state.get("earned", 0)) + amount
+        await self.config.member(member).quests.set(state)
+        async with cases() as pending:
+            pending.pop(ref, None)
+        return True
+
     async def _q_pay(self, member, state: dict, new_keys: list, conf: dict) -> int:
         """Pay each newly finished quest a third of this member's payday x multiplier. Silent."""
         if not new_keys:
             return 0
         payday = await self._q_payday(member)
         total = sum(Q.quest_reward(payday, float(conf["multiplier"]), state["paid"].index(k)) for k in new_keys)
-        if total > 0:
-            from redbot.core import bank
-            try:
-                await bank.deposit_credits(member, total)
-            except Exception:
-                log.exception("quests: paying %s coins to %s failed", total, member.id)
-                return 0
-        state["earned"] = int(state.get("earned", 0)) + total
+        if total > 0 and not await self._q_credit(member, state, new_keys, total, "quest"):
+            state["payment_review"] = state["day"]
+            return 0
         return total
 
     async def _q_give_xp(self, member, xp: int) -> int:
@@ -302,14 +319,11 @@ class QuestsMixin:
                     state["packs"] = int(state.get("packs", 0)) + 1
                 state["notes"].append(note)
             await self._q_bump(member.guild, day, milestones=len(rewards)) if rewards else None
-        if coins > 0:
-            from redbot.core import bank
-            try:
-                await bank.deposit_credits(member, coins)
-                state["earned"] = int(state.get("earned", 0)) + coins
-            except Exception:
-                log.exception("quests: paying %s prize coins to %s failed", coins, member.id)
-                coins = 0
+        if coins > 0 and not await self._q_credit(member, state, new_keys, coins, "prize"):
+            state["payment_review"] = day
+            for note in state["notes"][-len(rewards):]:
+                note["coins"] = 0
+            coins = 0
         if xp > 0:
             state["xp"] = int(state.get("xp", 0)) + await self._q_give_xp(member, xp)
         return coins
@@ -843,6 +857,8 @@ class QuestsMixin:
         footer = []
         if Q.boost_multiplier(conf["xp_boost"], day) > 1:
             footer.append(f"🎉 **Holiday XP x{Q.boost_multiplier(conf['xp_boost'], day):g}** on quest XP until {conf['xp_boost']['end']}")
+        if state.get("payment_review") == day:
+            footer.append("A coin payment needs staff review. Your progress still counts.")
         for note in state["notes"]:
             got = ([f"+{note['coins']:,} {currency}"] if note["coins"] else []) + ([f"+{note['xp']:,} XP"] if note["xp"] else [])
             if note["pack"]:
@@ -881,7 +897,7 @@ class QuestsMixin:
                 extras["set_pack"] = price
         return embed, extras
 
-    async def open_quest_panel(self, interaction: discord.Interaction) -> None:
+    async def open_quest_panel(self, interaction: discord.Interaction):
         """Public: the gamble hub's Daily Quests button calls this. Ephemeral; nothing public, no DMs."""
         member = interaction.user
         if interaction.guild is None or not isinstance(member, discord.Member):
@@ -891,8 +907,11 @@ class QuestsMixin:
             embed, extras = await self._q_panel_parts(member)
         except Exception:
             log.exception("quests: building the panel for %s failed", member.id)
-            return await interaction.followup.send("Something went wrong. Try again in a moment.", ephemeral=True)
+            await interaction.followup.send("Something went wrong. Try again in a moment.", ephemeral=True)
+            return "error"
         await interaction.followup.send(embed=embed, view=QuestPanelView(self, member.id, extras), ephemeral=True)
+
+        return "opened"
 
     async def quest_summary(self, member) -> Optional[dict]:
         """Public: `.mystats` reads the streak from here."""

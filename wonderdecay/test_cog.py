@@ -132,3 +132,11 @@ async def test_coming_back_keeps_the_warned_flag(setup):
     cog._mark(ctx.guild, SimpleNamespace(id=1, bot=False))
     await cog._flush()
     assert data["users"]["1"]["warned"] is True
+
+
+async def test_activity_between_preview_and_debit(setup):
+    cog, ctx, data, balances = setup
+    rows = await cog._plan(ctx.guild, 7, .031)
+    cog._seen = {9: {1: time.time()}}
+    await cog._apply(ctx.guild, rows, .031)
+    assert balances[1] == 1000000

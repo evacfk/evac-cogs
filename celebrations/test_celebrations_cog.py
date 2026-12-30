@@ -476,3 +476,14 @@ async def test_no_pass_runs_when_the_lurker_cog_or_role_is_missing(env):
     env.cog.bot._cogs["Lurker"] = FakeLurkerCog(None)  # loaded but no role chosen
     assert "role isn't set" in await env.cog._club_blocker(env.guild)
     assert club  # roles untouched
+
+
+async def test_failed_anniversary_payment_keeps_congratulations(env, monkeypatch):
+    from unittest.mock import AsyncMock
+    await env.setup()
+    tk.FakeMember(env.guild, 1, datetime(2023, 10, 3, 14, tzinfo=TZ), name="Three")
+    await env.cog.config.guild(env.guild).anniversary_gift.set(500)
+    monkeypatch.setattr(env.cog, "_gift", AsyncMock(return_value=False))
+    await env.cog._tick(env.guild, at(2026, 10, 3, 9, 10))
+    assert "<@1>" in env.chat.sent[0].content
+    assert not env.chat.sent[0].embed.fields

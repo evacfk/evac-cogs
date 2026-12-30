@@ -366,3 +366,10 @@ async def test_dashboard_pause_write_executes_on_the_bot_loop():
     assert result[0] == "success"
     assert data["feet"]["paused"] is True
     assert seen == [bot_loop]
+
+
+def test_queue_health_scoped_to_guild():
+    from redditfeed.engine import queue_health
+    q = {"1": dict(channel_ids=[7], status="pending", created_ts=400),
+         "2": dict(channel_ids=[9], status="pending", created_ts=0)}
+    assert queue_health(q, {7}, 1000) == (1, 10, 0)

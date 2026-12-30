@@ -129,6 +129,8 @@ async def process_topic(mapping: TopicMapping, items: list, scan_max: int, deps:
                         deps.fails[key], constants.MAX_UNIT_RETRIES, exc)
             if deps.fails[key] >= constants.MAX_UNIT_RETRIES:
                 stats.skipped_failed += 1
+                mapping.skips = (mapping.skips + [{"first": unit[0].msg_id, "last": unit[-1].msg_id,
+                                                   "reason": type(exc).__name__}])[-10:]
                 deps.fails.pop(key, None)
                 mapping.cursor = engine.next_cursor(mapping.cursor, unit[-1].msg_id, None, mapping.cursor)
                 continue

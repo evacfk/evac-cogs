@@ -95,6 +95,7 @@ class DraftView(discord.ui.View):
         self.results = results
         self.message = None
         self.lock = asyncio.Lock()
+        self.extended = False
         self._add_buttons()
 
     def _add_buttons(self):
@@ -104,6 +105,16 @@ class DraftView(discord.ui.View):
         self._button(f"Reroll ({self.draft.rerolls})", discord.ButtonStyle.secondary, 2,
                      self.reroll, self.draft.rerolls == 0)
         self._button("End draft", discord.ButtonStyle.danger, 2, self.cancel)
+
+        if not self.extended:
+            self._button("Continue (+3 min)", discord.ButtonStyle.secondary, 2, self.extend)
+
+    async def extend(self, interaction, _label):
+        if self.extended:
+            return await interaction.response.send_message("Already extended.", ephemeral=True)
+        self.extended = True
+        self.timeout = 2 * IDLE_TIMEOUT
+        await self.update(interaction)
 
     def _button(self, label, style, row, action, disabled=False):
         button = discord.ui.Button(label=label, style=style, row=row, disabled=disabled)

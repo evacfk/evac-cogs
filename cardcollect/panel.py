@@ -168,6 +168,7 @@ async def _test_mode_get(cog, guild):
 
 
 def build_specs():
+    from .payment_review import review_spec
     return [
         Spec("channel", "Drop channel", "Drops", "channel", get=_channel_get, apply=_apply("_apply_channel"),
              fmt=_channel_fmt, channel_types=("text",), help="Where cards drop."),
@@ -274,4 +275,5 @@ def build_specs():
              help="While on, ambient drops run the full draw but award nothing."),
         Spec("testdrop", "Post a test drop", "Testing", "action", apply=_apply("_apply_test_drop"), button="Post it",
              help="Posts one test drop in the drop channel now. Press a card, wait for the draw, and check the results."),
+        review_spec("Drops", "payment_cases"),
     ]

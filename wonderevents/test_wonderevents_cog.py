@@ -534,3 +534,21 @@ async def test_create_command_uses_uploaded_poster_after_retry(env, monkeypatch,
     url = post.embed.image.url if hasattr(post.embed, "image") else post.embed.image_url
     assert url == f"attachment://{filename}"
     assert list(tmp_path.rglob(filename))[0].read_bytes() == data
+
+
+async def test_reminder_retries_only_missing_batch(env, monkeypatch):
+    await _setup(env)
+    ev, _ = await _create(env, options=())
+    ev["rsvp"] = {str(i): "going" for i in range(1, 66)}
+    calls = []
+
+    async def send(guild, event, text, ids):
+        calls.append(list(ids))
+        return len(calls) != 2
+
+    monkeypatch.setattr(env.cog, "_ping_reply", send)
+    await env.cog._do_remind(env.guild, ev, START.timestamp() - 60)
+    assert not ev["reminded"]
+    await env.cog._do_remind(env.guild, ev, START.timestamp() - 30)
+    assert ev["reminded"] and list(map(len, calls)) == [40, 25, 25]
+    assert calls[1] == calls[2]

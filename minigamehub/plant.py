@@ -8,6 +8,7 @@ Every open drop is saved in Config, so a restart or reload refunds it instead of
 import asyncio
 import logging
 import time
+from uuid import uuid4
 from datetime import datetime
 
 import discord
@@ -83,22 +84,48 @@ async def _bump(cog, guild, uid, drops=0, planted=0, burned=0):
             p["week_planters"][str(uid)] = max(0, p["week_planters"].get(str(uid), 0) + planted)
 
 
-async def _refund(cog, guild, planter_id, amount):
-    """Give coins back to the planter (they may have left the server: then they are simply lost)."""
-    member = guild.get_member(planter_id)
-    if member is None or amount <= 0:
-        return
+async def _handoff(cog, guild, key, shares=None):
+    """Replace the refundable drop with its exact obligations in one Config write."""
+    async with cog.config.guild(guild).plant() as p:
+        rec = p["open"].pop(key, None)
+        if rec is None:
+            return False
+        p.setdefault("reviews", {})[key] = dict(
+            uid=rec["planter"], amount=rec["amount"], ts=int(time.time()),
+            step="split" if shares else "refund", remaining=shares or {str(rec["planter"]): rec["amount"]})
+        return True
+
+
+async def _credit(cog, guild, key, member, amount):
+    """No automatic retries. The bank may raise after a successful deposit."""
+    if member is None:
+        return False
+    uid = str(member.id)
+    async with cog.config.guild(guild).plant() as p:
+        row = p["reviews"][key]
+        if row["remaining"].get(uid) != amount or uid in row.setdefault("attempted", []):
+            return False
+        row["attempted"].append(uid)
     try:
         await bank.deposit_credits(member, amount)
-        await _bump(cog, guild, planter_id, planted=-amount)
     except Exception:
-        log.exception("plant: refund of %s to %s failed", amount, planter_id)
-
-
-async def _close(cog, guild, key):
-    """Remove a drop's saved record. True only for the caller that removed it: that caller alone may pay or refund."""
+        log.exception("plant: check %s credit of %s to %s", key, amount, uid)
+        return False
     async with cog.config.guild(guild).plant() as p:
-        return p["open"].pop(key, None) is not None
+        row = p["reviews"][key]
+        del row["remaining"][uid]
+        if not row["remaining"]:
+            del p["reviews"][key]
+    return True
+
+
+async def _refund(cog, guild, key, planter_id, amount):
+    if not await _handoff(cog, guild, key):
+        return False
+    if not await _credit(cog, guild, key, guild.get_member(planter_id), amount):
+        return False
+    await _bump(cog, guild, planter_id, planted=-amount)
+    return True
 
 
 class _View(discord.ui.View):
@@ -123,6 +150,8 @@ class Drop:
         self.key = ""
 
     async def on_click(self, interaction):
+        if not self.key:
+            return await interaction.response.send_message("The drop is opening. Try again shortly.", ephemeral=True)
         m = interaction.user
         refusal = ("This drop is already gone." if self.done else "You can't claim your own drop." if m.id == self.planter.id
                    else "Lurkers can't claim drops." if await _is_lurker(self.cog.bot, m) else None)
@@ -150,32 +179,30 @@ class Drop:
                 await asyncio.sleep(EXPIRE_SECONDS - RAIN_SECONDS)
             if not self.done:
                 self.done = True
-                if await _close(self.cog, self.guild, self.key):
-                    await _refund(self.cog, self.guild, self.planter.id, self.amount)
-                    await self._say(f"\U0001F4A8 Nobody claimed {self.planter.mention}'s drop. "
-                                    f"{self.amount:,} {self.currency} went back to them.")
+                returned = await _refund(self.cog, self.guild, self.key, self.planter.id, self.amount)
+                note = (f"{self.amount:,} {self.currency} went back to them." if returned
+                        else "The refund needs staff review.")
+                await self._say(f"Nobody claimed {self.planter.mention}'s drop. {note}")
         except asyncio.CancelledError:
             raise
         except Exception:
             log.exception("plant: drop %s crashed", self.key)
 
     async def pay(self, members):
-        if not await _close(self.cog, self.guild, self.key):
+        shares = dict(zip((str(m.id) for m in members), split_amount(self.amount, len(members))))
+        if not await _handoff(self.cog, self.guild, self.key, shares):
             return
-        paid, lost = [], 0
-        for m, share in zip(members, split_amount(self.amount, len(members))):
-            try:
-                await bank.deposit_credits(m, share)
+        paid = []
+        for m in members:
+            if await _credit(self.cog, self.guild, self.key, m, shares[str(m.id)]):
                 paid.append(m)
-            except Exception:
-                log.exception("plant: deposit of %s to %s failed", share, m.id)
-                lost += share
-        await _refund(self.cog, self.guild, self.planter.id, lost)
         if paid:  # the daily quest counts only a drop someone else really claimed, so it can't be farmed by letting drops expire
             self.cog.bot.dispatch("wonderland_quest", self.planter, "plant", 1)
         who = ", ".join(m.mention for m in paid[:12]) + (f" (+{len(paid) - 12} more)" if len(paid) > 12 else "")
-        if not paid:
-            text = f"\U0001F4A8 {self.planter.mention}'s drop couldn't be paid out, so they got it back."
+        if len(paid) != len(members):
+            total = sum(shares[str(m.id)] for m in paid)
+            text = (f"{total:,} {self.currency} confirmed for {len(paid)} of {len(members)} people. "
+                    "Remaining payments need staff review.")
         elif self.mode == "rain" and len(paid) > 1:
             text = f"\U0001F327️ {self.planter.mention}'s {self.amount:,} {self.currency} rained on {who}."
         else:
@@ -202,14 +229,26 @@ async def start(cog, guild, planter, amount_text, mode_text):
     channel = find_channel(guild)
     if channel is None:
         return "I can't find #cuddle right now. Let a mod know."
+    recovery = getattr(cog, "_plant_recovery", None)
+    if recovery is not None and not recovery.done():
+        return "Previous drops are being checked. Try again shortly."
     async with cog._plant_lock:
         wait = cog._plant_last.get((guild.id, planter.id), 0) + COOLDOWN_SECONDS - time.time()
         if wait > 0:
             return f"You can drop again in {int(wait // 60) + 1} min."
+        if not await bank.can_spend(planter, amount):
+            return "You don't have enough coins for that."
+        ref = uuid4().hex
+        async with cog.config.guild(guild).plant() as p:
+            p.setdefault("reviews", {})[ref] = dict(uid=planter.id, amount=amount, ts=int(time.time()),
+                                                  step="drop debit unconfirmed")
         try:
             await bank.withdraw_credits(planter, amount)
-        except ValueError:
-            return "You don't have enough coins for that."
+        except Exception:
+            log.exception("plant: debit not confirmed for %s", ref)
+            return "Couldn't confirm the debit. Check your balance and ask staff before trying again."
+        async with cog.config.guild(guild).plant() as p:
+            p["reviews"][ref].update(step="debited, post pending", remaining={str(planter.id): amount})
         burned = amount * BURN_PCT // 100
         currency = await bank.get_currency_name(guild)
         drop = Drop(cog, guild, planter, amount - burned, mode, currency)
@@ -219,12 +258,15 @@ async def start(cog, guild, planter, amount_text, mode_text):
                 f"\U0001F4B0 {planter.mention} dropped **{drop.amount:,}** {currency}! {hint} ({BURN_PCT}% burned)",
                 view=_View(drop))
         except discord.HTTPException:
-            await bank.deposit_credits(planter, amount)
-            return "I couldn't post in #cuddle, so you got your coins back."
+            if await _credit(cog, guild, ref, planter, amount):
+                return "I couldn't post in #cuddle, so you got your coins back."
+            return "I couldn't post in #cuddle. Your refund needs staff review."
         cog._plant_last[(guild.id, planter.id)] = time.time()
-        drop.key = str(drop.message.id)
+        key = str(drop.message.id)
         async with cog.config.guild(guild).plant() as p:
-            p["open"][drop.key] = {"planter": planter.id, "amount": drop.amount, "channel": channel.id}
+            del p["reviews"][ref]
+            p["open"][key] = {"planter": planter.id, "amount": drop.amount, "channel": channel.id}
+        drop.key = key
     await _bump(cog, guild, planter.id, drops=1, planted=amount, burned=burned)
     task = asyncio.create_task(drop.run())
     cog._plant_tasks.add(task)
@@ -263,14 +305,14 @@ async def recover(cog):
     """After a restart or reload the open drops are dead: refund every saved one to its planter."""
     await cog.bot.wait_until_red_ready()
     for guild in cog.bot.guilds:
-        async with cog.config.guild(guild).plant() as p:
-            leftovers, p["open"] = dict(p["open"]), {}
-        for key, rec in leftovers.items():
-            await _refund(cog, guild, rec["planter"], rec["amount"])
+        leftovers = (await cog.config.guild(guild).plant())["open"]
+        for key, rec in list(leftovers.items()):
+            returned = await _refund(cog, guild, key, rec["planter"], rec["amount"])
             channel = guild.get_channel(rec["channel"])
+            note = "Coins returned." if returned else "Refund needs staff review."
             try:
-                await channel.get_partial_message(int(key)).edit(content="\U0001F4A8 This drop ended early (bot restart). "
-                                                                 "The coins went back to whoever dropped them.", view=None)
+                await channel.get_partial_message(int(key)).edit(
+                    content=f"This drop ended early (bot restart). {note}", view=None)
             except (discord.HTTPException, AttributeError):
                 pass
 

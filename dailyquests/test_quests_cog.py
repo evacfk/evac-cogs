@@ -163,7 +163,7 @@ async def _ret(value):
 
 class Harness(QC.QuestsMixin):
     def __init__(self, guild, cogs, commands=("fish", "stars", "card daily")):
-        self.config = FakeConfig({"quests": QC.DEFAULT_GUILD_QUESTS}, {"quests": {}})
+        self.config = FakeConfig({"quests": QC.DEFAULT_GUILD_QUESTS, "payment_cases": {}}, {"quests": {}})
         self._commands, self._cogs = set(commands), cogs
         self.bot = SimpleNamespace(get_cog=lambda name: self._cogs.get(name))
         self._q_setup()
@@ -1168,3 +1168,20 @@ async def test_day_status_survives_a_broken_cog_and_hides_quests_from_lurkers(wo
     await switch_on(world)
     rows = await world.cog.day_status(member(world.guild, 1, roles=(LURKER,)))
     assert [r["key"] for r in rows] == ["payday"]
+
+
+async def test_uncertain_payment_survives_reopen(world, monkeypatch):
+    await switch_on(world)
+    m = member(world.guild, 1)
+    await world.cog._q_panel_embed(m)
+    calls = []
+
+    async def fail(member, amount):
+        calls.append(amount)
+        raise RuntimeError("unknown bank outcome")
+
+    monkeypatch.setattr(bank, "deposit_credits", fail)
+    await world.cog._q_record(m, "card", 1, source=Q.HOOK)
+    await world.cog._q_panel_embed(m)
+    assert calls == [1000]
+    assert len(await world.cog.config.guild(world.guild).payment_cases()) == 1

@@ -65,7 +65,7 @@ PAGES = (
         Entry(".shop", "browse and buy items", requires=("shop",)),
     ), body="Claim your free coins with the **Payday** button in {#wondercasino}."),
     Page("casino", "🎰", "Casino",
-         "Games happen in {#wondercasino}. Tap **Open a Table** on its menu for your own private thread, "
+         "Games happen in {#wondercasino}. Tap **Open a Table** on its menu for a personal table in a **public thread** visible to others with channel access, "
          "or pick a game from its dropdown. The commands below also work.", (
         Entry(".gamble", "same as the Open a Table button", requires=("gamble",)),
         Entry(".endgambling", "close your thread (run it inside the thread)", requires=("endgambling",)),
@@ -98,12 +98,12 @@ PAGES = (
         Entry(".card find <name>", "search the pool with pictures or switch to List view. Open a card to see who has a spare or wishlisted it, wishlist it yourself, or upgrade it to Holo/Prismatic",
               requires=("card find",)),
         Entry(".card sell", "sell duplicate tokens, or trade cards up a rarity", requires=("card sell",)),
-        Entry(".card trade @user", "swap cards and wondercoin; you both accept", requires=("card trade",)),
+        Entry(".card trade @user", "swap cards and wondercoin after both accept. If a trade needs review, contact staff before trying again", requires=("card trade",)),
         Entry(".card give @user <card>", "give a card, or several by number: 810,780", requires=("card give",)),
         Entry(".card leaderboard", "top collectors by collection score", requires=("card leaderboard",)),
         Entry("Who's that?", "a blurry card character drops in #cuddle and sharpens every minute: reply to it with their "
               "name (3 guesses each). The first right answer wins a free card pull", requires=("minigamehub",)),
-        Entry(".characterbuild", "test a draft with ten eligible characters you own. Finish for an illustrated result with a View Text option. The test preview skips saving builds and trait discoveries", requires=("characterbuild",)),
+        Entry(".characterbuild", "test a draft with ten eligible characters you own. Continue adds three minutes of idle time once per draft. Finish for an illustrated result with a View Text option. The test preview skips saving builds and trait discoveries", requires=("characterbuild",)),
         Entry(".puzzle status", "open My Puzzle, trade spares once per pair per round, catch up, submit images or set alerts", requires=("puzzle status",)),
         Entry(".puzzle mypieces [@user]", "the pieces you've collected, with a preview", requires=("puzzle mypieces",)),
         Entry(".puzzle leaderboard", "monthly points and all-time wins", requires=("puzzle leaderboard",)),
@@ -164,7 +164,7 @@ PAGES = (
         Entry(".quarantine  .unquarantine  .lastactions", "Security cog tools", requires=("quarantine",)),
         Entry(".introform panel / prune", "repost the intro form, or clean old posts", requires=("introform",)),
         Entry(".introcleanup sweep", "clean intros left by members who left", requires=("introcleanup",)),
-        Entry(".pulse", "server activity: day, week, month, heatmap; `.pulse settings` for setup", requires=("pulse",)),
+        Entry(".pulse", "server activity, heatmap and first-two-week retention. Use `.pulse settings` for setup", requires=("pulse",)),
         Entry(".afterdark", "Rabbit Hole access: opens its settings panel", requires=("afterdark",)),
         Entry(".lumi welcome", "set up or preview Lumi's voice welcomes", requires=("lumi welcome",)),
         Entry(".lumi greetingstats [@member]", "get GM and GN request counts by DM", requires=("lumi greetingstats",)),
@@ -190,7 +190,7 @@ PAGES = (
               requires=("wonderland nickname lock",)),
         Entry(".wld nickname unlock @target", "end a purchased nickname lock early",
               requires=("wonderland nickname unlock",)),
-        Entry(".dailyquests", "daily quests: on/off switch, rewards, XP weekend, quest pool and usage counts",
+        Entry(".dailyquests", "daily quests: on/off switch, rewards, XP weekend, quest pool, payment review and usage counts",
               requires=("dailyquests",)),
         Entry(".wld economy [@member]", "wondercoin report: supply, spread, which cogs add or remove coins, "
                                         "house results, and any coins moved outside the ledger; with a member, their last 25 changes"),

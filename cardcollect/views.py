@@ -1648,6 +1648,12 @@ class TradeView(discord.ui.View):
                 self.a.guild, self.a, self.offers[self.a.id], self.b, self.offers[self.b.id]
             )
             if isinstance(result, str):
+                from .trade_payment import REVIEW
+                if result == REVIEW:
+                    self.done = True
+                    self.stop()
+                    await interaction.edit_original_response(content=REVIEW, embed=None, view=None)
+                    return
                 self.accepted.clear()
                 await self._redraw(interaction, f"⚠️ {result} Both accepts were cleared.")
                 return

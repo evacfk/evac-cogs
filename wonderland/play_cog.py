@@ -335,38 +335,47 @@ class PlayMixin:
         guild = interaction.guild
         if guild is None:
             return await interaction.response.send_message("This only works in a server.", ephemeral=True)
-        self._play_count(interaction, key)
+        outcome = "unavailable"
         try:
             if key == "day":
-                return await self._play_your_day(interaction)
+                outcome = await self._play_your_day(interaction) or "routed"
+                return
             if key == "quests":
                 cog = self.bot.get_cog("DailyQuests")
                 if hasattr(cog, "open_quest_panel") and await cog.quests_open(guild):
-                    return await cog.open_quest_panel(interaction)
+                    outcome = await cog.open_quest_panel(interaction) or "routed"
+                    return
             elif key == "duel":
                 cog = self.bot.get_cog("Duel")
                 if hasattr(cog, "open_matchmaking"):
-                    return await cog.open_matchmaking(interaction)
+                    outcome = await cog.open_matchmaking(interaction) or "routed"
+                    return
             else:
                 cog = self.bot.get_cog("GambleThreads")
                 if hasattr(cog, "run_from_card"):
-                    return await cog.run_from_card(interaction, {"cards": "dailycards"}.get(key, key))
+                    outcome = await cog.run_from_card(interaction, {"cards": "dailycards"}.get(key, key)) or "routed"
+                    return
             note = "That isn't available right now."
         except Exception:
+            outcome = "error"
             log.exception("play: the %s button failed", key)
             note = "Something went wrong. Try again in a moment."
+        finally:
+            self._play_count(interaction, key, outcome)
         if interaction.response.is_done():
             await interaction.followup.send(note, ephemeral=True)
         else:
             await interaction.response.send_message(note, ephemeral=True)
 
-    async def _play_your_day(self, interaction: discord.Interaction) -> None:
+    async def _play_your_day(self, interaction: discord.Interaction) -> str:
         if not hasattr(self.bot.get_cog("DailyQuests"), "day_status"):
             await interaction.response.send_message("Your daily checklist is unavailable right now.", ephemeral=True)
-            return
+            return "unavailable"
         await interaction.response.defer(ephemeral=True, thinking=True)
         embed, view = await self._play_day_parts(interaction.user)
         await interaction.followup.send(embed=embed, ephemeral=True, **({"view": view} if view is not None else {}))
+
+        return "opened"
 
     async def _play_day_parts(self, member) -> tuple:
         """(embed, pet care buttons or None). With no way to care for the pet from here, its line is left out."""
@@ -381,10 +390,11 @@ class PlayMixin:
 
     async def play_pet_care(self, interaction: discord.Interaction, kind: str) -> None:
         """A pet button on Your day: the pet cog does the care and answers privately, then the panel is updated."""
-        self._play_count(interaction, "pet")
         try:
-            await self.bot.get_cog("WonderPet").handle_action(interaction, kind)
+            result = await self.bot.get_cog("WonderPet").handle_action(interaction, kind)
+            self._play_count(interaction, "pet", result or "routed")
         except Exception:
+            self._play_count(interaction, "pet", "error")
             log.exception("play: pet care from Your day failed")
             if not interaction.response.is_done():
                 await interaction.response.send_message("Something went wrong. Try again in a moment.", ephemeral=True)
@@ -395,7 +405,7 @@ class PlayMixin:
         except Exception:
             log.debug("play: couldn't refresh the Your day panel", exc_info=True)   # cosmetic: the care is done
 
-    def _play_count(self, interaction, key: str) -> None:
+    def _play_count(self, interaction, key: str, outcome="routed") -> None:
         """Count the tap in the background, so it never eats into the 3 seconds Discord allows for the reply."""
         guild, channel_id, user_id = interaction.guild, interaction.channel_id, interaction.user.id
 
@@ -406,7 +416,7 @@ class PlayMixin:
                 async with self._play_tap_lock:
                     async with self.config.guild(guild).play_taps() as taps:
                         play.count_tap(taps.setdefault("days", {}), play.local_now().date().isoformat(), key, place,
-                                       user_id)
+                                       user_id, outcome if isinstance(outcome, str) and outcome in play.OUTCOMES else "routed")
             except Exception:
                 log.exception("play: counting a tap failed")
 

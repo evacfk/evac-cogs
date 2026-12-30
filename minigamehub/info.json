@@ -8,7 +8,7 @@
     "install_msg": "Thanks for installing MinigameHub!\n\nRun `.minigamehub` (needs Manage Server) to open the settings panel: confirm the spawn channel (defaults to the general chat channel from the design doc), then switch MinigameHub on to start spawning. Per-game details (messages, timeouts, rewards) are in `.minigamehub settings`; hunt's animals are in `.minigamehub huntanimals`.\n\nReplacing cashdrop/hunting/lootdrop/pupper: just unload the four old cogs once you're happy with MinigameHub's defaults (already tuned to roughly match them) -- there's no settings migration since the schemas don't line up 1:1.\n\nRun `.minigamehub diagnostics` after a few days live to get tuned frequency/reward/cap suggestions based on your server's real activity.",
     "name": "MinigameHub",
     "short": "Unified, config-driven minigame spawner (pet/mathdrop/hunt/lootdrop).",
-    "end_user_data_statement": "This cog stores per-user game statistics (wins, streaks, daily payout totals) and per-guild configuration. Use `.minigamehub wipestats` or `[p]mydata` to remove your data.",
+    "end_user_data_statement": "This cog stores per-user game statistics (wins, streaks, daily payout totals) and per-guild configuration. Use `.minigamehub wipestats` or `[p]mydata` to remove your data. Unconfirmed drops retain member IDs, shares and attempted payments for staff review.",
     "tags": [
         "economy",
         "games",

@@ -188,6 +188,8 @@ class WonderEvents(commands.Cog):
                     for ev in events.values():
                         (ev.get("rsvp") or {}).pop(str(user_id), None)
                         (ev.get("attend") or {}).pop(str(user_id), None)
+                        if user_id in ev.get("reminded_ids", []):
+                            ev["reminded_ids"].remove(user_id)
 
     def _lock(self, guild_id: int) -> asyncio.Lock:
         return self._locks.setdefault(guild_id, asyncio.Lock())
@@ -464,7 +466,7 @@ class WonderEvents(commands.Cog):
             moved = start is not None and abs(ev["start_ts"] - start.timestamp()) > 1
             ev.update(title=title[:100], desc=desc[:1000] if desc else "")
             if moved:
-                ev.update(start_ts=start.timestamp(), reminded=False, started=False, last_sample=0)
+                ev.update(start_ts=start.timestamp(), reminded=False, reminded_ids=[], started=False, last_sample=0)
             old_image = None
             if replace_image:
                 old_image = ev.pop("image_attachment", None)
@@ -589,7 +591,12 @@ class WonderEvents(commands.Cog):
         channel = guild.get_channel(ev.get("channel_id") or 0)
         if channel is None:
             return
-        mentions = " ".join(f"<@{u}>" for u in ids[:40])
+        if len(ids) > 40:
+            for i in range(0, len(ids), 40):
+                if not await self._ping_reply(guild, ev, text, ids[i:i + 40]):
+                    return False
+            return True
+        mentions = " ".join(f"<@{u}>" for u in ids)
         try:
             await channel.send(
                 f"{text} {mentions}".strip(),
@@ -598,14 +605,23 @@ class WonderEvents(commands.Cog):
             )
         except _DISCORD_ERRORS:
             log.warning("wonderevents: could not post a reminder for event #%s", ev["id"])
+            return False
+        return True
 
     async def _do_remind(self, guild, ev, now_ts):
-        ev["reminded"] = True
         lists = engine.rsvp_lists(ev.get("rsvp") or {})
-        ids = lists["going"] + lists["maybe"]
-        if not ids:
-            return
-        await self._ping_reply(guild, ev, f"\N{ALARM CLOCK} **{ev['title']}** starts <t:{int(ev['start_ts'])}:R>!", ids)
+        delivered = set(ev.get("reminded_ids", []))
+        ids = [uid for uid in lists["going"] + lists["maybe"] if uid not in delivered]
+        text = f"⏰ **{ev['title']}** starts <t:{int(ev['start_ts'])}:R>!"
+        for i in range(0, len(ids), 40):
+            batch = ids[i:i + 40]
+            if not await self._ping_reply(guild, ev, text, batch):
+                return
+            delivered.update(batch)
+            ev["reminded_ids"] = sorted(delivered)
+            await self._save_event(guild, ev)
+        ev["reminded"] = True
+        ev.pop("reminded_ids", None)
 
     async def _do_start(self, guild, ev, now_ts):
         ev["started"] = True

@@ -283,8 +283,12 @@ class Celebrations(commands.Cog):
         rows.sort(key=lambda r: (-r[1], r[0].display_name.lower()))
         gift = int(s["anniversary_gift"] or 0)
         if gift:
+            all_paid = True
             for member, _years in rows:
-                await self._gift(member, gift, "anniversary")
+                if not await self._gift(member, gift, "anniversary"):
+                    all_paid = False
+            if not all_paid:
+                gift = 0  # Never promise everyone a payment on partial success.
         mentions = " ".join(m.mention for m, _ in rows[:40])
         try:
             msg = await chat.send(

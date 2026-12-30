@@ -290,11 +290,16 @@ def stats(rounds, uid):
 
 
 def summary(rounds):
+    extra = ""
+    if rounds and all(r.get("date") for r in rounds):
+        first, back, new, days = retention(rounds)
+        rate = f"{back} of {first} first-week players returned" if first else "No first-week players"
+        extra = f"\nWeek 2 · {rate} · {new} new · {days}/14 days posted in the launch fortnight"
     visits = Counter(u for r in rounds for u in r["entries"])
     return (
         f"🐇 **{len(rounds)} days of Rabbit Drop complete** · {len(visits)} players · "
         f"{sum(n > 1 for n in visits.values())} came back · {sum(visits.values())} entries · "
-        f"{sum(len(r['shared']) for r in rounds)} shares · {sum(hits(r) >= GOAL for r in rounds)} team goals"
+        f"{sum(len(r['shared']) for r in rounds)} shares · {sum(hits(r) >= GOAL for r in rounds)} team goals{extra}"
     )
 
 
@@ -336,3 +341,16 @@ def movie_picks(r, titles):
         picks.append(lookup[key(title)])
     validate(r, picks)
     return picks
+
+
+def retention(rounds):
+    """Use calendar weeks from launch so a missed post does not move the cutoff."""
+    from datetime import date
+    start = date.fromisoformat(rounds[0]["date"])
+    first, second, posted = set(), set(), set()
+    for r in rounds:
+        offset = (date.fromisoformat(r["date"]) - start).days
+        if 0 <= offset < 14:
+            posted.add(offset)
+            (first if offset < 7 else second).update(r["entries"])
+    return len(first), len(first & second), len(second - first), len(posted)

@@ -92,7 +92,7 @@ async def test_group_opens_the_panel_and_version_reports(monkeypatch):
     cog, group = make(escrow={}, bank_reviews={"test": {"uid": 42}})
     cog._wagers = Wagers(cog.config, SimpleNamespace())
     await BlackjackTable.wonderjackset.callback(cog, SimpleNamespace(guild=SimpleNamespace(id=1)))
-    assert opened == {"title": "Blackjack table", "n": 4}
+    assert opened == {"title": "Blackjack table", "n": 5}
 
     class Ctx:
         async def send(self, text, **kw):

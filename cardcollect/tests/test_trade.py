@@ -218,11 +218,11 @@ async def test_a_trade_that_fails_after_the_coins_move_refunds_them_and_keeps_bo
     real_save = cog._save_member_state
     calls = {"n": 0}
 
-    async def flaky(member, state):
+    async def flaky(member, state, **kwargs):
         calls["n"] += 1
         if calls["n"] == 2:  # the second collection fails to save, after the first one did
             raise RuntimeError("disk full")
-        return await real_save(member, state)
+        return await real_save(member, state, **kwargs)
 
     monkeypatch.setattr(cog, "_save_member_state", flaky)
     result = await cog.execute_trade(guild, a, {"cards": [ids["Rem"]], "coins": 2_000},
@@ -270,3 +270,41 @@ async def test_suggested_trade_requires_both_accepts_and_cannot_take_last_copy(c
     await trade.accept.callback(TradeInter(b, channel))
     assert (await cog._member_state(a)).collection == [rem, ram]
     assert (await cog._member_state(b)).collection == [ram, rem]
+
+
+async def test_uncertain_receiver_deposit_preserves_trade_record(cog, monkeypatch):
+    guild, a, b, channel, ids = await setup(cog, 692)
+    await set_state(cog, a, collection=[ids["Rem"]])
+    await set_state(cog, b, collection=[ids["Ram"]])
+    real = bank.deposit_credits
+
+    async def late_error(member, amount):
+        await real(member, amount)
+        raise RuntimeError("connection lost after credit")
+
+    monkeypatch.setattr(bank, "deposit_credits", late_error)
+    result = await cog.execute_trade(guild, a, {"cards": [ids["Rem"]], "coins": 2000},
+                                     b, {"cards": [ids["Ram"]], "coins": 0})
+    assert "review" in result and bank.balances[(guild.id, b.id)] == 12000
+    cases = await cog.config.guild(guild).payment_cases()
+    assert len(cases) == 1 and "credit" in next(iter(cases.values()))["step"]
+    assert (await cog._member_state(b)).collection == [ids["Rem"]]
+
+
+async def test_interrupted_trade_is_blocked_before_another_debit(cog, monkeypatch):
+    import asyncio
+    guild, a, b, channel, ids = await setup(cog, 695)
+    await set_state(cog, b, collection=[ids["Ram"]])
+    real = bank.withdraw_credits
+
+    async def interrupted(member, amount):
+        await real(member, amount)
+        raise asyncio.CancelledError
+
+    args = (guild, a, {"cards": [], "coins": 500}, b, {"cards": [ids["Ram"]], "coins": 0})
+    monkeypatch.setattr(bank, "withdraw_credits", interrupted)
+    with pytest.raises(asyncio.CancelledError):
+        await cog.execute_trade(*args)
+    monkeypatch.setattr(bank, "withdraw_credits", real)
+    assert "review" in await cog.execute_trade(*args)
+    assert bank.balances[(guild.id, a.id)] == 9500

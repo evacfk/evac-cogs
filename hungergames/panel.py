@@ -64,6 +64,7 @@ async def _pilot(cog, guild):
 
 
 def build_specs():
+    from .payment_review import review_spec
     return [
         Spec("enabled", "Games on", "Setup", "toggle", get=_conf("enabled"), apply=_apply("_apply_enabled"),
              confirm="Turn the Games on? The next Reaping starts on schedule (Sunday 10 AM Pacific) with real pings.",
@@ -107,4 +108,5 @@ def build_specs():
              confirm="Start a fast test run in the test channel with fake tributes and you? No coins move, nobody is pinged."),
         Spec("report", "Edition report", "Run", "action", apply=_apply("_act_report"), button="Show",
              help="Participation and returns, training by entry route, sponsor spend and bank reviews."),
+        review_spec("Run", "bank_reviews"),
     ]

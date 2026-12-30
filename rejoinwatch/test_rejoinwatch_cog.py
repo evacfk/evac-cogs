@@ -461,11 +461,11 @@ async def test_kick_of_someone_else_does_not_hide_this_leave(env):
     assert len(stored(env)["7"]) == 1
 
 
-async def test_without_audit_access_leave_is_counted(env):
+async def test_without_audit_access_leave_is_unknown(env):
     env.guild.me.guild_permissions = Perms(view_audit_log=False)
     env.guild.audit.append(kick_entry(7))
     await leave(env, FakeUser(7))
-    assert len(stored(env)["7"]) == 1
+    assert stored(env) == {}
 
 
 async def test_bots_and_disabled_tracking_are_ignored(env):
@@ -773,7 +773,7 @@ async def test_settings_reports_setup_problems(env):
     await env.cog.rw_settings.callback(env.cog, ctx)
     out = ctx.sent[-1]
     assert "v" + env.constants.VERSION in out
-    assert "NOT SET" in out and "NO, kicks" in out and "leaves on record: 1" in out
+    assert "NOT SET" in out and "departures without audit evidence are skipped" in out and "leaves on record: 1" in out
     assert "open `.rejoinwatch`" in out  # the hint points at the panel, not a removed command
 
 

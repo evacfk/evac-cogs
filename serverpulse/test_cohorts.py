@@ -162,3 +162,10 @@ def test_store_roundtrip_and_rebuild_never_touches_live(tmp_path):
     assert [r["o"] for r in again.records.values()] == ["live"]
     again.flush()
     assert sorted(p.name for p in (tmp_path / "cohorts" / "42").glob("*.json")) == ["2026-09.json", "meta.json"]
+
+
+def test_first_two_weeks_exclude_missing_and_short_windows():
+    r = cohorts.new_record(UID, 1000000)
+    rows = [dict(r, d=d) for d in ([], [1], [0,1], [1,2,8], None)]
+    rows.append(dict(r, j=1000000 + 86400 * 14))
+    assert cohorts.first_fortnight(rows, 1000000 + 86400*15) == (4, 1, 1, 2, 1)

@@ -566,3 +566,21 @@ def test_close_view_is_persistent_with_a_fixed_custom_id():
     view = CloseTableView(object())
     assert view.timeout is None
     assert [c.custom_id for c in view.children] == ["gamblehub:close"]
+
+
+@pytest.mark.asyncio
+async def test_table_creation_serialized(monkeypatch):
+    import asyncio
+    from gamble.gamblethreads import GambleThreads
+    cog = object.__new__(GambleThreads)
+    busy = set()
+
+    async def provision(guild, member):
+        assert member.id not in busy
+        busy.add(member.id)
+        await asyncio.sleep(0)
+        busy.remove(member.id)
+
+    monkeypatch.setattr(cog, "_personal_locked", provision)
+    await asyncio.gather(*(cog._get_or_create_personal_thread(SimpleNamespace(id=1), SimpleNamespace(id=2))
+                           for _ in range(2)))

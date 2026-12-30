@@ -25,11 +25,16 @@ class DailyQuests(QuestsMixin, commands.Cog):
     def __init__(self, bot):
         self.bot = bot
         self.config = Config.get_conf(None, identifier=CONFIG_ID, cog_name=CONFIG_NAME, force_registration=True)
-        self.config.register_guild(quests=DEFAULT_GUILD_QUESTS)
+        self.config.register_guild(payment_done={}, payment_cases={}, quests=DEFAULT_GUILD_QUESTS)
         self.config.register_member(quests={})
         self._q_setup()
 
     async def red_delete_data_for_user(self, *, requester=None, user_id: int = 0):
+        for gid in await self.config.all_guilds():
+            async with self.config.guild_from_id(gid).payment_cases() as rows:
+                for key in list(rows):
+                    if rows[key]["uid"] == int(user_id):
+                        del rows[key]
         await self._q_delete_member(int(user_id))      # daily quest progress and streak
 
     # ------------------------------------------------------------------ helpers the quests need

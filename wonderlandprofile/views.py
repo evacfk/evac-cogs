@@ -315,19 +315,13 @@ class Browser(Panel):
                 embed.description = "Game stats are unavailable."
         elif self.tab == "Seasons":
             if self.seasons is None:
-                puzzle = self.cog.bot.get_cog("Puzzle")
-                try:
-                    boards = await asyncio.wait_for(puzzle.config.guild(self.member.guild).seasons(), 2) if puzzle else {}
-                    self.seasons = [(month, board[str(self.member.id)])
-                                    for month, board in sorted(boards.items(), reverse=True)
-                                    if str(self.member.id) in board][:13]
-                except Exception:
-                    log.debug("Could not load Puzzle seasons", exc_info=True)
-                    self.seasons = []
+                self.seasons = await season_history(self.cog.bot.get_cog("Puzzle"), self.member)
             embed.title = "Puzzle season history"
             embed.description = ("Monthly Puzzle results (Pacific time). See Games > Puzzle for lifetime totals."
                                  if self.seasons else "No monthly Puzzle results yet. See Games > Puzzle for lifetime totals.")
-            for month, row in self.seasons:
+            if self.seasons is None:
+                embed.description = "Season history is temporarily unavailable. Reopen Seasons to retry."
+            for month, row in self.seasons or []:
                 embed.add_field(name=month, value=(f"**{row.get('points', 0):,} points** · "
                                 f"{row.get('pieces_collected', 0):,} pieces · {row.get('puzzles_won', 0):,} wins"),
                                 inline=False)
@@ -805,3 +799,15 @@ class Studio(Panel):
                 self.redo=[]
                 self.style=s
             await self.refresh(i)
+
+
+async def season_history(puzzle, member):
+    if puzzle is None:
+        return None
+    try:
+        boards = await asyncio.wait_for(puzzle.config.guild(member.guild).seasons(), 2)
+        return [(month, board[str(member.id)]) for month, board in sorted(boards.items(), reverse=True)
+                if str(member.id) in board][:13]
+    except Exception:
+        log.debug("Could not load Puzzle seasons", exc_info=True)
+        return None

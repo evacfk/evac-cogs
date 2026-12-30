@@ -2,7 +2,7 @@
 
 DEFAULT_CHANNEL_PREFIX = "🤖・"   # every bot-made channel starts like this, matching the other bot channels
 
-BUILD = "tg-v4 (control panel)"
+BUILD = "tg-v5 (skipped media history)"
 
 # -- Environment / files ---------------------------------------------------------
 ENV_API_ID = "TG_API_ID"

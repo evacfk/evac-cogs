@@ -16,12 +16,13 @@ from .settings_panel import PanelError, open_panel
 
 log = logging.getLogger("red.evac-cogs.bumpreward")
 
-COG_VERSION = "1.2.0"  # bumped on every deploy so `.bumpreward version` can confirm the new build is live
+COG_VERSION = "1.2.1"  # bumped on every deploy so `.bumpreward version` can confirm the new build is live
 
 DEFAULT_ROLE_ID = 461511961494945812  # Bumper role pinged on reminders
 SEEN_LIMIT = 100
 
 DEFAULT_GUILD = {
+    "processed_bumps": [],
     "enabled": False,
     "channel_id": None,            # bump channel; everything is ignored outside it
     "role_id": DEFAULT_ROLE_ID,
@@ -54,7 +55,7 @@ class BumpReward(commands.Cog):
     def __init__(self, bot):
         self.bot = bot
         self.config = Config.get_conf(self, identifier=0xB0B0B0B1, force_registration=True)
-        self.config.register_guild(**DEFAULT_GUILD)
+        self.config.register_guild(payment_done={}, payment_cases={}, **DEFAULT_GUILD)
         self.config.register_member(**DEFAULT_MEMBER)
         self._locks: dict[int, asyncio.Lock] = defaultdict(asyncio.Lock)
         self._seen: dict[int, None] = {}
@@ -285,8 +286,9 @@ class BumpReward(commands.Cog):
             if not g["enabled"] or not g["channel_id"] or message.channel.id != g["channel_id"]:
                 return
             if success:
-                if not self._remember(message.id):
+                if message.id in g["processed_bumps"] or not self._remember(message.id):
                     return
+                await self.config.guild(guild).processed_bumps.set((g["processed_bumps"] + [message.id])[-512:])
                 await self._on_successful_bump(message, g)
             else:
                 await self._on_cooldown_notice(guild, g, cooldown_seconds)
@@ -346,14 +348,24 @@ class BumpReward(commands.Cog):
 
         currency = await bank.get_currency_name(guild)
         failure = None
+        cases = await conf.payment_cases()
+        key = str(message.id)
+        cases[key] = dict(uid=member.id, amount=amount, ts=int(now), step="bump credit unconfirmed")
+        await conf.payment_cases.set(cases)
         try:
             await bank.deposit_credits(member, amount)
         except errors.BalanceTooHigh:
+            cases[key]["step"] = "balance cap · unpaid"
+            await conf.payment_cases.set(cases)
             failure = "Couldn't pay out — their balance is at the maximum."
             log.warning("bumpreward: %s is at the max balance, reward skipped", member.id)
         except Exception:
             failure = "Couldn't pay out — something went wrong (it's been logged)."
             log.exception("bumpreward: deposit failed for %s", member.id)
+
+        else:
+            cases.pop(key)
+            await conf.payment_cases.set(cases)
 
         lines = [f"🎉 {member.mention} bumped the server!"]
         lines.append(failure or f"**+{amount:,} {currency}**")

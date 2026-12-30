@@ -343,7 +343,7 @@ def as_member(mod, monkeypatch):
 
 def test_module_imports_and_defines_cog(mod):
     assert hasattr(mod, "Lurker")
-    assert mod.VERSION == "2.7.0"
+    assert mod.VERSION == "2.7.1"
     for name in ("lurker_version", "lurker_backfill", "lurker_backfill_confirm",
                  "lurker_sweep_preview", "lurker_sweep_run", "lurker_report",
                  "lurker_report_send", "lurker_exempt_audit"):
@@ -883,3 +883,13 @@ async def test_missing_or_broken_mod_channel_never_breaks_reactivation(env, as_m
     broken.fail = m2._forbidden()
     await _post_in_lurker_channel(env, m2, welcome=broken)
     assert m2.role_ids() == {601, 602}
+
+
+async def test_blocked_restore_retained_for_staff(env):
+    m = FakeMember(env.guild, 11, roles=[env.a, env.b])
+    _stale(env, m)
+    await env.cog._flag_member(m, env.lurker, set(), cutoff=env.cutoff, source="backfill")
+    env.a.position = 150
+    await env.cog._unflag_member(m, env.lurker, source="post")
+    assert await env.cog.config.member(m).restore_review() == [601]
+    assert m.role_ids() == {602}

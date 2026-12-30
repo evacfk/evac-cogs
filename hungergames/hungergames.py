@@ -51,7 +51,7 @@ class HungerGames(Predictions, commands.Cog):
     def __init__(self, bot):
         self.bot = bot
         self.config = Config.get_conf(self, identifier=CONFIG_IDENTIFIER, force_registration=True)
-        self.config.register_guild(last_sunday=None, **DEFAULT_GUILD)
+        self.config.register_guild(payment_done={}, last_sunday=None, **DEFAULT_GUILD)
         self.config.register_member(**DEFAULT_MEMBER)
         self._locks: dict = {}
         self.rng = random.Random()
@@ -1370,8 +1370,8 @@ class HungerGames(Predictions, commands.Cog):
         """A bank mutation and a Config write cannot commit atomically."""
         row = dict(edition=ed["edition"], kind=kind, uid=uid, amount=amount, **details)
         async with self.config.guild(guild).bank_reviews() as rows:
-            if row not in rows:
-                rows.append(row)
+            if not any({k: v for k, v in old.items() if k != "ts"} == row for old in rows):
+                rows.append(dict(row, ts=int(time.time())))
                 log.error("Hunger Games guild %s needs manual reconciliation: %s", guild.id, row)
 
     async def _recover_purchase(self, guild, ed):
@@ -1796,7 +1796,9 @@ class HungerGames(Predictions, commands.Cog):
             currency = "coins"
         parts = []
         if s["bank_reviews"]:
-            rows = s["bank_reviews"]
+            from .payment_review import case_id
+            rows = [r for i, r in enumerate(s["bank_reviews"])
+                    if case_id(i, r) not in s.get("payment_done", {})]
             parts.append(f"**Bank review ({len(rows)} records, latest 3)** — verify before adjusting coins.\n" +
                          "\n".join(f"Edition {r['edition']} · {r['kind']} · {r['amount']:,} {currency}"
                                    for r in rows[-3:]))

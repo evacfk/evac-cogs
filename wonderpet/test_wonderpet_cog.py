@@ -524,3 +524,14 @@ async def test_a_paid_treat_is_not_a_daily_quest_only_the_free_care_is(env):
     hits = [(a[1:]) for e, *a in getattr(env.cog.bot, "dispatched", []) if e == "wonderland_quest"]
     assert hits == []                                          # the treat quest was retired: treats send no quest event
 
+
+
+async def test_retirement_before_checkout(env):
+    await _setup(env, "adult")
+    pet = await _pet(env)
+    pet["stage_ts"] -= 365 * 86400
+    await env.cog.config.guild(env.guild).pet.set(pet)
+    env.bank.balances[5] = 50000
+    await env.cog.handle_treat(Interaction(env.guild, Member(5)), "snack")
+    assert not env.bank.withdrawals
+    assert not (await _pet(env)).get("alive")

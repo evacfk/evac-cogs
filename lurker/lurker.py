@@ -18,7 +18,7 @@ from .settings_panel import PanelError, open_panel
 
 log = logging.getLogger("red.evac-cogs.lurker")
 
-VERSION = "2.7.0"
+VERSION = "2.7.1"
 
 # #mod-chat by default: a "welcome back after N days" post whenever a lurker reactivates
 # themselves. Point it at a member-facing channel in `.lurkerset` so members see it.
@@ -77,6 +77,7 @@ class Lurker(DashboardIntegration, commands.Cog):
         )
         self.config.register_member(
             stored_roles=[],
+            restore_review=[],
             flagged=False,
         )
 
@@ -429,7 +430,7 @@ class Lurker(DashboardIntegration, commands.Cog):
                 stored_ids.append(club_role_id)  # their *current* year, not what they had
 
             top = guild.me.top_role
-            to_add, blocked = [], []
+            to_add, blocked, review = [], [], set(await self.config.member(member).restore_review())
             for rid in stored_ids:
                 role = guild.get_role(rid)
                 if role is None:
@@ -437,6 +438,7 @@ class Lurker(DashboardIntegration, commands.Cog):
                 if role in member.roles:
                     continue
                 if role.managed or role >= top:
+                    review.add(rid)
                     blocked.append(role.name)
                     continue
                 to_add.append(role)
@@ -453,9 +455,16 @@ class Lurker(DashboardIntegration, commands.Cog):
             if lurker_role in member.roles:
                 await member.remove_roles(lurker_role, reason=f"Lurker: reactivated ({source})")
 
-            # One write (and no leftover default-valued entry) instead of two.
-            # Runs only after roles were restored and Lurker removed, same order as before.
-            await self.config.member(member).clear()
+            # Keep blocked roles separate so a later sweep cannot regrant them blindly.
+            cfg = self.config.member(member)
+            review.difference_update(r.id for r in list(member.roles) + to_add)
+            review = sorted(rid for rid in review if guild.get_role(rid))
+            if review:
+                await cfg.restore_review.set(review)
+                await cfg.stored_roles.set([])
+                await cfg.flagged.set(False)
+            else:
+                await cfg.clear()
             self._touch(guild.id, member.id)
             if was_flagged:
                 self._record_event(guild.id, "unflag", member, source)
@@ -567,7 +576,7 @@ class Lurker(DashboardIntegration, commands.Cog):
         # Only touch Config when a record exists: every clear() rewrites the whole file.
         try:
             cfg = self.config.member(member)
-            if await cfg.flagged() or await cfg.stored_roles():
+            if await cfg.flagged() or await cfg.stored_roles() or await cfg.restore_review():
                 await cfg.clear()
         except Exception:
             log.exception(f"Failed to clear lurker state for departed {member.id}")
@@ -879,6 +888,8 @@ class Lurker(DashboardIntegration, commands.Cog):
         stored_ids = await self.config.member(member).stored_roles()
         await self._ensure_loaded(ctx.guild.id)
 
+        review = [str(rid) for rid in await self.config.member(member).restore_review()
+                  if ctx.guild.get_role(rid) and ctx.guild.get_role(rid) not in member.roles]
         resolved, missing = [], []
         for rid in stored_ids:
             role = ctx.guild.get_role(rid)
@@ -911,6 +922,7 @@ class Lurker(DashboardIntegration, commands.Cog):
             f"Has Lurker role right now: {has_lurker_role}\n"
             f"Last tracked activity: {activity}\n"
             f"Exempt: {is_exempt} | Would be flagged by next sweep: {would_flag}\n"
+            f"Blocked roles for staff eligibility review: {', '.join(review) or 'none'}\n"
             f"Stored roles to restore: {humanize_list(resolved) if resolved else 'none'}\n"
             f"Stored role IDs no longer valid: {humanize_list(missing) if missing else 'none'}\n"
             f"Bot's top role: {bot_top.name} (position {bot_top.position})\n"

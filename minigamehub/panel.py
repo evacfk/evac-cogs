@@ -103,6 +103,7 @@ async def _plant_enabled(cog, guild):
 
 
 def build_specs():
+    from .payment_review import review_spec
     return [
         # -- Spawning --------------------------------------------------------------------------
         Spec("enabled", "Spawning", "Spawning", "toggle", get=_conf("enabled"), apply=_apply("_apply_enabled"),
@@ -160,4 +161,5 @@ def build_specs():
              fields=(Field("min", "Smallest drop", value=lambda v: str(v["min"]), max_length=9),
                      Field("max", "Largest drop", value=lambda v: str(v["max"]), max_length=9)),
              help="What one drop can hold. Each member can drop once every 10 minutes."),
+        review_spec("Spawning", "plant"),
     ]

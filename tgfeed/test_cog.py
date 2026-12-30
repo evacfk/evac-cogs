@@ -493,7 +493,7 @@ async def test_version_probe_text():
     ctx = Ctx()
     cmd = TGFeed.tgfeed_version
     await (getattr(cmd, "callback", None) or cmd.func)(object.__new__(TGFeed), ctx)
-    assert ctx.sent == ["tgfeed build: tg-v4 (control panel)"]
+    assert ctx.sent == ["tgfeed build: tg-v5 (skipped media history)"]
 
 
 # -- the panel's apply methods -------------------------------------------------------------------------------

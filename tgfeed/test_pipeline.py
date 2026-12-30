@@ -197,6 +197,7 @@ async def test_poisoned_unit_is_skipped_after_three_tries(tmp_path):
     m = mapping()
     for attempt in range(constants.MAX_UNIT_RETRIES):
         await pipeline.process_topic(m, [photo(11), photo(12)], 12, deps, TopicStats())
+    assert TopicMapping.from_dict(m.to_dict()).skips[-1]["first"] == 11
     # third failure skips 11 and carries on to 12 in the same pass
     assert h.sent == [(7, [("file-1.jpg", 100, True)])] and m.cursor == 12
     assert h.source.downloads.count(11) == constants.MAX_UNIT_RETRIES and h.source.downloads[-1] == 12

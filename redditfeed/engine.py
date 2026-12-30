@@ -377,3 +377,10 @@ def diagnose_post(
     if reason == "before_added":
         return "skipped: posted before this subreddit was mapped (no backfill)"
     return f"skipped: {reason}"
+
+
+def queue_health(queue, channel_ids, now):
+    rows = [r for r in queue.values() if channel_ids.intersection(r.get("channel_ids") or [])]
+    ages = [max(0, now - r["created_ts"]) for r in rows if r.get("status") == "pending"]
+    expired = sum(r.get("status") == "expired" and (r.get("resolved_ts") or 0) >= now - 86400 for r in rows)
+    return len(ages), int(max(ages, default=0) // 60), expired

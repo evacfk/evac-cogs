@@ -41,3 +41,9 @@ def test_one_warning_ever():
     users = {"1": rec(20, warned=True)}
     out = engine.backfill([1], users, {1: NOW - D}, NOW, 30)    # came back since the warning
     assert out["1"]["warned"] is True
+
+
+def test_missing_coverage_protects_unknown_balances():
+    from . import engine
+    users = engine.backfill([1], {}, {}, 5000000, 30, incomplete=True)
+    assert not engine.plan({1: 100000}, users, 5000000, 7, .031, 20000)

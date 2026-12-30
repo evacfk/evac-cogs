@@ -37,6 +37,9 @@ class FakeBank:
     def __init__(self, balances):
         self.balances, self.fail_for = dict(balances), set()
 
+    async def can_spend(self, member, amount):
+        return self.balances.get(member.id, 0) >= amount
+
     async def withdraw_credits(self, member, amount):
         if self.balances.get(member.id, 0) < amount:
             raise ValueError("insufficient")
@@ -209,11 +212,14 @@ async def test_unclaimed_drop_refunds_the_planter_and_nets_out_the_stats(world, 
     assert world.cog.events == []   # an expired drop earns no quest credit
 
 
-async def test_failed_deposit_goes_back_to_the_planter(world):
+async def test_ambiguous_deposit_held_for_review(world):
     await drop(world)
     world.bank.fail_for.add(2)
     await live(world).on_click(Inter(world.members[2], world.guild))
-    assert world.bank.balances[1] == 50_000 - 500 and world.bank.balances.get(2, 0) == 0
+    assert world.bank.balances[1] == 45_000 and world.bank.balances.get(2, 0) == 0
+    await plant.recover(world.cog)
+    assert world.bank.balances[1] == 45_000
+    assert (await world.conf)["reviews"]
 
 
 async def test_restart_refunds_open_drops_and_a_late_click_pays_nothing(world):
@@ -224,3 +230,24 @@ async def test_restart_refunds_open_drops_and_a_late_click_pays_nothing(world):
     d.done = True
     await d.pay([world.members[2]])
     assert world.bank.balances.get(2, 0) == 0
+
+
+async def test_split_interrupted_after_bank_write_never_replays(world, monkeypatch):
+    await drop(world)
+    d = live(world)
+    d.done = True
+    real = world.bank.deposit_credits
+
+    async def interrupted(member, amount):
+        await real(member, amount)
+        if member.id == 3:
+            raise asyncio.CancelledError
+
+    monkeypatch.setattr(world.bank, "deposit_credits", interrupted)
+    with pytest.raises(asyncio.CancelledError):
+        await d.pay([world.members[i] for i in (2, 3, 4)])
+    await plant.recover(world.cog)
+    row = (await world.conf)["reviews"][d.key]
+    assert row["remaining"] == {"3": 1500, "4": 1500}
+    assert row["attempted"] == ["2", "3"]
+    assert world.bank.balances == {1: 45000, 2: 1500, 3: 1500, 4: 0}

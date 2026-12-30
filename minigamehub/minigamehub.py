@@ -111,7 +111,7 @@ class MinigameHub(commands.Cog):
     def __init__(self, bot):
         self.bot = bot
         self.config = Config.get_conf(self, identifier=CONFIG_IDENTIFIER, force_registration=True)
-        self.config.register_guild(**DEFAULT_GUILD)
+        self.config.register_guild(payment_done={}, **DEFAULT_GUILD)
         self.config.register_member(**DEFAULT_MEMBER)
 
         self.active_game: dict = {}       # guild_id -> game key currently running
@@ -131,7 +131,7 @@ class MinigameHub(commands.Cog):
         self.scheduler_loop.start()
 
     async def cog_load(self):
-        task = asyncio.create_task(plant.recover(self))
+        task = self._plant_recovery = asyncio.create_task(plant.recover(self))
         self._plant_tasks.add(task)
         task.add_done_callback(self._plant_tasks.discard)
 

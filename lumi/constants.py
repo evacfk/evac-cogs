@@ -1,6 +1,6 @@
 """Lumi settings and greeting templates."""
 
-COG_VERSION = "1.4.1"
+COG_VERSION = "1.4.2"
 DEFAULT_GUILD_SETTINGS = {"enabled": False, "channel_id": None}
 
 FALLBACK_NAME = "friend"

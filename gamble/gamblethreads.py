@@ -19,7 +19,7 @@ from .settings_panel import PanelError, open_panel
 
 log = logging.getLogger("red.evac-cogs.gamble")
 
-COG_VERSION = "1.12.3"
+COG_VERSION = "1.12.4"
 DUEL_COUNT_GAP = 30                 # seconds between hub edits that only change the duel "waiting" number
 
 # The pixel canvas (canvas_*.py) is built into this cog: no commands of its own. Members open it from the
@@ -501,7 +501,7 @@ class _EphemeralRelay:
 
 
 class GambleThreads(commands.Cog):
-    """Per-user private gambling threads with an inactivity auto-close,
+    """Per-user public gambling threads with an inactivity auto-close,
     plus the Wondercasino hub: a read-only channel with a persistent
     button/dropdown menu that routes players into threads instead of
     letting them post directly in the gambling channel."""
@@ -718,7 +718,16 @@ class GambleThreads(commands.Cog):
         channel_id = await self.config.guild(guild).bot_channel_id()
         return guild.get_channel(channel_id) if channel_id else None
 
-    async def _get_or_create_personal_thread(
+    def _table_lock(self, guild, kind, key):
+        from weakref import WeakValueDictionary
+        locks = self.__dict__.setdefault("_table_locks", WeakValueDictionary())
+        return locks.setdefault((guild.id, kind, key), asyncio.Lock())
+
+    async def _get_or_create_personal_thread(self, guild, member):
+        async with self._table_lock(guild, "personal", member.id):
+            return await self._personal_locked(guild, member)
+
+    async def _personal_locked(
         self, guild: discord.Guild, member: discord.Member
     ) -> tuple[Optional[discord.Thread], bool]:
         """Returns (thread, created). Reused by .gamble directly and by
@@ -752,7 +761,11 @@ class GambleThreads(commands.Cog):
             }
         return thread, True
 
-    async def _get_or_create_shared_thread(
+    async def _get_or_create_shared_thread(self, guild, game_key, label):
+        async with self._table_lock(guild, "shared", game_key):
+            return await self._shared_locked(guild, game_key, label)
+
+    async def _shared_locked(
         self, guild: discord.Guild, game_key: str, label: str
     ) -> tuple[Optional[discord.Thread], bool]:
         """Returns (thread, created). One live thread per (guild, game_key)
@@ -786,7 +799,7 @@ class GambleThreads(commands.Cog):
     @commands.command(name="gamble")
     @commands.guild_only()
     async def gamble(self, ctx: commands.Context):
-        """Open a private gambling thread just for you."""
+        """Open your own public table thread visible to others with channel access."""
         guild = ctx.guild
         thread, created = await self._get_or_create_personal_thread(guild, ctx.author)
         if thread is None:
@@ -981,10 +994,10 @@ class GambleThreads(commands.Cog):
                     "That isn't available right now — let a mod know.", ephemeral=True
                 )
                 return
-            await handler(interaction)
+            result = await handler(interaction)
             if from_select:
                 self._schedule_select_reset(guild)
-            return
+            return result or "routed"
         command = self.bot.get_command(entry["command"])
         if command is None:
             await interaction.response.send_message(
@@ -996,19 +1009,19 @@ class GambleThreads(commands.Cog):
         if entry["mode"] == "post":
             # Like direct mode, no defer here: _invoke_post does its own
             # silent defer as the very first thing.
-            await self._invoke_post(interaction, member, command)
+            outcome = await self._invoke_post(interaction, member, command)
             if from_select:
                 self._schedule_select_reset(guild)
-            return
+            return outcome or "unavailable"
         if entry["mode"] == "direct":
             # No defer here: direct-mode commands reply near-instantly, and
             # _invoke_direct makes the command's own first reply BE the
             # interaction's initial response — deferring first would only
             # add a pointless "thinking…" placeholder to clean up after.
-            await self._invoke_direct(interaction, member, command)
+            outcome = await self._invoke_direct(interaction, member, command)
             if from_select:
                 self._schedule_select_reset(guild)
-            return
+            return outcome or "unavailable"
         if entry["mode"] == "modal":
             # Same reasoning as direct mode: the modal itself IS the
             # interaction's initial response, so no defer() here either —
@@ -1061,10 +1074,10 @@ class GambleThreads(commands.Cog):
         if from_select:
             self._schedule_select_reset(guild)
 
-    async def run_from_card(self, interaction: discord.Interaction, key: str) -> None:
+    async def run_from_card(self, interaction: discord.Interaction, key: str) -> str:
         """Public: run a hub entry from a button on another cog's card (the Play card in wonderland). Same as a
         hub click, but not counted as one: the other card keeps its own counts."""
-        await self.handle_hub_click(interaction, key, count=False)
+        return await self.handle_hub_click(interaction, key, count=False) or "unavailable"
 
     async def _hub_if_elsewhere(self, interaction: discord.Interaction):
         """The hub channel when this click happened outside the hub and its tables, else None."""
@@ -1230,6 +1243,8 @@ class GambleThreads(commands.Cog):
                 except discord.HTTPException:
                     pass  # DMs closed — no other notification channel to fall back to yet
 
+        return getattr(ctx, "play_outcome", None) or ("error" if getattr(ctx, "command_failed", False) else "routed")
+
     async def _invoke_post(
         self,
         interaction: discord.Interaction,
@@ -1315,6 +1330,8 @@ class GambleThreads(commands.Cog):
             text = (f"I couldn’t post a reply in {channel.mention}. Try the button again in a moment."
                     if getattr(ctx, "command_failed", False) else f"Done — head to {channel.mention}.")
             await interaction.followup.send(text, ephemeral=True)
+
+        return getattr(ctx, "play_outcome", None) or ("error" if getattr(ctx, "command_failed", False) else "routed")
 
     async def _invoke_in_thread(
         self,

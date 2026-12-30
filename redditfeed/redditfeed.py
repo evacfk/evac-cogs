@@ -653,7 +653,7 @@ class RedditFeed(DashboardIntegration, commands.Cog):
     @redditfeed.command(name="version")
     async def redditfeed_version(self, ctx: commands.Context) -> None:
         """Version-probe command -- confirms a deploy actually took."""
-        await ctx.send("redditfeed build: source-v10 (stale-source backup)")
+        await ctx.send("redditfeed build: source-v11 (approval queue health)")
 
     async def _map_subreddit(self, name: str, channel_id: int) -> bool:
         """The one place a subreddit gets mapped to a channel -- `add` and the
@@ -1415,10 +1415,18 @@ class RedditFeed(DashboardIntegration, commands.Cog):
         channel_names = {c.id: f"#{c.name}" for c in guild.text_channels}
         rows = engine.build_dashboard_rows(visible, channel_names, time.time())
 
+        health = ""
+        if can_edit and hasattr(self.config, "queue"):
+            queue = await self.config.queue()
+            n, age, expired = engine.queue_health(queue, guild_channel_ids, time.time())
+            cap = await self.config.queue_max_pending()
+            health = f"{n} pending here · oldest {age} min · {expired} expired in 24h · shared limit {cap}"
+            if cap and len(engine.pending_ids(queue)) >= cap:
+                health += " · Queue full"
         result = {
             "status": 0,
             "web_content": {
-                "source": PAGE_TEMPLATE,
+                "source": PAGE_TEMPLATE, "health": health,
                 "rows": rows,
                 "form": form,
                 "can_edit": can_edit,

@@ -1,6 +1,6 @@
 """Fixed values for the retired secrethunt cleanup cog."""
 
-COG_VERSION = "1.16.0"
+COG_VERSION = "1.16.1"
 CONFIG_IDENTIFIER = 0x5EC8E7A1  # the retired cog's identifier: the cleanup reads its old data with it
 
 # Only the keys the cleanup reads. Everything else the old cog stored stays untouched on disk.

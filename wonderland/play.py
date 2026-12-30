@@ -128,10 +128,16 @@ KEEP_DAYS = 35
 BUTTONS = {"day": "Your day", "quests": "Daily Quests", "cards": "Daily Cards", "payday": "Payday", "duel": "Find a duel", "pet": "Pet care (on Your day)"}
 
 
-def count_tap(days: Dict[str, dict], day: str, key: str, place: str, user_id: int) -> None:
+OUTCOMES = {"routed", "confirmed", "unavailable", "opened", "error", "no claim"}
+
+
+def count_tap(days: Dict[str, dict], day: str, key: str, place: str, user_id: int, outcome=None) -> None:
     """Add one tap to `days` (day -> button -> {"n", "users", "places"}) and drop days past KEEP_DAYS."""
     row = days.setdefault(day, {}).setdefault(key, {"n": 0, "users": [], "places": {}})
     row["n"] += 1
+    if outcome:
+        outcomes = row.setdefault("outcomes", {})
+        outcomes[outcome] = outcomes.get(outcome, 0) + 1
     row["places"][place] = row["places"].get(place, 0) + 1
     if user_id not in row["users"]:
         row["users"].append(user_id)
@@ -176,6 +182,13 @@ def usage_text(days: Dict[str, dict], now: datetime) -> str:
     for key, label in BUTTONS.items():
         taps, users = per.get(key, [0, set()])
         lines.append(f"{label}: {taps} tap{'s' if taps != 1 else ''} by {len(users)}")
+        totals = {}
+        for i in range(7):
+            day = (now.date() - timedelta(days=i)).isoformat()
+            for label, count in days.get(day, {}).get(key, {}).get("outcomes", {}).items():
+                totals[label] = totals.get(label, 0) + count
+        if totals:
+            lines[-1] += " · " + ", ".join(f"{n} {k}" for k, n in sorted(totals.items()))
     lines.append("Where: " + (", ".join(f"#{p} {n}" for p, n in sorted(places.items())) or "nowhere yet"))
     lines.append(f"-# Counting since {min(days)}. Casino card taps are separate, in `.gamblehub listgames`.")
     return "\n".join(lines)

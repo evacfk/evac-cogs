@@ -297,6 +297,7 @@ async def _usage_item(cog, guild, item_id):
 
 
 def build_specs():
+    from .payment_review import review_spec
     return [
         Spec("enabled", "Daily quests", "Switch", "toggle", get=_get("enabled"), apply=_apply_enabled,
              confirm=ON_WARNING, confirm_if=lambda value: bool(value),
@@ -360,4 +361,5 @@ def build_specs():
              clearable=True, help="A reply of 10+ characters here (or in a thread under it) counts. Clear = #qotd by name."),
         Spec("usage", "Usage by day", "Usage", "collection", get=_usage, item_get=_usage_item, can_add=False,
              help="Opened = unique members. Payday users = members who claimed payday; the share is how many opened quests."),
+        review_spec("Rewards", "payment_cases"),
     ]

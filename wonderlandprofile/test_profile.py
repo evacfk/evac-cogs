@@ -778,3 +778,15 @@ async def test_retired_puzzle_achievements_preserve_earned_badges():
     assert "Inspector" not in engine.achievement_rules(data, engine.earned(data))
     assert "Sleuth" not in engine.achievement_rules()
     assert "retired" in engine.badge_requirement("Sleuth").lower()
+
+
+@pytest.mark.asyncio
+async def test_season_outage_can_retry():
+    from wonderlandprofile.views import season_history
+    from unittest.mock import AsyncMock
+    member = NS(id=1, guild=NS())
+    assert await season_history(None, member) is None
+    read = AsyncMock(side_effect=[TimeoutError(), {}])
+    cog = NS(config=NS(guild=lambda g: NS(seasons=read)))
+    assert await season_history(cog, member) is None
+    assert await season_history(cog, member) == []

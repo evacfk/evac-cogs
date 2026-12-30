@@ -42,6 +42,7 @@ async def _shoe_apply(cog, guild, member, values):
 
 
 def build_specs():
+    from .payment_review import review_spec
     return [
         Spec("enabled", "Blackjack table", "Table", "toggle", get=_conf("enabled"), apply=_enabled_apply,
              help="Off only blocks new lobbies; a table already in progress finishes normally."),
@@ -57,4 +58,5 @@ def build_specs():
              help="Fewer decks = an easier count to learn. Takes effect the next time the shoe reshuffles."),
         Spec("show_count", "Count checking", "Table", "toggle", get=_conf("show_count"), apply=_count_apply,
              help="Lets anyone run `.wonderjack count` during a table to check their own manual count."),
+        review_spec("Table", "bank_reviews"),
     ]

@@ -169,7 +169,7 @@ class CardCollect(winter.WinterActions, TradeUpActions, commands.Cog):
     def __init__(self, bot):
         self.bot = bot
         self.config = Config.get_conf(self, identifier=0xCA5DC011EC7, force_registration=True)
-        self.config.register_guild(**DEFAULT_GUILD)
+        self.config.register_guild(payment_done={}, payment_cases={}, **DEFAULT_GUILD)
         self.config.register_member(**DEFAULT_MEMBER)
 
         self.data_path: Path = cog_data_path(self)
@@ -1523,6 +1523,7 @@ class CardCollect(winter.WinterActions, TradeUpActions, commands.Cog):
         very rarely a legendary. Every 7th day in a row is bumped up one rarity.
         The reply also has a button to buy today's pack."""
         result = await self.daily_pull(ctx.guild, ctx.author)
+        ctx.play_outcome = "no claim" if isinstance(result, str) else "confirmed"
         private = getattr(ctx, "reply_privately", None)
         pack_view = await self.pack_menu(ctx.author, reveal_channel=ctx.channel if private else None)
         pack_price = pack_view.price if pack_view else None
@@ -2380,7 +2381,7 @@ class CardCollect(winter.WinterActions, TradeUpActions, commands.Cog):
 
     async def execute_trade(self, guild: discord.Guild, a: discord.Member, a_offer: dict, b: discord.Member, b_offer: dict):
         """Swap both offers at once ({"cards": [ids], "coins": n} each). Returns
-        why it couldn't happen (a string; nothing changes then), or on success
+        a refusal or review notice, or on success
         {"set_lines", "token_lines"} to announce."""
         sides = ((a, a_offer, b), (b, b_offer, a))
         async with self._get_claim_lock(guild.id):
@@ -2401,47 +2402,27 @@ class CardCollect(winter.WinterActions, TradeUpActions, commands.Cog):
                     cards[cid] = card
                 if offer["coins"] and not await bank.can_spend(giver, offer["coins"]):
                     return f"{giver.display_name} doesn't have {offer['coins']:,} wondercoin any more."
-            originals = {uid: st.to_dict() for uid, st in states.items()}
-            paid = []
-            try:
-                for giver, offer, _ in sides:
-                    if offer["coins"]:
-                        await bank.withdraw_credits(giver, offer["coins"])
-                        paid.append((giver, offer["coins"]))
-            except ValueError:
-                for giver, amount in paid:
-                    await bank.deposit_credits(giver, amount)
-                return "Someone's wondercoin changed mid-trade. Nothing was swapped."
-            try:
-                sell_prices = await self.config.guild(guild).sell_prices()
-                set_lines = []
-                outcomes = []
-                for giver, offer, receiver in sides:
-                    for cid in offer["cards"]:
-                        outcome, _carried = self._move_copy(states[giver.id], states[receiver.id], cards[cid], sell_prices)
-                        outcomes.append((receiver, cards[cid], outcome))
-                for receiver, card, outcome in outcomes:
-                    done = await self._complete_set(guild, receiver, states[receiver.id], card, outcome)
-                    if done is not None:
-                        set_lines.append(f"\U0001f3c6 {receiver.mention} completed the **{done[0]}** set: +{done[1]:,} wondercoin!")
-                await self._save_member_state(a, states[a.id], publish=False)
-                await self._save_member_state(b, states[b.id], publish=False)
-            except Exception:
-                log.exception("cardcollect: a trade between %s and %s failed; refunding", a.id, b.id)
-                for member in (a, b):  # put both collections back exactly as they were
-                    try:
-                        await self._save_member_state(member, MemberState.from_dict(originals[member.id]), publish=False)
-                    except Exception:
-                        log.exception("cardcollect: could not restore %s's collection after a failed trade", member.id)
-                for giver, amount in paid:
-                    try:
-                        await bank.deposit_credits(giver, amount)
-                    except Exception:
-                        log.exception("cardcollect: could not refund %s to %s after a failed trade", amount, giver.id)
-                return "Something went wrong with that trade. Any wondercoin was refunded and no cards moved."
+            from .trade_payment import settle
+            import copy
+            originals = copy.deepcopy(states)
+            sell_prices = await self.config.guild(guild).sell_prices()
+            set_lines, outcomes, bonuses = [], [], []
             for giver, offer, receiver in sides:
-                if offer["coins"]:
-                    await bank.deposit_credits(receiver, offer["coins"])
+                for cid in offer["cards"]:
+                    outcome, _ = self._move_copy(states[giver.id], states[receiver.id], cards[cid], sell_prices)
+                    outcomes.append((receiver, cards[cid], outcome))
+            for receiver, card, outcome in outcomes:
+                # Plan the set without paying or granting roles until both collections are saved.
+                done = await self._complete_set(guild, None, states[receiver.id], card, outcome)
+                if done is not None:
+                    bonuses.append((receiver, *done))
+            problem = await settle(self, guild, sides, states, originals, bonuses)
+            if problem:
+                return problem
+            for receiver, label, bonus in bonuses:
+                set_lines.append(f"🏆 {receiver.mention} completed the **{label}** set: +{bonus:,} wondercoin!")
+                await self._bump_stats(guild, coin_set_bonus=bonus)
+                await self._award_set_roles(guild, receiver, len(states[receiver.id].sets_claimed))
             for member in (a, b):
                 self._publish_collection_milestones(guild.id, member.id, states[member.id])
         await self._bump_stats(guild, trades=1)

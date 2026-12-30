@@ -485,6 +485,7 @@ async def test_generic_payout_failure_is_not_reported_as_max_balance(env):
     desc = env.guild.channel.sent[0]["embed"].description
     assert "maximum" not in desc and "+100" not in desc and "couldn't pay" in desc.lower()
     assert "bumped the server" in desc
+    assert len(await env.conf.payment_cases()) == 1
 
 
 async def test_seed_makes_next_bump_use_slow_cooldown(env):
@@ -587,7 +588,7 @@ async def test_settings_opens_the_panel_for_admins_and_prints_for_mods(env, monk
     ctx = make_ctx(env)
     ctx.author = SimpleNamespace(guild_permissions=SimpleNamespace(administrator=False, manage_guild=True))
     await env.cog.br_settings(ctx)
-    assert opened == [("Bump rewards", ["enabled", "channel", "role", "mode", "reward", "streak", "reminders", "lead"])]
+    assert opened == [("Bump rewards", ["enabled", "channel", "role", "mode", "reward", "streak", "reminders", "lead", "payments"])]
     ctx = make_ctx(env)
     ctx.author = SimpleNamespace(guild_permissions=SimpleNamespace(administrator=False, manage_guild=False))
     await env.cog.br_settings(ctx)

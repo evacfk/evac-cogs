@@ -123,15 +123,24 @@ class WonderDecay(commands.Cog):
 
     async def _apply(self, guild, rows: list, percent: float) -> list:
         """Take the coins. Each balance is read again first, so the floor holds if it changed."""
-        floor = await self.config.guild(guild).floor()
+        group = self.config.guild(guild)
+        floor = await group.floor()
+        review = {"started": int(time.time()), "planned": len(rows), "failures": 0, "finished": False}
+        await group.run_review.set(review)
+        recent = self._seen.setdefault(guild.id, {})
         done = []
         for uid, _, _, days in rows:
             try:
+                ignored = await group.ignored_roles()
                 member = guild.get_member(uid)
                 if member:
                     balance = await bank.get_balance(member)
                 else:
                     balance = await bank._config.member_from_ids(guild.id, uid).balance()
+                if uid in recent or uid in self._seen.get(guild.id, {}):
+                    continue
+                if member and (member.bot or any(role.id in ignored for role in member.roles)):
+                    continue
                 amount = engine.decay_amount(balance, percent, floor)
                 if not amount:
                     continue
@@ -141,9 +150,12 @@ class WonderDecay(commands.Cog):
                     await bank._config.member_from_ids(guild.id, uid).balance.set(balance - amount)
                 done.append((uid, balance, amount, days))
             except Exception:
+                review["failures"] += 1
                 log.exception("decay failed for user %s in guild %s", uid, guild.id)
         total = await self.config.guild(guild).total()
         await self.config.guild(guild).total.set(total + sum(row[2] for row in done))
+        review.update(finished=True, applied=len(done))
+        await group.run_review.set(review)
         return done
 
     def _report(self, guild, rows: list) -> discord.File:
@@ -265,6 +277,11 @@ class WonderDecay(commands.Cog):
         conf = await self.config.guild(ctx.guild).all()
         roles = ", ".join(r.name for r in ctx.guild.roles if r.id in conf["ignored_roles"]) or "none"
         channel = ctx.guild.get_channel(conf["log_channel"])
+        run = conf.get("run_review")
+        summary = "No batch recorded"
+        if run:
+            summary = (f"<t:{run['started']}:R> · {run.get('applied', 'unknown')} applied of {run['planned']} planned"
+                       f" · {run['failures']} errors" + ("" if run["finished"] else " · interrupted, check logs"))
         await ctx.send(
             f"**WonderDecay {C.VERSION}**\n"
             f"Enabled: {conf['enabled']}\n"
@@ -275,6 +292,7 @@ class WonderDecay(commands.Cog):
             f"Log channel: {channel.mention if channel else 'not set'}\n"
             f"Backfill done: {conf['backfilled']}\n"
             f"One-time decay done: {conf['onetime_done']}\n"
+            f"Latest batch: {summary}\n"
             f"Total removed: {conf['total']:,}",
             allowed_mentions=discord.AllowedMentions.none(),
         )
@@ -404,10 +422,12 @@ class WonderDecay(commands.Cog):
             since = discord.utils.utcnow() - timedelta(days=C.BACKFILL_DAYS)
             found, unread = await self._scan(guild, since)
             path = cog_data_path(raw_name="Wonderland") / "ledger.sqlite3"
+            ledger_ok = path.is_file()
             try:
                 extra = await asyncio.to_thread(ledger_activity, path, guild.id, since.timestamp())
                 note = "Ledger paydays and sent transfers were counted too."
             except sqlite3.Error:
+                ledger_ok = False
                 extra, note = {}, "The ledger could not be read, so only messages were counted."
             for uid, ts in extra.items():
                 found[uid] = max(ts, found.get(uid, 0))
@@ -415,7 +435,12 @@ class WonderDecay(commands.Cog):
             balances = await self._balances(guild)
             group = self.config.guild(guild)
             now = time.time()
-            users = engine.backfill(balances, await group.users(), found, now, C.BACKFILL_DAYS)
+            existing = await group.users()
+            incomplete = bool(unread) or not ledger_ok
+            unknown = sum(str(uid) not in existing and uid not in found for uid in balances)
+            users = engine.backfill(balances, existing, found, now, C.BACKFILL_DAYS, incomplete=incomplete)
+            if incomplete:
+                note += f" Partial history. {unknown} unknown accounts start a fresh observation window."
             floor = await group.floor()
             over = [uid for uid, bal in balances.items() if bal > floor]
             quiet = [

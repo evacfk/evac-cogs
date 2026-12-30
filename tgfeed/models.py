@@ -56,13 +56,14 @@ class TopicMapping:
     last_post_ts: float = 0.0
     last_error: Optional[str] = None
     posted_total: int = 0
+    skips: list = field(default_factory=list)
 
     def to_dict(self) -> dict:
         return {
             "topic_id": self.topic_id, "title": self.title, "channel_id": self.channel_id,
             "paused": self.paused, "cursor": self.cursor, "added_ts": self.added_ts,
             "last_post_ts": self.last_post_ts, "last_error": self.last_error,
-            "posted_total": self.posted_total,
+            "posted_total": self.posted_total, "skips": self.skips[-10:],
         }
 
     @classmethod
@@ -72,7 +73,7 @@ class TopicMapping:
             channel_id=int(raw.get("channel_id") or 0), paused=bool(raw.get("paused", False)),
             cursor=int(raw.get("cursor") or 0), added_ts=float(raw.get("added_ts") or 0.0),
             last_post_ts=float(raw.get("last_post_ts") or 0.0), last_error=raw.get("last_error"),
-            posted_total=int(raw.get("posted_total") or 0),
+            posted_total=int(raw.get("posted_total") or 0), skips=list(raw.get("skips") or [])[-10:],
         )
 
 

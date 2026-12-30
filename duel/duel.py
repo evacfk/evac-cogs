@@ -91,7 +91,7 @@ def _parse_amount(text: Optional[str]) -> Optional[int]:
 class Duel(MatchMixin, commands.Cog):
     """Wagered best-of-3 duels: pick a move each round, side bets, a monthly ladder, matchmaking."""
 
-    __version__ = "2.3.0"
+    __version__ = "2.3.1"
 
     def __init__(self, bot):
         self.bot = bot
@@ -761,9 +761,12 @@ class Duel(MatchMixin, commands.Cog):
         players = len({p for d in days for p in daily[d]["players"]})
         currency = await bank.get_currency_name(guild)
         season = await self.config.guild(guild).season()
+        tracked, reached = total("tracked"), total("reached")
+        conversion = (f"{reached}/{tracked} tracked searches reached a pairing ({reached / tracked:.0%}). "
+                      if tracked else "No tracked search outcomes yet. ")
         return (f"Last 7 days: {duels} duels, {players} different players. "
                 f"Matchmaking, last 7 days: {total('searches')} searches by {searchers}, {total('matches')} matches found, "
-                f"{total('matched')} fought, {total('expired')} searches ran out. All time: "
+                f"{total('matched')} fought, {total('expired')} searches ran out. {conversion}All time: "
                 f"{stats.get('duels', 0)} duels, {stats.get('matched', 0)} from matchmaking, "
                 f"{stats.get('open', 0)} from open challenges, "
                 f"{stats.get('rematches', 0)} rematches, {stats.get('bets', 0)} side bets "

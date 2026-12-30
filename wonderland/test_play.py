@@ -103,3 +103,12 @@ def test_banners_are_cropped_and_the_two_daily_posts_differ(tmp_path):
     assert night != noon
     with pytest.raises(ValueError):
         play.prepare_banner(b"not an image")
+
+
+def test_outcome_counts_do_not_inflate_reach():
+    days = {}
+    now = at("2026-12-25T11:00")
+    for outcome in ("confirmed", "unavailable"):
+        play.count_tap(days, "2026-12-25", "cards", "guide", 5, outcome)
+    text = play.usage_text(days, now)
+    assert "2 taps by 1" in text and "1 confirmed" in text and "1 unavailable" in text

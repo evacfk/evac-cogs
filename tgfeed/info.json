@@ -11,7 +11,7 @@
     "requirements": [
         "telethon"
     ],
-    "end_user_data_statement": "This cog stores no end-user data. It stores guild-level configuration (the Telegram group, topic-to-channel mappings, throttle settings), and a Telegram session file on the host. No message text, usernames or captions are read into storage.",
+    "end_user_data_statement": "This cog stores no end-user data. It stores guild-level configuration (the Telegram group, topic-to-channel mappings, throttle settings), and a Telegram session file on the host. No message text, usernames or captions are read into storage. Up to ten skipped message ranges and error types are retained per topic.",
     "tags": [
         "telegram",
         "feed",

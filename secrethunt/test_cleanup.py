@@ -141,6 +141,7 @@ async def test_a_missing_room_is_reported_and_the_rest_still_runs():
     msg = Msg(11, title="A pocket watch")
     report = await cleanup.run(Guild(Room(1, [msg])), BOT, DATA, confirm=True)
     assert not msg.pinned
+    assert "unchecked" in report.summary(True)
     assert any("not found" in line for line in report.lines)
 
 

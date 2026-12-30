@@ -308,7 +308,7 @@ def summarize(records: list[dict], now_ts: float) -> dict:
         "silent_leavers": silent_leavers,
         "leavers_known": leaver_known,
         "came_back": came_back,
-        "active_week2": wk2,
+        "active_week2": wk2, "fortnight": first_fortnight(recs, now_ts),
         "active_day30": d30,
         "new_accounts_7d": sum(1 for r in recs if acct_new(r, 7)),
         "new_accounts_30d": sum(1 for r in recs if acct_new(r, 30)),
@@ -377,3 +377,22 @@ def anonymized(records: list[dict]) -> list[dict]:
             "rejoin": r.get("rj"),
         })
     return rows
+
+
+def first_fortnight(records, now_ts):
+    """Two complete Pacific weeks after joining. Missing histories have no denominator."""
+    eligible = silent = once = regular = lapsed = 0
+    for row in records:
+        if row.get("d") is None or day_offset(row, now_ts) < 14:
+            continue
+        eligible += 1
+        days = len({d for d in row["d"] if 0 <= d < 7})
+        if not days:
+            silent += 1
+        elif days == 1:
+            once += 1
+        else:
+            regular += 1
+            if not active_between(row, 7, 13):
+                lapsed += 1
+    return eligible, silent, once, regular, lapsed

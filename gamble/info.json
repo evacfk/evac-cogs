@@ -3,7 +3,7 @@
         "Fareed"
     ],
     "min_bot_version": "3.5.0",
-    "description": "Per-user gambling threads to keep the shared bot channel clean, plus the Wondercasino hub: a read-only channel with a persistent menu card (rotating banner, buttons and a described “more” dropdown; classic embed look available in .gambleset) that routes players into personal or shared threads instead of letting them post directly. .gamble opens a private thread; it auto-closes after inactivity or .endgambling. Also hosts the Wonderland pixel canvas (Pixel Canvas in the hub's More… menu; mods: .gamblehub canvas), a coin sink.",
+    "description": "Per-user gambling threads to keep the shared bot channel clean, plus the Wondercasino hub: a read-only channel with a persistent menu card (rotating banner, buttons and a described “more” dropdown; classic embed look available in .gambleset) that routes players into personal or shared threads instead of letting them post directly. .gamble opens a public table thread; it auto-closes after inactivity or .endgambling. Also hosts the Wonderland pixel canvas (Pixel Canvas in the hub's More… menu; mods: .gamblehub canvas), a coin sink.",
     "requirements": [
         "Pillow"
     ],

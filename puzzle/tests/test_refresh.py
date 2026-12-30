@@ -273,3 +273,13 @@ def test_finishing_legacy_round_ignores_guesses_and_keeps_earned_points():
     summary = e.summary(a, 100)
     assert summary["players"] == ["1"] and "detective" not in summary
     assert {e.daily_task(a, n * 86400) for n in range(6)} == {"Claim a new position", "Collect a spare"}
+
+
+@pytest.mark.asyncio
+async def test_partial_payment_reports_denominator(monkeypatch):
+    from redbot.core import bank
+    monkeypatch.setattr(bank, "deposit_credits", AsyncMock(side_effect=[None, ValueError(), None]))
+    monkeypatch.setattr(bank, "get_currency_name", AsyncMock(return_value="coins"))
+    cog = Obj(config=Obj(guild=lambda g: Obj(win_payout=AsyncMock(return_value=20))))
+    line = await Puzzle._pay_winners(cog, Obj(id=2, get_member=lambda uid: uid), [1,2,3])
+    assert "2 of 3" in line

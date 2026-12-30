@@ -13,6 +13,6 @@
     "disboard",
     "bump"
   ],
-  "end_user_data_statement": "Stores per-member bump counts, streak and last bump date.",
+  "end_user_data_statement": "Stores per-member bump counts, streak and last bump date. Also keeps recent bump message IDs and unresolved payment details including member ID, time and amount.",
   "type": "COG"
 }

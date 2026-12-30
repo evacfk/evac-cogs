@@ -99,13 +99,16 @@ class Report:
     found: int = 0
     unpinned: int = 0
     failed: int = 0
+    unchecked: int = 0
+    archive_errors: int = 0
     rooms: int = 0  # rooms that held at least one hunt pin
 
     def summary(self, confirm: bool) -> str:
+        extra = f" Rooms unchecked: {self.unchecked}. Archive failures: {self.archive_errors}."
         if confirm:
             return (f"Unpinned {self.unpinned} of {self.found} hunt message(s) in {self.rooms} room(s)"
-                    + (f"; {self.failed} failed." if self.failed else "."))
-        return f"Dry run: {self.found} hunt message(s) still pinned in {self.rooms} room(s). Nothing was changed."
+                    + (f"; {self.failed} failed." if self.failed else ".") + extra)
+        return f"Dry run: {self.found} hunt message(s) still pinned in {self.rooms} room(s). Nothing was changed." + extra
 
 
 async def _room(guild, cid: int):
@@ -124,11 +127,13 @@ async def run(guild, bot_id: int, data: dict, confirm: bool) -> Report:
     for cid in sorted(rooms):
         room = await _room(guild, cid)
         if room is None:
+            report.unchecked += 1
             report.lines.append(f"- <#{cid}>: not found (deleted, or I cannot see it)")
             continue
         try:
             mine = [m for m in await pins_of(room) if is_hunt_pin(m, bot_id, recorded.get(cid, set()))]
         except DISCORD_ERRORS as err:
+            report.unchecked += 1
             report.lines.append(f"- {room.mention}: could not read pins ({type(err).__name__}); needs View Channel and Pin Messages")
             continue
         if not mine:
@@ -156,7 +161,8 @@ async def run(guild, bot_id: int, data: dict, confirm: bool) -> Report:
             try:
                 await room.edit(archived=True)
             except DISCORD_ERRORS:
-                pass
+                report.archive_errors += 1
+                report.lines.append(f"- {room.mention}: could not archive again")
         report.unpinned += done
         report.failed += bad
         report.lines.append(f"- {room.mention}: unpinned {done}" + (f", {bad} failed (needs Pin Messages there)" if bad else ""))

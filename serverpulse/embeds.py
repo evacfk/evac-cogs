@@ -573,6 +573,14 @@ def retention_embed(s: dict, weekly: list[dict], sources: list[tuple[str, dict]]
         f"Leavers who never spoke: **{_frac((s['silent_leavers'], s['leavers_known']))}**\n"
         f"Came back another day: **{_frac(s['came_back'])}**"
     ), inline=True)
+    if s.get("fortnight"):
+        eligible, silent, once, regular, lapsed = s["fortnight"]
+        if eligible:
+            e.add_field(name="First two weeks · complete histories", value=(
+                f"Week 1 among {eligible} joins · {silent} silent · {once} chatted on one day · "
+                f"{regular} on multiple days.\n" +
+                (f"{lapsed} of those {regular} went quiet in week 2." if regular else "No repeat chatters yet.")
+            ), inline=False)
     q = s["quick"]
     if q["count"]:
         e.add_field(name=f"Who leaves within an hour ({q['count']})", value=(

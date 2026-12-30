@@ -5,6 +5,7 @@ Only a known refusal is retryable. Never infer a transfer from a balance delta.
 """
 import asyncio
 import logging
+import time
 from uuid import uuid4
 
 from redbot.core import bank
@@ -77,7 +78,7 @@ class Wagers:
         reviews = await conf.bank_reviews()
         token = f"{key}-{kind}"
         if token not in reviews:
-            reviews[token] = details
+            reviews[token] = dict(details, ts=int(time.time()))
             await conf.bank_reviews.set(reviews)
             log.error("Manual bank review required for %s: %s", token, details)
 

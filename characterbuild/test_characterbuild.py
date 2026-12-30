@@ -267,3 +267,12 @@ async def test_insufficient_pool_counts_only_eligible_unique_characters(game):
     assert "Marvel Rivals" not in feedback
     assert feedback.endswith("You have 1.")
     assert not cog.active
+
+
+async def test_one_extension_preserves_roll(game):
+    _, _, view, _ = game
+    first = view.draft.current
+    button = next(b for b in view.children if b.label == "Continue (+3 min)")
+    await button.callback(interaction())
+    assert view.timeout == 360 and view.draft.current is first
+    assert not any(b.label == button.label for b in view.children)

@@ -223,6 +223,7 @@ class TGFeed(commands.Cog):
             raw["cursor"] = max(int(raw.get("cursor") or 0), mapping.cursor)
             raw["last_post_ts"] = max(float(raw.get("last_post_ts") or 0.0), mapping.last_post_ts)
             raw["last_error"] = error if error else mapping.last_error
+            raw["skips"] = mapping.skips[-10:]
             raw["posted_total"] = int(raw.get("posted_total") or 0) + stats.posted_files
 
     # -- Telegram trouble ---------------------------------------------------------------------
@@ -581,5 +582,8 @@ class TGFeed(commands.Cog):
             last = f"<t:{int(m.last_post_ts)}:R>" if m.last_post_ts else "never"
             flag = " (paused)" if m.paused else ""
             err = f" \u26a0 {m.last_error}" if m.last_error else ""
+            if m.skips:
+                err += " · Skipped: " + ", ".join(
+                    f"{x['first']}–{x['last']} ({x['reason']})" for x in m.skips)
             lines.append(f"`{m.topic_id}` {m.title} \u2192 <#{m.channel_id}>{flag}: {m.posted_total} files, last {last}{err}")
         return lines

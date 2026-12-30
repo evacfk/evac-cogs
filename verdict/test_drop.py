@@ -153,3 +153,11 @@ def test_exact_movie_catalog_and_public_animation():
     d.record(r, "1", [0, 1, 2])
     d.record(r, "2", [0, 3, 4])
     assert animate(r, "1", public=True) == animate(r, "2", public=True)
+
+
+def test_second_week_excludes_repeat_visits_in_first_week():
+    rounds = [{"date": f"2026-12-{i:02}", "entries": {}} for i in range(1, 15)]
+    rounds[0]["entries"] = {"1": {}, "2": {}}
+    rounds[1]["entries"] = {"1": {}}
+    rounds[8]["entries"] = {"2": {}, "3": {}}
+    assert d.retention(rounds) == (2, 1, 1, 14)
