@@ -30,8 +30,8 @@ Use it to answer "does a cog already cover this?" and "what depends on this cog?
 - **verdict** 1.12.2: Daily Verdict crowd questions, Acrophobia and the 14-day Rabbit Drop pilot.
 - **wonderdecay** 1.1.1: Wondercoin decay for inactive members, with a protected floor.
 - **wonderevents** 1.5.3: Movie and game nights: RSVP buttons, Discord scheduled events, votes, reminders and attendance.
-- **wonderland** 1.14.29: The Wonderland guidebook: .wld command guide, server map and mod cheat sheet, plus the intro form and member stats.
-- **wonderlandprofile** 1.9.0: Avatar-matched member cards, achievements and a private profile studio.
+- **wonderland** 1.14.30: The Wonderland guidebook: .wld command guide, server map and mod cheat sheet, plus the intro form and member stats.
+- **wonderlandprofile** 1.9.1: Avatar-matched member cards, achievements and a private profile studio.
 - **wonderpet** 1.4.1: One server pet raised together in #cuddle: daily free care, coin treats, weekly top carers, evolution.
 
 ## Cogs
@@ -221,7 +221,7 @@ Needs: no extra pip packages · Config scopes: guild, member
 Data: This cog stores, per event, the user IDs of members who RSVP'd and how many minutes each member spent in voice while the event ran, plus a staff member's chosen timezone…
 
 ### wonderland
-v1.14.29 · IntroCleanup, IntroForm, MyStats, Wonderland · 4968 lines · 314 tests
+v1.14.30 · IntroCleanup, IntroForm, MyStats, Wonderland · 4968 lines · 314 tests
 Commands:
 - `.introcleanup|ic`: settings, sweep
 - `.introform`: panel, prune, settings
@@ -232,7 +232,7 @@ Needs: Pillow · Config scopes: guild
 Data: The guide stores only the channel and message IDs of any published copy.
 
 ### wonderlandprofile
-v1.9.0 · WonderlandProfile · 2712 lines · 56 tests
+v1.9.1 · WonderlandProfile · 2714 lines · 56 tests
 Commands:
 - `.wprofile`: levelups{preview}, route, settings
 Links: calls bumpreward, cardcollect, celebrations, dailyquests, duel, hungergames, minigamehub, puzzle, verdict, wonderpet; optional/external Casino, LevelUp

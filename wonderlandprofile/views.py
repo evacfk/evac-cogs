@@ -196,8 +196,9 @@ PRIVATE_STATS = {"Bank": "Wondercoins", "Casino": "casino stats", "Duel": "duel 
 
 def hidden_sections(state):
     # Existing saved looks have already had access to the Privacy tab.
-    hidden = list(state.get("hidden", [] if state else PRIVATE_STATS))
-    if not state.get("show_birthday") and "Birthday" not in hidden:
+    defaults = [] if state else [key for key in PRIVATE_STATS if key != "Birthday"]
+    hidden = list(state.get("hidden", defaults))
+    if not state.get("show_birthday", True) and "Birthday" not in hidden:
         hidden.append("Birthday")
     return hidden
 
@@ -650,7 +651,8 @@ class Studio(Panel):
                 text += " Switch to Collector to preview it."
         if self.tab == "Privacy":
             birthday = self.data.get("Birthday")
-            text += ("\nBirthday · " + birthday + " · Only month and day can appear on your card."
+            visibility = "Hidden" if "Birthday" in self.hidden else "Visible (month and day only)"
+            text += (f"\nBirthday · {birthday} · {visibility}. Save to apply."
                      if birthday else "\nNo birthday available. Set one with `.birthday set March 14`.")
         status = self.data.get("_completion")
         if status:

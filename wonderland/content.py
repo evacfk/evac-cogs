@@ -116,7 +116,7 @@ PAGES = (
     )),
     Page("profile", "🌟", "Profile & Levels", "Your progress, your stats and your milestones.", (
         Entry(".wld stats [@user]", "your record across every game"),
-        Entry(".wprofile [@user]", "member card, badges and seasons. Customize → Privacy to show birthday (month/day), Rewards for active role and style perks", requires=("wprofile",)),
+        Entry(".wprofile [@user]", "member card, badges and seasons. Hide the default birthday (month/day) in Customize → Privacy. See Rewards for role and style perks", requires=("wprofile",)),
         Entry(".profile", "view your profile", requires=("profile",)),
         Entry(".setprofile", "customize your profile", requires=("setprofile",)),
         Entry(".leveltop", "the level leaderboard", requires=("leveltop",)),

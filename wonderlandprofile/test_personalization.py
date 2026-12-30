@@ -34,7 +34,11 @@ async def test_birthday_privacy():
     birthday = await providers.birthday(bot, NS())
     assert birthday == "Feb 29"
     data = {"Birthday": birthday}
-    for state in ({}, {"hidden": []}, {"style": {}}):
+    for state in ({}, {"hidden": []}, {"style": {}}, {"hidden": ["Bank"]}):
+        assert e.visible(data, views.hidden_sections(state))["Birthday"] == birthday
+    assert set(views.hidden_sections({})) == {"Bank", "Casino", "Duel", "LevelUp"}
+    for state in ({"hidden": ["Birthday"]}, {"show_birthday": False},
+                  {"show_birthday": False, "hidden": ["Birthday"]}):
         assert "Birthday" not in e.visible(data, views.hidden_sections(state))
     assert e.visible(data, views.hidden_sections({"show_birthday": True, "hidden": []}))["Birthday"] == birthday
     stored.return_value = {"month": 2, "day": 30}
