@@ -30,8 +30,8 @@ Use it to answer "does a cog already cover this?" and "what depends on this cog?
 - **verdict** 1.12.2: Daily Verdict crowd questions, Acrophobia and the 14-day Rabbit Drop pilot.
 - **wonderdecay** 1.1.1: Wondercoin decay for inactive members, with a protected floor.
 - **wonderevents** 1.5.3: Movie and game nights: RSVP buttons, Discord scheduled events, votes, reminders and attendance.
-- **wonderland** 1.14.28: The Wonderland guidebook: .wld command guide, server map and mod cheat sheet, plus the intro form and member stats.
-- **wonderlandprofile** 1.8.2: Avatar-matched member cards, achievements and a private profile studio.
+- **wonderland** 1.14.29: The Wonderland guidebook: .wld command guide, server map and mod cheat sheet, plus the intro form and member stats.
+- **wonderlandprofile** 1.9.0: Avatar-matched member cards, achievements and a private profile studio.
 - **wonderpet** 1.4.1: One server pet raised together in #cuddle: daily free care, coin treats, weekly top carers, evolution.
 
 ## Cogs
@@ -75,7 +75,7 @@ Commands:
 - `.birthday|bday`: remove, set, show, upcoming
 - `.celebrations|celebrate`: clearfor, preview, run, setfor, settings, version
 - `.yearclub`: check, sync
-Links: calls lurker; called by lurker
+Links: calls lurker; called by lurker, wonderlandprofile
 Needs: no extra pip packages · Config scopes: guild, member
 Data: This cog stores each member's birthday (month, day and, only if they provide it, year) and the date they were last celebrated.
 
@@ -221,7 +221,7 @@ Needs: no extra pip packages · Config scopes: guild, member
 Data: This cog stores, per event, the user IDs of members who RSVP'd and how many minutes each member spent in voice while the event ran, plus a staff member's chosen timezone…
 
 ### wonderland
-v1.14.28 · IntroCleanup, IntroForm, MyStats, Wonderland · 4968 lines · 314 tests
+v1.14.29 · IntroCleanup, IntroForm, MyStats, Wonderland · 4968 lines · 314 tests
 Commands:
 - `.introcleanup|ic`: settings, sweep
 - `.introform`: panel, prune, settings
@@ -232,12 +232,12 @@ Needs: Pillow · Config scopes: guild
 Data: The guide stores only the channel and message IDs of any published copy.
 
 ### wonderlandprofile
-v1.8.2 · WonderlandProfile · 2484 lines · 50 tests
+v1.9.0 · WonderlandProfile · 2712 lines · 56 tests
 Commands:
 - `.wprofile`: levelups{preview}, route, settings
-Links: calls bumpreward, cardcollect, dailyquests, duel, hungergames, minigamehub, puzzle, verdict, wonderpet; optional/external Casino, LevelUp
+Links: calls bumpreward, cardcollect, celebrations, dailyquests, duel, hungergames, minigamehub, puzzle, verdict, wonderpet; optional/external Casino, LevelUp
 Needs: Pillow>=10.1 · Config scopes: guild, member
-Data: Stores saved appearance choices, uploaded backgrounds, previous looks, presets and claimed achievements per member and guild.
+Data: Stores profile role mappings, reminder timestamps, birthday visibility, saved appearance choices, uploaded backgrounds, previous looks, presets and claimed achievements…
 
 ### wonderpet
 v1.4.1 · WonderPet · 1293 lines · 55 tests

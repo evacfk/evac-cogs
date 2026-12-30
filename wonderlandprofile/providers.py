@@ -174,3 +174,21 @@ async def artwork(bot, member, card_id):
         except (TimeoutError, OSError, ValueError):
             log.debug("Could not read featured card artwork", exc_info=True)
     return None
+
+
+async def birthday(bot, member):
+    """Read Celebrations without copying a year or inferring age."""
+    cog = bot.get_cog("Celebrations")
+    if cog is None:
+        return None
+    try:
+        record = await cog.config.member(member).all()
+        month, day = record.get("month"), record.get("day")
+        if month and day:
+            date = datetime(2000, month, day)
+            return f"{date:%b} {date.day}"
+    except (TypeError, ValueError, OverflowError):
+        return None
+    except Exception:
+        log.warning("Could not read Celebrations birthday", exc_info=True)
+    return None

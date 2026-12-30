@@ -67,8 +67,87 @@ class Panel(discord.ui.View):
         self.add_item(menu)
 
 
+class RoleSettings(Panel):
+    groups = {"age": "Four adult age ranges", "restricted": "Under 18 / restricted",
+              "region": "Regions", "optional": "Optional roles for bonus points"}
+
+    def __init__(self, cog, owner, rules):
+        super().__init__(cog, owner)
+        self.original = rules
+        self.rules = deepcopy(rules)
+        for row, (key, label) in enumerate(self.groups.items()):
+            menu = discord.ui.RoleSelect(
+                placeholder=label, row=row, min_values=0, max_values=4 if key == "age" else 25,
+                default_values=[discord.Object(id=r, type=discord.Role) for r in rules.get(key, [])])
+
+            async def choose(i, group=key):
+                self.rules[group] = [int(v) for v in i.data["values"]]
+                await i.response.edit_message(content=self.summary())
+
+            menu.callback = choose
+            self.add_item(menu)
+        self.button("Save roles", self.save, 4, discord.ButtonStyle.success)
+        self.button("Staff report", self.report, 4)
+
+    def summary(self):
+        lines = ["**Profile roles** · Choose each group, then save. Only existing roles are read."]
+        for key, label in self.groups.items():
+            roles = self.rules.get(key, [])
+            lines.append(f"{label} · " + (" ".join(f"<@&{r}>" for r in roles) or "None"))
+        return "\n".join(lines)[:1950]
+
+    async def save(self, i, label):
+        if len(self.rules.get("age", [])) != 4 or not all(self.rules.get(k) for k in ("restricted", "region")):
+            raise ValueError("Select four adult age ranges, the restricted role and at least one region.")
+        ids = [r for key in self.groups for r in self.rules.get(key, [])]
+        if len(set(ids)) != len(ids) or any(r == i.guild.id or not i.guild.get_role(r) for r in ids):
+            raise ValueError("Choose existing roles in only one group each. Exclude @everyone.")
+        field = self.cog.config.guild(i.guild).profile_roles
+        lock = self.cog.locks.setdefault((i.guild.id, "profile_roles"), asyncio.Lock())
+        async with lock:
+            if await field() != self.original:
+                raise ValueError("Settings changed. Reopen the panel.")
+            await field.set(self.rules)
+        self.stop()
+        await i.response.edit_message(content="Saved. New profile views use these roles.", view=None)
+
+    async def report(self, i, label):
+        await i.response.defer(ephemeral=True, thinking=True)
+        rules = await self.cog.config.guild(i.guild).profile_roles()
+        if not rules:
+            raise ValueError("Save the role groups first.")
+        missing = []
+        complete = 0
+        for member in i.guild.members:
+            if member.bot:
+                continue
+            status = e.completion(rules, (r.id for r in member.roles), {}, [])
+            if status is None:
+                continue
+            age, region, _ = status
+            if age and region:
+                complete += 1
+            else:
+                checks = [k for k, ok in (("age", age), ("region", region)) if not ok]
+                missing.append(f"{member.id}  {member}  {' + '.join(checks)}")
+        files = []
+        if missing:
+            files.append(discord.File(BytesIO("\n".join(missing).encode()), filename="check-roles.txt"))
+        await i.edit_original_response(content=f"Saved groups · {complete} complete · {len(missing)} to review. "
+                                       "Cached members only. Bots and restricted members excluded.", attachments=files)
+
+
+def setup_hint(data):
+    age, region, _ = data["_completion"]
+    needed = " and ".join(name for name, ok in (("one age range", age), ("a region", region)) if not ok)
+    channel = data.get("_roles_channel")
+    destination = f"<#{channel}>" if channel else "the server role menu"
+    return f"Finish your profile by selecting {needed} in {destination}."
+
+
 class Admin(Panel):
-    def __init__(self,cog,owner,state):
+    def __init__(self,cog,owner,state,channel=None):
+        self.channel = channel
         super().__init__(cog,owner)
         self.state=state
         self.build()
@@ -77,6 +156,25 @@ class Admin(Panel):
         self.clear_items()
         for k,v in self.state.items():
             self.button(k+" "+("on" if v else "off"),self.toggle)
+
+        self.button("Profile roles", self.roles)
+        picker = discord.ui.ChannelSelect(
+            placeholder="Role menu channel for private reminders (optional)", row=1,
+            channel_types=[discord.ChannelType.text], min_values=0, max_values=1,
+            default_values=[discord.Object(id=self.channel, type=discord.TextChannel)] if self.channel else [])
+        picker.callback = self.channel_selected
+        self.add_item(picker)
+
+    async def channel_selected(self, i):
+        self.channel = next((int(v) for v in i.data["values"]), None)
+        await self.cog.config.guild(i.guild).roles_channel.set(self.channel)
+        self.build()
+        await i.response.edit_message(view=self)
+
+    async def roles(self, i, label):
+        rules = await self.cog.config.guild(i.guild).profile_roles()
+        panel = RoleSettings(self.cog, self.owner, rules)
+        await i.response.send_message(panel.summary(), view=panel, ephemeral=True)
 
     async def toggle(self,i,label):
         k=label.split()[0]
@@ -93,12 +191,15 @@ GAME_NAMES = {"Puzzle": "Puzzle", "DailyQuests": "Daily quests", "Duel": "Duels"
 
 
 PRIVATE_STATS = {"Bank": "Wondercoins", "Casino": "casino stats", "Duel": "duel stats",
-                 "LevelUp": "level and activity"}
+                 "LevelUp": "level and activity", "Birthday": "birthday"}
 
 
 def hidden_sections(state):
     # Existing saved looks have already had access to the Privacy tab.
-    return state.get("hidden", [] if state else tuple(PRIVATE_STATS))
+    hidden = list(state.get("hidden", [] if state else PRIVATE_STATS))
+    if not state.get("show_birthday") and "Birthday" not in hidden:
+        hidden.append("Birthday")
+    return hidden
 
 
 class PrivacyPreview(Panel):
@@ -181,6 +282,8 @@ class Public(Panel):
             data=e.visible(data,hidden_sections(state))
         browser = Browser(self.cog, i.user.id, m, data, state.get("style", {}), label)
         await browser.render(i)
+        if m.id == i.user.id:
+            await self.cog.remind(i, data)
 
 
 class Browser(Panel):
@@ -480,13 +583,17 @@ class Studio(Panel):
                 title, _ = e.badge_identity(key, self.data)
                 frame_details[name] = f"{title} · {e.badge_requirement(key, self.data)}"[:100]
 
+            if e.frame_allowed(e.LIVE_FRAME, self.data):
+                frames.append(e.LIVE_FRAME)
+                frame_details[e.LIVE_FRAME] = "Complete profile and three personalization points."
+
             async def equip_frame(interaction, frame):
                 await self.change(interaction, "frame", frame)
 
             self.select("Unlocked frames", frames, equip_frame, 1, descriptions=frame_details)
             async def equip_title(interaction, key):
                 await self.change(interaction, "earnedtitle", key)
-            owned = self.data["_owned"]
+            owned = e.available_titles(self.data)
             start = self.title_page * 24
             def title_label(key):
                 title = e.equipped_title({"earned_title": key}, self.data)
@@ -541,9 +648,25 @@ class Studio(Panel):
             text += "\n" + (f"Selected: **{discord.utils.escape_markdown(featured[1])}**." if featured else "No card selected.")
             if layout != "Collector":
                 text += " Switch to Collector to preview it."
+        if self.tab == "Privacy":
+            birthday = self.data.get("Birthday")
+            text += ("\nBirthday · " + birthday + " · Only month and day can appear on your card."
+                     if birthday else "\nNo birthday available. Set one with `.birthday set March 14`.")
+        status = self.data.get("_completion")
+        if status:
+            age, region, points = status
+            text += f"\n**Profile · {50 * (age + region)}%** · {'✓' if age else '○'} Age range · {'✓' if region else '○'} Region"
+            if not (age and region):
+                text += "\n" + setup_hint(self.data)
+            elif self.tab == "Rewards":
+                text += (f"\n**{points} personalization points** · Wonderland Muse title at 1 · Bloom frame at 3."
+                         "\nEarn one per optional role, plus one each for a background, custom or earned title, and appearance changes. Muse cannot count toward its own unlock. "
+                         "Perks pause if you no longer qualify.")
         return text + "\n" + (self.notice or "Private preview. Save to apply your look and keep earned badges.")
 
     async def refresh(self,i):
+        if "_completion" in self.data:
+            await self.cog.update_completion(self.member, self.style, self.data)
         self.build()
         text = self.studio_text()
         attachments = []
@@ -569,6 +692,8 @@ class Studio(Panel):
             return
         async with self.lock:
             self.tab=tab
+            if tab == "Rewards" and "_completion" in self.data:
+                await self.cog.update_completion(self.member, self.style, self.data)
             self.build()
             await i.response.edit_message(view=self, content=self.studio_text())
 
@@ -617,6 +742,8 @@ class Studio(Panel):
             return await i.response.send_message("Add a card to your CardCollect showcase, then reopen Customize.", ephemeral=True)
         if label == "Requirements":
             lines = []
+            if self.data.get("_completion"):
+                lines.append("**Bloom** · Complete profile and three current personalization points.")
             for frame, key in e.FRAMES.items():
                 title, _ = e.badge_identity(key, self.data)
                 lines.append(f"**{frame}** · {discord.utils.escape_markdown(title)} · {e.badge_requirement(key, self.data)}")
@@ -634,7 +761,7 @@ class Studio(Panel):
             if await self.editor_busy(i):
                 return
             async with self.lock:
-                pages = max(1, (len(self.data["_owned"]) + 23) // 24)
+                pages = max(1, (len(e.available_titles(self.data)) + 23) // 24)
                 self.title_page = (self.title_page + 1) % pages
                 self.build()
                 return await i.response.edit_message(view=self)
@@ -679,7 +806,9 @@ class Studio(Panel):
             s=self.style.copy()
             if key in ("Save","Cancel"):
                 if key=="Save":
-                    state={"style":s,"hidden":self.hidden,"sharing":self.sharing,"presets":self.presets,"earned":self.data["_owned"],
+                    if "_completion" in self.data:
+                        await self.cog.update_completion(self.member, s, self.data)
+                    state={"style":s,"hidden":self.hidden,"show_birthday":"Birthday" not in self.hidden,"sharing":self.sharing,"presets":self.presets,"earned":self.data["_owned"],
                            "history":([self.original.get("style",{})]+self.original.get("history",[]))[:5]}
                     await self.cog.save(self.member,self.original,state,self.images)
                 self.stop()
@@ -744,8 +873,10 @@ class Studio(Panel):
             elif key in ("Card only", "Use title in replies"):
                 s["title_in_replies"] = key == "Use title in replies"
             elif key == "earnedtitle":
-                if val is not None and val not in self.data["_owned"]:
+                if val is not None and val not in e.available_titles(self.data):
                     raise ValueError("Choose a title you've already earned.")
+                if val == e.LIVE_TITLE and s.get("earned_title") in self.data["_owned"] and not s.get("title") and e.perk_points(self.data) == 1:
+                    raise ValueError("Replacing your earned title would remove your only point. Customize your background or appearance first.")
                 s["earned_title"] = val
                 self.notice = "Your title appears above your name. Save to equip it."
             elif key=="scene":

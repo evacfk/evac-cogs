@@ -230,6 +230,8 @@ def visible(data,privacy):
     display=data.copy()
     groups=data.get("_groups",{}).copy()
     for section in privacy:
+        if section == "Birthday":
+            display.pop("Birthday", None)
         for key in groups.pop(section,{}):
             display.pop(key,None)
     display["_groups"]=groups
@@ -297,6 +299,8 @@ UNITS = {
 
 
 def badge_requirement(name, data=None):
+    if name == LIVE_TITLE:
+        return "Complete profile and one personalization point."
     rule = achievement_rules(data, (name,))[name]
     if rule.metric == RETIRED_PUZZLE_GUESS_METRIC:
         return "Retired puzzle guessing achievement."
@@ -374,6 +378,8 @@ def title_style(style, owned):
 def equipped_title(style, data):
     owned = data.get("_owned", ())
     key = title_style(style, owned).get("earned_title")
+    if key == LIVE_TITLE:
+        return (key, key, "🌸") if perk_points(data) else None
     if key not in owned:
         return None
     rules = achievement_rules(data, owned)
@@ -432,3 +438,36 @@ def banner_lines(level, rank, configured=None):
     if target == level:
         return rank_line, f"Badge unlocked · {name}"
     return rank_line, f"Next badge · {name} at Level {target}"
+
+
+LIVE_TITLE = "Wonderland Muse"
+LIVE_FRAME = "Bloom"
+
+
+def completion(rules, roles, style, owned):
+    """Return required checks and independent personalization points, or suppress setup."""
+    held = set(roles)
+    if not all(rules.get(k) for k in ("age", "region", "restricted")) or held.intersection(rules["restricted"]):
+        return None
+    age = len(held.intersection(rules["age"])) == 1
+    region = bool(held.intersection(rules["region"]))
+    points = len(held.intersection(rules.get("optional", [])))
+    points += style.get("background") not in (None, "auto")
+    points += bool(style.get("title")) or style.get("earned_title") in owned
+    points += any(style.get(k) for k in ("mirror", "right", "font", "accent", "bio", "shape", "layout"))
+    return age, region, points
+
+
+def perk_points(data):
+    status = data.get("_completion")
+    return status[2] if status and all(status[:2]) else 0
+
+
+def available_titles(data):
+    return ([LIVE_TITLE] if perk_points(data) else []) + list(data["_owned"])
+
+
+def frame_allowed(frame, data):
+    if frame == LIVE_FRAME:
+        return perk_points(data) >= 3
+    return FRAMES.get(frame) in data["_owned"]

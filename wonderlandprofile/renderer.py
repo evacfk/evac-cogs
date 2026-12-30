@@ -116,6 +116,7 @@ def draw(style,data,display,joined,avatar,custom,pins,featured=None, *, preview=
                 value+="..."
         d.text((x,y),value,font=f,fill=color or s["stats"],anchor=anchor,
                stroke_width=s.get("outline",1),stroke_fill="#080d1c")
+        return round(d.textlength(value, font=f))
     size=min(hero-50,s.get("size",196))
     mask=Image.new("L",(size,size))
     md=ImageDraw.Draw(mask)
@@ -142,7 +143,14 @@ def draw(style,data,display,joined,avatar,custom,pins,featured=None, *, preview=
     else:
         txt(start,mid-79,"W O N D E R L A N D",22,460,accent,"Bold","lm")
     txt(start,mid-23,display,62,w-size-160,s["name"],s.get("font","Royal"),"lm")
-    txt(start,mid+37,s.get("title") or "Member since "+joined,32,655,s["titlecolor"],s.get("titlefont","Bold"),"lm")
+    birthday = data.get("Birthday")
+    subtitle_width = min(655, w-size-190) - 180 if birthday else 655
+    used = txt(start, mid+37, s.get("title") or "Member since "+joined, 32, subtitle_width,
+               s["titlecolor"], s.get("titlefont", "Bold"), "lm")
+    if birthday:
+        cake = badge_art("Birthday", "🎂").resize((34, 34), Image.Resampling.LANCZOS)
+        base.paste(cake, (start+used+26, mid+18), cake)
+        txt(start+used+69, mid+37, birthday, 28, 110, s["labels"], "Bold", "lm")
     txt(start,mid+81,s.get("bio") or ("Joined "+joined if s.get("title") else ""),25,670,s["labels"],"Book","lm")
     d.line((0,hero,w,hero),accent,3)
     stats = []
@@ -213,9 +221,9 @@ def draw(style,data,display,joined,avatar,custom,pins,featured=None, *, preview=
             x=42+j*25
             d.polygon([(x,hero+3),(x+15,hero+3),(x+25,hero+18),(x+10,hero+18)],fill=accent)
     frame=s.get("frame")
-    if frame in e.FRAMES:
-        n=list(e.FRAMES).index(frame)
-        ink=["#ffd276","#ff7294","#9cddff","#e9bc4c","#ffffb4","#ce95ff","#ff905a","#e7ebff","#fab977","#a2fff2"][n]
+    if frame in e.FRAMES or (frame == e.LIVE_FRAME and e.frame_allowed(frame, data)):
+        n=[*e.FRAMES, e.LIVE_FRAME].index(frame)
+        ink=["#ffd276","#ff7294","#9cddff","#e9bc4c","#ffffb4","#ce95ff","#ff905a","#e7ebff","#fab977","#a2fff2","#ffaad6"][n]
         d.rounded_rectangle((16,16,w-17,h-17),26,outline=ink,width=3)
         for x in (45,w-45):
             for y in (45,h-45):

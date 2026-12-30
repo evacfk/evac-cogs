@@ -3,6 +3,7 @@ import hashlib
 import logging
 import random
 import weakref
+import time
 from io import BytesIO
 from pathlib import Path
 
@@ -13,7 +14,7 @@ from . import engine, media, providers, renderer, views
 from .profile_route import ProfileRoute
 
 log=logging.getLogger("red.wonderlandprofile")
-COG_VERSION="1.8.2"
+COG_VERSION="1.9.0"
 
 
 class WonderlandProfile(commands.Cog):
@@ -21,8 +22,8 @@ class WonderlandProfile(commands.Cog):
     def __init__(self,bot):
         self.bot=bot
         self.config=Config.get_conf(self,identifier=0x575046313030,force_registration=True)
-        self.config.register_member(profile={}, achievements=[])
-        self.config.register_guild(uploads=True, custom_text=True, levelup_channel=None, default_profile=False)
+        self.config.register_member(profile={}, achievements=[], reminded_at=0)
+        self.config.register_guild(uploads=True, custom_text=True, levelup_channel=None, default_profile=False, profile_roles={}, roles_channel=None)
         self.live=weakref.WeakSet()
         self.locks=weakref.WeakValueDictionary()
         self.workers=asyncio.Semaphore(3)
@@ -150,7 +151,7 @@ class WonderlandProfile(commands.Cog):
             title = engine.equipped_title(style, data)
             if title:
                 data["_title_art"] = await self.role_emoji_art(title[2])
-            if engine.FRAMES.get(style.get("frame")) not in data["_owned"]:
+            if not engine.frame_allowed(style.get("frame"), data):
                 style.pop("frame",None)
             name=m.name if style.get("username") else m.display_name
             joined=m.joined_at.strftime("%b %Y") if m.joined_at else "Unknown"
@@ -181,6 +182,32 @@ class WonderlandProfile(commands.Cog):
                 await stored.achievements.set(owned)
             return owned
 
+    async def remind(self, interaction, data):
+        status = data.get("_completion")
+        if not status or all(status[:2]):
+            return
+        member = interaction.user
+        field = self.config.member(member).reminded_at
+        lock = self.locks.setdefault((member.guild.id, member.id), asyncio.Lock())
+        async with lock:
+            now = int(time.time())
+            if now - await field() < 72 * 3600:
+                return
+            await field.set(now)
+        await interaction.followup.send(views.setup_hint(data), ephemeral=True,
+                                        allowed_mentions=discord.AllowedMentions.none())
+
+    async def update_completion(self, member, style, data):
+        settings = await self.config.guild(member.guild).all()
+        rules = settings.get("profile_roles", {})
+        data["_roles_channel"] = settings.get("roles_channel")
+        if rules:
+            current = member.guild.get_member(member.id)
+            roles = [r.id for r in current.roles] if current else []
+            data["_completion"] = engine.completion(rules, roles, style, data["_owned"]) if current else None
+        else:
+            data.pop("_completion", None)
+
     async def details(self, m, state, *, archive=False):
         data = await providers.snapshot(self.bot, m)
         legacy = state.get("earned", [])
@@ -191,6 +218,10 @@ class WonderlandProfile(commands.Cog):
             owned = engine.earned(data, set(saved) | set(legacy))
         data["_owned"] = owned
         data["Badges"] = len(owned)
+        await self.update_completion(m, state.get("style", {}), data)
+        birthday = await providers.birthday(self.bot, m)
+        if birthday:
+            data["Birthday"] = birthday
         return data
 
     async def profile_payload(self, member, viewer):
@@ -244,15 +275,16 @@ class WonderlandProfile(commands.Cog):
     @wprofile.command(name="settings")
     @commands.admin_or_permissions(manage_guild=True)
     async def settings(self,ctx):
-        """Manage custom images and text in this server."""
+        """Manage custom images, text and profile roles in this server."""
         state = await self.config.guild(ctx.guild).all()
         controls = {key: state[key] for key in ("uploads", "custom_text")}
-        await ctx.send("Wonderland Profile settings", view=views.Admin(self, ctx.author.id, controls))
+        await ctx.send("Wonderland Profile settings", view=views.Admin(self, ctx.author.id, controls, state.get("roles_channel")))
 
     async def member_title_data(self, member, state, roles):
         saved = await self.config.member(member).achievements()
         data = {"_roles": roles}
         data["_owned"] = engine.earned(data, set(saved) | set(state.get("earned", [])))
+        await self.update_completion(member, state.get("style", {}), data)
         return data
 
     async def get_member_title(self, member):
