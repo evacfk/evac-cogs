@@ -115,3 +115,26 @@ def test_cake_stays_in_header():
         return Image.open(BytesIO(renderer.draw(style, data, "Alice", "Mar 2021", None, None, [])))
     changed = ImageChops.difference(card({}), card({"Birthday": "Sep 29"})).getbbox()
     assert changed and changed[3] < 335 and changed[2] < 810
+
+
+@pytest.mark.parametrize("layout,mid", [("Minimal", 120), ("Classic", 130), ("Gaming", 147),
+                                          ("Wonderland", 167), ("Collector", 195), ("Showcase", 250)])
+def test_birthday_uses_free_line_and_preserves_bio_and_join_date(layout, mid):
+    from io import BytesIO
+    from PIL import Image, ImageChops
+    from . import renderer
+
+    for extra in ({}, {"bio": "Movie night regular"}, {"title": "Rabbit"}):
+        def card(data):
+            raw = renderer.draw({"layout": layout, **extra}, data, "Alice", "Sep 2015", None, None, [])
+            return Image.open(BytesIO(raw))
+
+        left, top, right, bottom = ImageChops.difference(card({}), card({"Birthday": "Nov 24"})).getbbox()
+        if extra and mid < 167:
+            assert bottom < mid + 60
+        elif extra:
+            assert mid + 100 < top < bottom <= 2 * mid - 12
+            assert 275 < left < 300 and right < 460
+        else:
+            assert top > mid + 60 and bottom < 2 * mid
+            assert 275 < left < 300 and right < 460

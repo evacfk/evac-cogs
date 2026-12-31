@@ -102,7 +102,7 @@ def draw(style,data,display,joined,avatar,custom,pins,featured=None, *, preview=
     right=s.get("right",False)
     base.paste(art,(0,0),ImageOps.mirror(shade) if right else shade)
     d=ImageDraw.Draw(base)
-    def txt(x,y,value,size,width,color=None,face=None,anchor="mm"):
+    def txt(x,y,value,size,width,color=None,face=None,anchor="mm", *, measure=False):
         value=str(value).replace("\n"," ")[:90]
         size=int(size*s.get("scale",100)/100)
         face=face or s.get("statsfont","Bold")
@@ -114,6 +114,8 @@ def draw(style,data,display,joined,avatar,custom,pins,featured=None, *, preview=
                 while value and d.textlength(value+"...",font=f)>width:
                     value=value[:-1]
                 value+="..."
+        if measure:
+            return d.textbbox((x,y), value, font=f, anchor=anchor, stroke_width=s.get("outline",1))
         d.text((x,y),value,font=f,fill=color or s["stats"],anchor=anchor,
                stroke_width=s.get("outline",1),stroke_fill="#080d1c")
         return round(d.textlength(value, font=f))
@@ -144,14 +146,29 @@ def draw(style,data,display,joined,avatar,custom,pins,featured=None, *, preview=
         txt(start,mid-79,"W O N D E R L A N D",22,460,accent,"Bold","lm")
     txt(start,mid-23,display,62,w-size-160,s["name"],s.get("font","Royal"),"lm")
     birthday = data.get("Birthday")
-    subtitle_width = min(655, w-size-190) - 180 if birthday else 655
-    used = txt(start, mid+37, s.get("title") or "Member since "+joined, 32, subtitle_width,
-               s["titlecolor"], s.get("titlefont", "Bold"), "lm")
+    detail = s.get("bio") or ("Joined "+joined if s.get("title") else "")
+    subtitle = s.get("title") or "Member since "+joined
+    title_font = s.get("titlefont", "Bold")
+    inline = False
     if birthday:
-        cake = badge_art("Birthday", "🎂").resize((34, 34), Image.Resampling.LANCZOS)
-        base.paste(cake, (start+used+26, mid+18), cake)
-        txt(start+used+69, mid+37, birthday, 28, 110, s["labels"], "Bold", "lm")
-    txt(start,mid+81,s.get("bio") or ("Joined "+joined if s.get("title") else ""),25,670,s["labels"],"Book","lm")
+        # Measure the last occupied line and leave a gap above the header divider.
+        if detail:
+            last = txt(start, mid+81, detail, 25, 670, face="Book", anchor="lm", measure=True)
+        else:
+            last = txt(start, mid+37, subtitle, 32, 655, face=title_font, anchor="lm", measure=True)
+        _, top, _, bottom = txt(0, 0, birthday, 26, 110, face="Bold", anchor="lm", measure=True)
+        birthday_y = max(mid + (125 if detail else 81), last[3] + 8 - min(top, -16))
+        inline = birthday_y + max(bottom, 13) > hero - 12
+
+    subtitle_width = min(655, w-size-190) - 180 if inline else 655
+    used = txt(start, mid+37, subtitle, 32, subtitle_width, s["titlecolor"], title_font, "lm")
+    if detail:
+        txt(start, mid+81, detail, 25, 670, s["labels"], "Book", "lm")
+    if birthday:
+        cake = badge_art("Birthday", "🎂").resize((29, 29), Image.Resampling.LANCZOS)
+        x, y = (start+used+26, mid+37) if inline else (start, birthday_y)
+        base.paste(cake, (x, y-16), cake)
+        txt(x+39, y, birthday, 26, 110, s["titlecolor"], "Bold", "lm")
     d.line((0,hero,w,hero),accent,3)
     stats = []
     if "Level" in data:
