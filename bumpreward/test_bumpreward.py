@@ -588,7 +588,7 @@ async def test_settings_opens_the_panel_for_admins_and_prints_for_mods(env, monk
     ctx = make_ctx(env)
     ctx.author = SimpleNamespace(guild_permissions=SimpleNamespace(administrator=False, manage_guild=True))
     await env.cog.br_settings(ctx)
-    assert opened == [("Bump rewards", ["enabled", "channel", "role", "mode", "reward", "streak", "reminders", "lead", "payments"])]
+    assert opened == [("Bump rewards", ["enabled", "channel", "role", "mode", "reward", "discordme", "streak", "reminders", "lead", "payments"])]
     ctx = make_ctx(env)
     ctx.author = SimpleNamespace(guild_permissions=SimpleNamespace(administrator=False, manage_guild=False))
     await env.cog.br_settings(ctx)
@@ -618,3 +618,54 @@ async def test_early_pro_bump_earns_nothing_and_keeps_the_streak(env, v2):
     assert g["last_bumper"] == 42 and g["run_count"] == 1
     assert g["daily"]["counts"] == {"42": 1}
     assert len(g["recent_bumps"]) == 2   # still counted toward the Pro timer
+
+
+async def test_current_disboard_wording_pays_a_normal_bump(env):
+    text = "@member bumped this server.\nNo accelerated bump was used, a normal bump was already possible."
+    await env.cog._handle(make_msg(env.guild, mid=1, text=text))
+    assert env.bank.deposits == [(42, 100)]
+
+
+ALICE = 555
+
+
+def alice_card(env, mid, uid=43, author=ALICE, bot=True, created=None):
+    m = make_msg(env.guild, mid=mid, text=None, author=author)
+    m.author.bot = bot
+    m.embeds = [discord.Embed(title="\u2705 Discord.me bumped", description=f"Bumped by <@{uid}>")]
+    m.created_at = created or datetime(2026, 12, 30, 23, 57, tzinfo=timezone.utc)
+    return m
+
+
+async def test_discordme_button_pays_once_per_window(env):
+    await env.conf.discordme_bot_id.set(ALICE)
+    await env.conf.discordme_min.set(300)
+    await env.conf.discordme_max.set(300)
+    await env.cog._handle(alice_card(env, 1))
+    await env.cog._handle(alice_card(env, 1))
+    await env.cog._handle(alice_card(env, 2, uid=42))   # same 6h window
+    assert env.bank.deposits == [(43, 300)]
+    await env.cog._handle(alice_card(env, 3, uid=42, created=datetime(2026, 12, 31, 5, 57, tzinfo=timezone.utc)))
+    assert env.bank.deposits == [(43, 300), (42, 300)]
+    assert (await env.conf.all())["last_bumper"] == 0    # Disboard streak untouched
+
+
+async def test_discordme_ignores_other_bots_and_people(env):
+    await env.conf.discordme_bot_id.set(ALICE)
+    await env.cog._handle(alice_card(env, 1, author=556))
+    await env.cog._handle(alice_card(env, 2, bot=False))
+    assert env.bank.deposits == []
+
+
+async def test_discordme_setup_moves_the_range_once(env):
+    bot_member = SimpleNamespace(id=ALICE, bot=True, mention="<@555>")
+    sent = []
+
+    async def send(*a, **k):
+        sent.append(a)
+
+    ctx = SimpleNamespace(guild=env.guild, send=send)
+    for _ in range(2):
+        await env.cog.br_discordme(ctx, bot_member)
+    g = await env.conf.all()
+    assert (g["discordme_min"], g["discordme_max"], g["min_reward"], g["max_reward"]) == (100, 100, 50, 50)

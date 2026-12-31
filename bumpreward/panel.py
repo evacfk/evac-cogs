@@ -41,6 +41,11 @@ async def _reward_get(cog, guild):
     return {"min": await conf.min_reward(), "max": await conf.max_reward()}
 
 
+async def _discordme_get(cog, guild):
+    conf = cog.config.guild(guild)
+    return {"min": await conf.discordme_min(), "max": await conf.discordme_max()}
+
+
 async def _streak_get(cog, guild):
     conf = cog.config.guild(guild)
     return {"pct": await conf.streak_bonus_pct(), "steps": await conf.streak_max()}
@@ -68,6 +73,11 @@ def build_specs():
              fields=(Field("min", "Minimum reward", value=lambda v: str(v["min"]), max_length=9),
                      Field("max", "Maximum reward", value=lambda v: str(v["max"]), max_length=9)),
              help="Before the in-a-row bonus."),
+        Spec("discordme", "Discord.me reward", "Rewards", "modal", get=_discordme_get, apply=_apply("_apply_discordme_reward"),
+             fmt=lambda v, g: f"{v['min']:,} to {v['max']:,}" if v else "?", button="Edit…",
+             fields=(Field("min", "Minimum reward", value=lambda v: str(v["min"]), max_length=9),
+                     Field("max", "Maximum reward", value=lambda v: str(v["max"]), max_length=9)),
+             help="Switch on with .bumpreward discordme @bot."),
         Spec("streak", "Streak bonus", "Rewards", "modal", get=_streak_get, apply=_apply("_apply_streak"),
              fmt=lambda v, g: f"+{v['pct']}% per bump in a row, up to {v['steps']} steps (max +{v['pct'] * v['steps']}%)" if v else "?",
              button="Edit…",

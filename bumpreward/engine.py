@@ -18,7 +18,11 @@ PRO_WINDOW_SECONDS = 24 * 3600
 MAX_LATENCY_COMP_SECONDS = 5.0      # Disboard replies after a short "thinking..." delay; never compensate more than this
 MAX_LEAD_SECONDS = 120
 
-_SUCCESS_RE = re.compile(r"bump\s+done", re.I)
+# Old wording "Bump done!"; DISBOARD now says "@member bumped this server."
+_SUCCESS_RE = re.compile(r"bump\s+done|bumped\s+this\s+server", re.I)
+_DISCORDME_RE = re.compile(r"discord\.me\s+bumped", re.I)
+_BUMPED_BY_RE = re.compile(r"bumped\s+by\W*<@!?(\d+)>", re.I)
+DISCORDME_WINDOW_SECONDS = 6 * 3600   # Discord.me windows start 00/06/12/18 UTC
 # DISBOARD Pro adds "Bumped early with DISBOARD Pro!" to accelerated bumps; those earn nothing.
 _EARLY_RE = re.compile(r"bumped\s+early", re.I)
 _COOLDOWN_RE = re.compile(r"wait\s+another\s+(\d+)\s+(minute|minutes|hour|hours)", re.I)
@@ -33,6 +37,19 @@ def is_early_bump_text(text: str) -> bool:
     """True if Disboard's reply says this was a Pro accelerated (early) bump."""
     # Markdown (bold/italics) is stripped so it can't split the phrase.
     return bool(text and _EARLY_RE.search(re.sub(r"[*_~`]", "", text)))
+
+
+def parse_discordme_bumper(text: str) -> int | None:
+    """Member ID from the "Discord.me bumped / Bumped by @member" card, else None."""
+    if not text or not _DISCORDME_RE.search(text):
+        return None
+    m = _BUMPED_BY_RE.search(text)
+    return int(m.group(1)) if m else None
+
+
+def discordme_window(created_ts: float) -> int:
+    """Window a card belongs to. The button is posted a few minutes before the window opens."""
+    return int((created_ts + 1800) // DISCORDME_WINDOW_SECONDS)
 
 
 def parse_cooldown_seconds(text: str) -> int | None:

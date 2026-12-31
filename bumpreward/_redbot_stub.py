@@ -93,7 +93,7 @@ except ImportError:
 
     commands = types.SimpleNamespace(
         Cog=_Cog, Context=object, group=_group, guild_only=_identity,
-        mod_or_permissions=_identity,
+        mod_or_permissions=_identity, admin_or_permissions=_identity,
     )
     errors = types.SimpleNamespace(BalanceTooHigh=BalanceTooHigh)
     core = types.ModuleType("redbot.core")

@@ -131,7 +131,7 @@ async def open_it(cog):
 def test_specs_fit_discord_limits():
     specs = panel_mod.build_specs()
     keys = [s.key for s in specs]
-    assert len(keys) == len(set(keys)) == 9
+    assert len(keys) == len(set(keys)) == 10
     assert all(len(s.fields) <= 5 for s in specs)
     assert {s.tab for s in specs} == {"Basics", "Rewards", "Reminders"}
 

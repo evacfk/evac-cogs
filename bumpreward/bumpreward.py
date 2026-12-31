@@ -16,13 +16,17 @@ from .settings_panel import PanelError, open_panel
 
 log = logging.getLogger("red.evac-cogs.bumpreward")
 
-COG_VERSION = "1.3.0"  # bumped on every deploy so `.bumpreward version` can confirm the new build is live
+COG_VERSION = "1.4.0"  # bumped on every deploy so `.bumpreward version` can confirm the new build is live
 
 DEFAULT_ROLE_ID = 461511961494945812  # Bumper role pinged on reminders
 SEEN_LIMIT = 100
 
 DEFAULT_GUILD = {
     "processed_bumps": [],
+    "discordme_bot_id": 0,         # bot that posts the "Discord.me bumped" card; 0 = off
+    "discordme_min": 0,
+    "discordme_max": 0,
+    "discordme_paid": [],          # recent windows already paid (one payout per window)
     "enabled": False,
     "channel_id": None,            # bump channel; everything is ignored outside it
     "role_id": DEFAULT_ROLE_ID,
@@ -260,7 +264,7 @@ class BumpReward(commands.Cog):
             return  # on_message_edit covers cached messages
         data = payload.data or {}
         author = data.get("author") or {}
-        if int(author.get("id", 0) or 0) != engine.DISBOARD_ID:
+        if int(author.get("id", 0) or 0) != engine.DISBOARD_ID and not author.get("bot"):
             return
         channel = self.bot.get_channel(payload.channel_id)
         if channel is None:
@@ -272,7 +276,10 @@ class BumpReward(commands.Cog):
         await self._handle(message)
 
     async def _handle(self, message: discord.Message):
-        if message.guild is None or message.author.id != engine.DISBOARD_ID:
+        if message.guild is None:
+            return
+        if message.author.id != engine.DISBOARD_ID:
+            await self._handle_discordme(message)
             return
         text = self._message_text(message)
         success = engine.is_success_text(text)
@@ -335,40 +342,9 @@ class BumpReward(commands.Cog):
         base = engine.roll_reward(g["min_reward"], g["max_reward"])
         amount = engine.final_reward(base, pct)
 
-        mconf = self.config.member(member)
-        total = await mconf.total_bumps() + 1
-        await mconf.total_bumps.set(total)
-
-        daily = await conf.daily()
-        counts = dict(daily.get("counts", {}))
-        counts[str(member.id)] = counts.get(str(member.id), 0) + 1
-        await conf.daily.set({"date": today, "counts": counts})
-        await conf.weekly.set(engine.add_bump(await conf.weekly(), engine.week_key(now), member.id))
-        await conf.monthly.set(engine.add_bump(await conf.monthly(), engine.month_key(now), member.id))
-        dispatch = getattr(getattr(self, "bot", None), "dispatch", None)
-        if dispatch is not None:
-            dispatch("wonderland_badge_progress", guild.id, member.id, {"Bumps": total})
-
+        total = await self._count_bump(guild, member, now)
         currency = await bank.get_currency_name(guild)
-        failure = None
-        cases = await conf.payment_cases()
-        key = str(message.id)
-        cases[key] = dict(uid=member.id, amount=amount, ts=int(now), step="bump credit unconfirmed")
-        await conf.payment_cases.set(cases)
-        try:
-            await bank.deposit_credits(member, amount)
-        except errors.BalanceTooHigh:
-            cases[key]["step"] = "balance cap · unpaid"
-            await conf.payment_cases.set(cases)
-            failure = "Couldn't pay out — their balance is at the maximum."
-            log.warning("bumpreward: %s is at the max balance, reward skipped", member.id)
-        except Exception:
-            failure = "Couldn't pay out — something went wrong (it's been logged)."
-            log.exception("bumpreward: deposit failed for %s", member.id)
-
-        else:
-            cases.pop(key)
-            await conf.payment_cases.set(cases)
+        failure = await self._pay(guild, member, amount, str(message.id), now)
 
         lines = [f"🎉 {member.mention} bumped the server!"]
         lines.append(failure or f"**+{amount:,} {currency}**")
@@ -383,6 +359,80 @@ class BumpReward(commands.Cog):
             lines.append(f"⚡ {len(recent)}/{engine.PRO_FAST_BUMP_LIMIT} bumps in the last 24h")
         embed = discord.Embed(description="\n".join(lines), color=discord.Color.green())
         await self._send(guild, g["channel_id"], embed=embed, allowed_mentions=discord.AllowedMentions.none())
+
+    async def _count_bump(self, guild: discord.Guild, member, now: float) -> int:
+        """Add one bump to the all-time, daily, weekly and monthly counts. Returns the all-time total."""
+        conf = self.config.guild(guild)
+        today = engine.day_key(now)
+        mconf = self.config.member(member)
+        total = await mconf.total_bumps() + 1
+        await mconf.total_bumps.set(total)
+
+        daily = await conf.daily()
+        counts = dict(daily.get("counts", {}))
+        counts[str(member.id)] = counts.get(str(member.id), 0) + 1
+        await conf.daily.set({"date": today, "counts": counts})
+        await conf.weekly.set(engine.add_bump(await conf.weekly(), engine.week_key(now), member.id))
+        await conf.monthly.set(engine.add_bump(await conf.monthly(), engine.month_key(now), member.id))
+        dispatch = getattr(getattr(self, "bot", None), "dispatch", None)
+        if dispatch is not None:
+            dispatch("wonderland_badge_progress", guild.id, member.id, {"Bumps": total})
+        return total
+
+    async def _pay(self, guild: discord.Guild, member, amount: int, key: str, now: float) -> str | None:
+        """Deposit with a payment-review record. Returns the failure text, or None on success."""
+        conf = self.config.guild(guild)
+        cases = await conf.payment_cases()
+        cases[key] = dict(uid=member.id, amount=amount, ts=int(now), step="bump credit unconfirmed")
+        await conf.payment_cases.set(cases)
+        try:
+            await bank.deposit_credits(member, amount)
+        except errors.BalanceTooHigh:
+            cases[key]["step"] = "balance cap · unpaid"
+            await conf.payment_cases.set(cases)
+            log.warning("bumpreward: %s is at the max balance, reward skipped", member.id)
+            return "Couldn't pay out — their balance is at the maximum."
+        except Exception:
+            log.exception("bumpreward: deposit failed for %s", member.id)
+            return "Couldn't pay out — something went wrong (it's been logged)."
+        cases.pop(key)
+        await conf.payment_cases.set(cases)
+        return None
+
+    async def _handle_discordme(self, message: discord.Message):
+        """Pay whoever pressed the Discord.me "Bumped" button (trusted: the card names them)."""
+        if not getattr(message.author, "bot", False):
+            return
+        uid = engine.parse_discordme_bumper(self._message_text(message))
+        if uid is None:
+            return
+        guild = message.guild
+        async with self._locks[guild.id]:
+            conf = self.config.guild(guild)
+            g = await conf.all()
+            if (not g["enabled"] or message.channel.id != g["channel_id"]
+                    or not g["discordme_bot_id"] or message.author.id != g["discordme_bot_id"]):
+                return
+            member = guild.get_member(uid)
+            if member is None:
+                log.warning("bumpreward: unknown Discord.me bumper %s on message %s", uid, message.id)
+                return
+            now = time.time()
+            created = getattr(message, "created_at", None)
+            window = engine.discordme_window(created.timestamp() if created else now)
+            if message.id in g["processed_bumps"] or window in g["discordme_paid"]:
+                return
+            await conf.processed_bumps.set((g["processed_bumps"] + [message.id])[-512:])
+            await conf.discordme_paid.set((g["discordme_paid"] + [window])[-16:])
+            await self._roll_day(guild, engine.day_key(now))
+            amount = engine.roll_reward(g["discordme_min"], g["discordme_max"])
+            total = await self._count_bump(guild, member, now)
+            currency = await bank.get_currency_name(guild)
+            failure = await self._pay(guild, member, amount, str(message.id), now)
+            lines = [f"🌿 {member.mention} bumped Discord.me!", failure or f"**+{amount:,} {currency}**",
+                     f"Bump #{total:,}"]
+            embed = discord.Embed(description="\n".join(lines), color=discord.Color.green())
+            await self._send(guild, g["channel_id"], embed=embed, allowed_mentions=discord.AllowedMentions.none())
 
     # ------------------------------------------------------------------ commands
 
@@ -457,6 +507,30 @@ class BumpReward(commands.Cog):
         embed.add_field(name="Mode", value=self._mode_text(g["mode"]))
         await ctx.send(embed=embed)
 
+    @bumpreward.command(name="discordme")
+    @commands.admin_or_permissions(manage_guild=True)
+    async def br_discordme(self, ctx: commands.Context, bot_user: discord.Member):
+        """Pay for Discord.me bumps. Name the bot that posts the "Discord.me bumped" card.
+
+        First time only: Discord.me gets the current Disboard reward and Disboard's is halved.
+        """
+        if not bot_user.bot:
+            return await ctx.send("Mention the bot that posts the Discord.me card, not a person.")
+        async with self._locks[ctx.guild.id]:
+            conf = self.config.guild(ctx.guild)
+            if not await conf.discordme_max():
+                lo, hi = await conf.min_reward(), await conf.max_reward()
+                await conf.discordme_min.set(lo)
+                await conf.discordme_max.set(hi)
+                await conf.min_reward.set(lo // 2)
+                await conf.max_reward.set(hi // 2)
+            await conf.discordme_bot_id.set(bot_user.id)
+            g = await conf.all()
+        await ctx.send(f"Discord.me rewards on, read from {bot_user.mention}.\n"
+                       f"Discord.me: **{g['discordme_min']:,}–{g['discordme_max']:,}** (max 4 payouts a day)\n"
+                       f"Disboard: **{g['min_reward']:,}–{g['max_reward']:,}** before streak bonus",
+                       allowed_mentions=discord.AllowedMentions.none())
+
     @bumpreward.command(name="version")
     async def br_version(self, ctx: commands.Context):
         """Show the running build (deploy probe)."""
@@ -493,6 +567,18 @@ class BumpReward(commands.Cog):
         await conf.min_reward.set(lo)
         await conf.max_reward.set(hi)
         return f"Base reward is now {lo:,}–{hi:,}."
+
+    async def _apply_discordme_reward(self, guild, member, values) -> str:
+        try:
+            lo, hi = sorted((int(float(values["min"])), int(float(values["max"]))))
+        except (KeyError, TypeError, ValueError):
+            raise PanelError("Both boxes need a whole number.")
+        if lo < 0:
+            raise PanelError("Rewards can't be negative.")
+        conf = self.config.guild(guild)
+        await conf.discordme_min.set(lo)
+        await conf.discordme_max.set(hi)
+        return f"Discord.me reward is now {lo:,}–{hi:,}."
 
     async def _apply_streak(self, guild, member, values) -> str:
         try:
