@@ -194,9 +194,10 @@ class Predictions:
                 for uid in bets}
         if victor is None:
             for purchase in ed["ledger"]:
-                row = rows.setdefault(purchase["sponsor"], dict(amount=0, status="pending", label="refunded"))
-                row["amount"] += purchase["price"]
-                row["includes_sponsorship"] = True
+                for payer, coins in engine.payers(purchase).items():
+                    row = rows.setdefault(payer, dict(amount=0, status="pending", label="refunded"))
+                    row["amount"] += coins
+                    row["includes_sponsorship"] = True
         for uid in predictions.get("receipt_opt_out", []):
             if uid in rows:
                 rows[uid]["suppress_receipt"] = True

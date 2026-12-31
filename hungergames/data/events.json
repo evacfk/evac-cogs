@@ -5260,19 +5260,24 @@
   ],
   "arena_intro": {
    "fire": [
-    "🔥 WILDFIRE! The Gamemakers set the eastern woods ablaze and the fire is spreading fast."
+    "🔥 WILDFIRE! The Gamemakers set the eastern woods ablaze and the fire is spreading fast.",
+    "🔥 FIREBALLS! The Gamemakers light up the treeline, and every path out is smoking."
    ],
    "mutt": [
-    "🐺 MUTTS! Packs of Capitol-bred beasts pour out of the treeline, howling."
+    "🐺 MUTTS! Packs of Capitol-bred beasts pour out of the treeline, howling.",
+    "🐺 SOMETHING IS HOWLING. Then something answers it, much closer."
    ],
    "flood": [
-    "🌊 FLOOD! The dam upstream gives way and the valley starts to fill."
+    "🌊 FLOOD! The dam upstream gives way and the valley starts to fill.",
+    "🌊 A wall of water tears through the valley and takes the low ground with it."
    ],
    "night": [
-    "🌫️ POISON FOG! A shimmering mist rolls in. Anyone who breathes it sees things that aren't there."
+    "🌫️ POISON FOG! A shimmering mist rolls in. Anyone who breathes it sees things that aren't there.",
+    "🌫️ The fog comes back thicker than before, and it seems to know where everyone is hiding."
    ],
    "poison": [
-    "🐝 TRACKER JACKERS! Somebody's disturbed every nest in the arena at once."
+    "🐝 TRACKER JACKERS! Somebody's disturbed every nest in the arena at once.",
+    "🐝 The buzzing starts in one tree. Then in all of them."
    ],
    "rule_change": [
     "📢 RULE CHANGE! 'Two tributes from the same alliance may now win together!' ...the Gamemakers giggle and revoke it an hour later.",
@@ -5379,6 +5384,19 @@
   "filler": [
    "{tribute} keeps their head down and survives another few hours.",
    "{tribute} wanders the arena quietly. Nothing happens. Suspiciously nothing."
+  ],
+  "ally_save": [
+   "{tribute_a} has {tribute_b} cornered until {tribute_c} comes crashing through the brush. Allies! Everyone scatters.",
+   "{tribute_a} raises the finishing blow on {tribute_b}, but {tribute_c} drags their ally clear just in time.",
+   "{tribute_c} throws a rock, a boot and several insults. {tribute_a} is distracted long enough for {tribute_b} to escape."
+  ],
+  "ally_share": [
+   "{tribute_a} digs out their own {item} and presses it into {tribute_b}'s hands. That's what allies are for.",
+   "{tribute_b} is fading fast until {tribute_a} shares the {item} they'd been saving."
+  ],
+  "forage_haul": [
+   "{tribute} spends the day foraging and comes back with something useful: {item}.",
+   "{tribute} turns over the right log and finds {item}. Don't ask how it got there."
   ]
  }
 }

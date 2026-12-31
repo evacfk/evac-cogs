@@ -5,8 +5,8 @@ import time
 
 import discord
 
-from . import engine, prediction_pool
-from .constants import BANNER_BASE, BROADCASTS, CHALLENGE_LABEL, CHALLENGES, ITEMS, MAX_TRIBUTES, PHASE_LABEL, STRATEGIES
+from . import crowd, engine, pools, prediction_pool
+from .constants import BANNER_BASE, CHALLENGE_LABEL, CHALLENGES, GROUP, ITEMS, MAX_TRIBUTES, PHASE_LABEL, STRATEGIES, TOPUP_TARGET, TWISTS
 
 GOLD = 0xD4A017
 RED = 0xB22222
@@ -35,7 +35,7 @@ def roster_lines(ed: dict, *, scores: bool = False, mentions: bool = True) -> li
         if t["origin"] == "volunteer":
             bits.append("🙋 volunteer")
         elif t.get("tag"):
-            bits.append("🎲 *Drafted — volunteer to take their place*")
+            bits.append("🎲 drafted, not confirmed")
         else:
             bits.append("🎲 drafted")
         if not t["alive"] and uid not in hidden:
@@ -56,9 +56,8 @@ def reaping_embed(ed: dict, *, closed: bool = False, now: float | None = None) -
         desc = "The Reaping is closed and the roster is locked. See you in training!\n\n"
     else:
         desc = (
-            "The Reaping is open! Press **I Volunteer** to take a seat. When every seat is full you can send "
-            "**one** swap request to a drafted tribute instead.\n\n"
-            f"🎲 Second Reaping (top-up draw): {'✅ done' if second <= now else ts(second)}\n"
+            "The Reaping is open! Press **I Volunteer** to take a seat.\n\n"
+            f"🎲 Second Reaping (Hana drafts only if fewer than {TOPUP_TARGET} have joined): {'✅ done' if second <= now else ts(second)}\n"
             f"🔒 Roster locks: {ts(lock)}\n"
         )
     desc += f"🏋️ Training: {ts(engine.step_ts(sched, 'training'), 'F')}\n"
@@ -80,10 +79,11 @@ def signup_embed(reaping_ts: float) -> "discord.Embed":
         "🙋 Sun: the Reaping (volunteer or get drafted)\n"
         "🏋️ Mon: training challenges\n"
         "💰 Tue: scores and sponsorship open\n"
-        "📺 Tue-Fri from 7 PM PT: live arena broadcasts (about 30 minutes each)\n"
+        "📺 Up to Fri, 7 PM PT: 2 to 4 live arena nights, depending on how many join\n"
+        "🗳️ Between shows: vote on what the arena does next (fallen tributes count double)\n"
         "👑 Sat, 7 PM PT: the Finale and the Crowning\n\n"
         "🔔 **Hunger Games pings** gets you a ping for the Reaping, the broadcasts and the Crowning. Press it again to turn them off.\n"
-        "🚫 Hana drafts a few active members each week. Press **Never draft me** to opt out of the draft (you can still "
+        f"🚫 Hana invites a few active members each week, and drafts some only if fewer than {TOPUP_TARGET} join. Press **Never draft me** to opt out of both (you can still "
         "volunteer). Press it again to opt back in."
     )
     e = _embed("🎯 The Hunger Games", desc)
@@ -168,16 +168,17 @@ def header_embed(item: dict) -> "discord.Embed":
 
 
 def scene_line(item: dict) -> str:
-    credit = f" *(🪂 from <@{item['credit']}>)*" if item.get("credit") else ""
+    who = item.get("credit")
+    credit = f" *(🪂 from {'a group of sponsors' if who == GROUP else f'<@{who}>'})*" if who else ""
     return f"{LINE_ICON.get(item.get('kind'), '▫️')} {item['text']}{credit}"
 
 
-def progress_text(bn: int) -> str:
-    """"Broadcast 2 of 4 ▰▰▱▱▱" for the footer of a scene card; the Finale is the fifth segment."""
+def progress_text(bn: int, of: int = 4) -> str:
+    """"Broadcast 2 of 4 ▰▰▱▱▱" for the footer of a scene card; the Finale is the last segment."""
     if not bn:
         return ""
-    bar = "▰" * bn + "▱" * (5 - bn)
-    return f"The Finale  {bar}" if bn > 4 else f"Broadcast {bn} of 4  {bar}"
+    bar = "▰" * bn + "▱" * (of + 1 - bn)
+    return f"The Finale  {bar}" if bn > of else f"Broadcast {bn} of {of}  {bar}"
 
 
 def scene_embed(head: dict, lines: list, next_ts: float | None = None, flavor: str = "") -> "discord.Embed":
@@ -191,7 +192,7 @@ def scene_embed(head: dict, lines: list, next_ts: float | None = None, flavor: s
     if head.get("scene") in SCENE_COLOR:
         e.set_image(url=f"{BANNER_BASE}/{head['scene']}.png")
     if head.get("bn"):
-        e.set_footer(text=progress_text(head["bn"]))
+        e.set_footer(text=progress_text(head["bn"], head.get("of", 4)))
     if next_ts is not None:
         e.description = (e.description or "") + f"\n\n⏳ *{flavor or 'The broadcast continues.'}* Next update {ts(next_ts)}"
     return e
@@ -246,13 +247,13 @@ def board_embed(ed: dict) -> "discord.Embed":
 
     lines = []
     if live:
-        label = "Finale" if number > BROADCASTS else f"Broadcast {number}"
+        label = "Finale" if number > engine.nights(ed) else f"Broadcast {number}"
         lines.append(f"🔴 **{label} live** · Results after the cannons")
     elif upcoming := _next_show(ed):
         lines.append(upcoming)
     if engine.shop_open(ed):
         lines.append("🪂 Sponsorship **open** · Tap **Sponsor** to send a parachute.")
-    elif live and number <= BROADCASTS:
+    elif live and number <= engine.nights(ed):
         lines.append("🪂 Sponsorship **paused** until the broadcast ends.")
     else:
         lines.append("🪂 Sponsorship **closed**.")
@@ -262,6 +263,18 @@ def board_embed(ed: dict) -> "discord.Embed":
     if completed:
         lost = sum((roster[u].get("death") or {}).get("broadcast") == completed for u in fallen)
         lines.append(f"Night {completed} · {lost} fallen · **{len(alive)} of {len(roster)} standing**")
+    if crowd.is_open(ed):
+        points = crowd.tally(ed)
+        lines.append("🗳️ **What happens next?** " + " · ".join(
+            f"{TWISTS[k][1]} {TWISTS[k][0]} **{n}**" for k, n in points.items()))
+        lines.append("Tap **Vote on the next twist**. Fallen tributes count double.")
+    if not live:
+        for uid, pool in ed.get("pools", {}).items():
+            n = len(pool["chips"])
+            lines.append(f"🪙 Group {ITEMS[pool['item']][1]} {ITEMS[pool['item']][0]} for **{roster[uid]['name']}**: "
+                         f"{pools.raised(pool):,} from {n} backer{'s' if n != 1 else ''}")
+        for group in ed["alliances"]:
+            lines.append("🤝 Allies: " + " & ".join(roster[u]["name"] for u in group))
     e = _embed(f"🏟️ The Arena — {engine.edition_title(ed)}", "\n".join(lines), GOLD)
     rows = [f"🟢 **{roster[u]['name']}** · 🗡️{kills[u]} · 🪂{roster[u]['parachutes']} · score {roster[u]['score']}"
             for u in alive]
@@ -272,6 +285,17 @@ def board_embed(ed: dict) -> "discord.Embed":
     return e
 
 
+def pool_text(ed: dict, tribute: str, price: int) -> str:
+    pool = ed["pools"][tribute]
+    name, emoji = ITEMS[pool["item"]][:2]
+    got, n = pools.raised(pool), len(pool["chips"])
+    filled = min(10, got * 10 // max(1, price))
+    return (f"🪂 **Group parachute for {ed['roster'][tribute]['name']}**: {emoji} {name}\n"
+            f"{'▰' * filled}{'▱' * (10 - filled)} **{got:,}** of {price:,} · {n} backer{'s' if n != 1 else ''}\n"
+            f"Tap **Chip in** to help. Nobody can pay more than a third, the price rises each day, and everyone is "
+            "refunded if it doesn't fill.")
+
+
 def recap_embed(ed: dict, r: dict, currency: str, *, test: bool = False) -> "discord.Embed":
     """The Games in numbers, posted after the Crowning."""
     roster = ed["roster"]
@@ -279,7 +303,7 @@ def recap_embed(ed: dict, r: dict, currency: str, *, test: bool = False) -> "dis
     rows = [f"💥 **{r['cannons']}** cannons across **{r['tributes']}** tributes", f"🗡️ **{r['kills']}** kills"]
     if r["deadliest"]:
         night, n = r["deadliest"]
-        rows.append(f"☠️ Deadliest: {'the Finale' if night > 4 else f'night {night}'} ({n} fell)")
+        rows.append(f"☠️ Deadliest: {'the Finale' if night > r['nights'] else f'night {night}'} ({n} fell)")
     e.add_field(name="The arena", value="\n".join(rows), inline=False)
     if r["underdog"] in roster:
         u = roster[r["underdog"]]
@@ -304,6 +328,14 @@ def recap_embed(ed: dict, r: dict, currency: str, *, test: bool = False) -> "dis
     return e
 
 
+AWARD_LABEL = {
+    "most_kills": "🗡️ Most Kills", "darling": "💝 Capitol's Darling", "top_patron": "💰 Top Patron",
+    "fan_favorite": "👏 Fan Favorite", "top_class": "🎓 Top of the Class", "money_pit": "🪂 Money Pit",
+    "spread": "🤝 Spread the Love", "loudest_fan": "📣 Loudest Fan", "runner_up": "🥈 Runner-Up",
+    "pacifist": "🕊️ Pacifist", "underdog": "🐺 Underdog",
+}
+
+
 def crowning_embed(ed: dict, guild, prize: int, currency: str, awards: dict, wins: int | None = None,
                    image: str = "") -> "discord.Embed":
     uid = ed["victor"]
@@ -320,25 +352,25 @@ def crowning_embed(ed: dict, guild, prize: int, currency: str, awards: dict, win
     e.add_field(name="Prize", value=f"{prize:,} {currency}" if prize else "—", inline=True)
     if wins:
         e.add_field(name="Total wins", value=f"{wins:,}", inline=True)
-    e.add_field(name="Sponsors", value=", ".join(f"<@{s}>" for s in sponsors) or "Nobody. A self-made Victor.", inline=False)
-    names = {   # key: (label, what goes in the brackets for the award's number)
-        "most_kills": ("🗡️ Most Kills", lambda n: f"{n:,} kills"),
-        "darling": ("💝 Capitol's Darling", lambda n: f"{n:,} parachutes"),
-        "top_patron": ("💰 Top Patron", lambda n: f"{n:,} {currency}"),
-        "fan_favorite": ("👏 Fan Favorite", lambda n: f"{n:,} cheers"),
-        "top_class": ("🎓 Top of the Class", lambda n: f"training score {n}"),
-        "money_pit": ("🪂 Money Pit", lambda n: f"{n:,} parachutes, still fell"),
-        "spread": ("🤝 Spread the Love", lambda n: f"backed {n} tributes"),
-        "loudest_fan": ("📣 Loudest Fan", lambda n: f"cheered {n} tributes"),
-        "runner_up": ("🥈 Runner-Up", lambda n: f"fell in {'the Finale' if n > 4 else f'night {n}'}"),
-        "pacifist": ("🕊️ Pacifist", lambda n: "won without a kill"),
+    e.add_field(name="Sponsors", value=", ".join(f"<@{s}>" for s in sponsors[:40]) or "Nobody. A self-made Victor.", inline=False)
+    notes = {   # what goes in the brackets for the award's number
+        "most_kills": lambda n: f"{n:,} kills",
+        "darling": lambda n: f"{n:,} parachutes",
+        "top_patron": lambda n: f"{n:,} {currency}",
+        "fan_favorite": lambda n: f"{n:,} cheers",
+        "top_class": lambda n: f"training score {n}",
+        "money_pit": lambda n: f"{n:,} parachutes, still fell",
+        "spread": lambda n: f"backed {n} tributes",
+        "loudest_fan": lambda n: f"cheered {n} tributes",
+        "runner_up": lambda n: f"fell in {'the Finale' if n > engine.nights(ed) else f'night {n}'}",
+        "pacifist": lambda n: "won without a kill",
     }
     rows = []
-    for key, (label, say) in names.items():
+    for key, say in notes.items():
         if key in awards:
             who, n = awards[key]
             name = ed["roster"][who]["name"] if who in ed["roster"] else f"<@{who}>"
-            rows.append(f"{label}: {name} ({say(n)})")
+            rows.append(f"{AWARD_LABEL[key]}: {name} ({say(n)})")
     if rows:
         e.add_field(name="Awards", value="\n".join(rows)[:1024], inline=False)
     return e
@@ -375,15 +407,17 @@ def status_embed(ed: dict | None, hall: list, now: float, next_reaping: float | 
 
 def shop_embed(ed: dict, tribute: str | None, prices: dict, blocked: dict) -> "discord.Embed":
     e = _embed("🪂 Sponsor a tribute", "One parachute per tribute from you for the whole Games. "
-               "Each tribute can get 3 a day. Prices rise each day of the Games.")
+               "Each tribute can get 3 a day. Prices rise each day of the Games."
+               + ("\n🪙 Too expensive? Pick a tribute and a bigger item, then start a **group parachute**. Chipping in "
+                  "doesn't use up your own parachute." if engine.rules(ed) > 1 else ""))
     if tribute:
         t = ed["roster"][tribute]
         inv = t["inventory"]
         held = [ITEMS[i][1] + " " + ITEMS[i][0] for i in inv["gear"] + inv["consumables"]]
         e.add_field(name=f"{t['name']} · score {t['score']}", value="Holding: " + (", ".join(held) or "nothing"), inline=False)
     rows = []
-    for key, (name, emoji, _base, kind, effect) in ITEMS.items():
-        line = f"{emoji} **{name}** — {prices[key]:,} · {effect}"
+    for key, (name, emoji, _base, _kind, _effect) in ITEMS.items():
+        line = f"{emoji} **{name}** — {prices[key]:,} · {engine.item_effect(ed, key)}"
         if key in blocked:
             line = f"~~{emoji} {name}~~ — {blocked[key]}"
         rows.append(line)
@@ -391,9 +425,9 @@ def shop_embed(ed: dict, tribute: str | None, prices: dict, blocked: dict) -> "d
     return e
 
 
-def plan_text(t: dict) -> str:
-    label, emoji, effect = STRATEGIES[t["strategy"]]
-    return f"Your plan: {emoji} **{label}** ({effect})."
+def plan_text(t: dict, ed: dict | None = None) -> str:
+    label, emoji, _effect = STRATEGIES[t["strategy"]]
+    return f"Your plan: {emoji} **{label}** ({engine.plan_effect(ed, t['strategy'])})."
 
 
 def stats_embed(name: str, m: dict) -> "discord.Embed":
@@ -402,6 +436,9 @@ def stats_embed(name: str, m: dict) -> "discord.Embed":
         f"Games played: {m['editions']}\nVictories: {m['wins']}\nKills: {m['kills']}\nFallen: {m['deaths']}\n"
         f"Best Training Score: {m['best_score'] or '—'}"), inline=True)
     e.add_field(name="As a sponsor", value=f"Parachutes sent: {m['items_sent']}\nCoins spent: {m['coins_spent']:,}", inline=True)
+    if awards := m.get("awards"):
+        e.add_field(name=f"Awards ({sum(awards.values())})", value="\n".join(
+            f"{label} x{awards[key]}" for key, label in AWARD_LABEL.items() if awards.get(key)) or "—", inline=False)
     e.set_footer(text="Draft opt-out: on" if m["opt_out"] else "Draft opt-out: off")
     return e
 
@@ -424,7 +461,8 @@ def leaderboard_embed(rows: list) -> "discord.Embed":
 def report_text(r: dict, currency: str, *, live: bool = False) -> str:
     title = "Test run" if r["test"] else f"Edition {r['edition']}"
     lines = [f"**{title}** · {r['tributes']} tributes · {r['volunteers']} direct volunteers · "
-             f"{r['swaps']}/{r['swap_requests']} swaps accepted · {r['withdrawals']} withdrawals"]
+             + (f"{r['joined']}/{r['invited']} invited joined · {r['nights']} arena nights · " if "invited" in r else
+                f"{r['swaps']}/{r['swap_requests']} swaps accepted · ") + f"{r['withdrawals']} withdrawals"]
     ch = ", ".join(f"{k} {v}" for k, v in r["challenges_done"].items())
     if "training" not in r:
         lines.extend([f"Legacy interactions: {r['unique_members']} members · {r['cheer_voters']} cheer voters",
@@ -446,6 +484,8 @@ def report_text(r: dict, currency: str, *, live: bool = False) -> str:
             f"{r['multi_sponsors']} sent 2+ · largest share {top}",
             f"{r['items']} parachutes · Delivery reviews: {r['delivery_reviews']}",
         ])
+        if r.get("invited") is not None:
+            lines.append(f"Crowd voters: {r['crowd_voters']} · group parachutes: {r['group_parachutes']}")
         if r.get("partial_history"):
             lines.append("Updated mid-edition. Some earlier plans and alliances may be missing.")
     money = f"{r['spent']:,} {currency} spent"

@@ -1,8 +1,9 @@
 """The Hunger Games: a weekly, numbered event run by Hana.
 
-Sunday: the Reaping (4 drawn, 8 volunteer seats, swap requests, a 9 PM top-up draw). Monday: training
-challenges in public threads plus a crowd-judged interview. Tuesday noon: Training Scores and the
-sponsorship shop. Tuesday-Friday 7 PM: live arena broadcasts. Saturday 7 PM: the Finale and the Crowning.
+Sunday: the Reaping (4 members invited by name, 10 volunteer seats, a 9 PM backup draft up to 6). Monday:
+training challenges in public threads plus a crowd-judged interview. Tuesday noon: Training Scores and the
+sponsorship shop. Up to Friday, 7 PM: 2 to 4 live arena broadcasts depending on the roster, with a crowd vote on
+the next twist in between. Saturday 7 PM: the Finale and the Crowning.
 
 Everything lives in one Config dict per guild (`current`), advanced by a single loop, so a restart picks up
 where it left off: a broadcast resumes at the next unposted line. A training challenge that was mid-run
@@ -21,15 +22,16 @@ from datetime import timedelta
 import discord
 from redbot.core import Config, bank, commands
 
-from . import content, embeds, engine, prediction_pool
+from . import content, crowd, embeds, engine, pools, prediction_pool
 from . import panel as panel_specs
 from . import views as ui
 from .constants import (
     BROADCAST_SECONDS, CANNON_BEAT, CANNON_BUDGET, CHALLENGES, COG_VERSION, CONFIG_IDENTIFIER, DEFAULT_GUILD,
-    DEFAULT_MEMBER, DRAW_AT_REAPING, FEAST_SECONDS, FINALE_SECONDS, ITEMS, MAX_TRIBUTES, MIN_MESSAGES_7D, MIN_TRIBUTES,
+    DEFAULT_MEMBER, DRAFT_FLOOR, FEAST_SECONDS, FINALE_SECONDS, INVITES_AT_REAPING, ITEMS, MAX_TRIBUTES, MIN_MESSAGES_7D, MIN_TRIBUTES,
     NEXT_FLAVOR, POST_GAP, REPORTS_KEPT, SCENE_GAP, STAFF_ROLE_IDS, STRATEGIES, TEST_POST_GAP, TICK_SECONDS,
-    TEST_TRAINING_REMINDER_LEAD, TOPUP_TARGET, TRAINING_REMINDER_LEAD,
+    TEST_TRAINING_REMINDER_LEAD, TOPUP_TARGET, TRAINING_REMINDER_LEAD, TWISTS,
 )
+from .group import CrowdPlay
 from .predictions import Predictions
 from .settings_panel import PanelError, open_panel
 
@@ -45,7 +47,7 @@ TEST_NAMES = ("Glimmer-bot", "Cato-tron", "Foxface 3000", "Thresh.exe", "Rue-mba
               "Peeta Bread", "Finnick-y", "Johanna Byte", "Beetee Beep")
 
 
-class HungerGames(Predictions, commands.Cog):
+class HungerGames(CrowdPlay, Predictions, commands.Cog):
     """The Hunger Games: a weekly Reaping, training challenges, live arena broadcasts and sponsorship."""
 
     def __init__(self, bot):
@@ -86,10 +88,14 @@ class HungerGames(Predictions, commands.Cog):
                 ed = await conf.current()
                 if predictions := ed.get("predictions"):
                     predictions["free"].pop(uid, None)
-                    if uid in predictions["bets"] or any(row["sponsor"] == uid for row in ed["ledger"]):
+                    if uid in predictions["bets"] or any(uid in engine.payers(row) for row in ed["ledger"]):
                         opted_out = predictions.setdefault("receipt_opt_out", [])
                         if uid not in opted_out:
                             opted_out.append(uid)
+                    await conf.current.set(ed)
+                if uid in ed.get("voters", []):
+                    ed["voters"].remove(uid)
+                    (ed.get("vote") or {"votes": {}})["votes"].pop(uid, None)
                     await conf.current.set(ed)
                 async with conf.prediction_payments() as payments:
                     for rows in payments.values():
@@ -283,21 +289,9 @@ class HungerGames(Predictions, commands.Cog):
     # the draft
     # =================================================================================================
 
-    async def _draft(self, guild, s: dict, ed: dict, k: int, now: float) -> list:
-        """Draw k tributes (fakes in a test run). Adds them to the roster and returns their ids."""
-        if k <= 0:
-            return []
-        if ed.get("test"):
-            out = []
-            for name in TEST_NAMES:
-                uid = "fake" + name.split()[0].lower().replace("-", "").replace(".", "")
-                if uid in ed["roster"] or uid in ed["withdrawn"]:
-                    continue
-                ed["roster"][uid] = engine.new_tribute(name, "drafted", fake=True)
-                out.append(uid)
-                if len(out) >= k:
-                    break
-            return out
+    async def _draw(self, guild, s: dict, ed: dict, k: int, now: float) -> list:
+        """k eligible member ids, weighted by activity. Someone who didn't take up this week's invitation is only
+        drawn when nobody else is left."""
         counts = await self._messages_7d(guild, now)
         if counts is None:
             log.warning("hungergames: ServerPulse not available, drafting with equal odds")
@@ -313,7 +307,26 @@ class HungerGames(Predictions, commands.Cog):
             })
         pool = engine.draft_pool(people, ed["roster"], min_messages=MIN_MESSAGES_7D,
                                  last_tributes=s["last_tributes"], withdrawn=ed["withdrawn"])
-        drawn = engine.weighted_draw(pool, k, self.rng)
+        invited = set(ed.get("invited", []))
+        drawn = engine.weighted_draw({u: n for u, n in pool.items() if u not in invited}, k, self.rng)
+        return drawn + engine.weighted_draw({u: n for u, n in pool.items() if u in invited}, k - len(drawn), self.rng)
+
+    async def _draft(self, guild, s: dict, ed: dict, k: int, now: float) -> list:
+        """Draw k tributes (fakes in a test run). Adds them to the roster and returns their ids."""
+        if k <= 0:
+            return []
+        if ed.get("test"):
+            out = []
+            for name in TEST_NAMES:
+                uid = "fake" + name.split()[0].lower().replace("-", "").replace(".", "")
+                if uid in ed["roster"] or uid in ed["withdrawn"]:
+                    continue
+                ed["roster"][uid] = engine.new_tribute(name, "drafted", fake=True)
+                out.append(uid)
+                if len(out) >= k:
+                    break
+            return out
+        drawn = await self._draw(guild, s, ed, k, now)
         for uid in drawn:
             member = guild.get_member(int(uid))
             ed["roster"][uid] = engine.new_tribute(member.display_name if member else uid, "drafted")
@@ -343,6 +356,8 @@ class HungerGames(Predictions, commands.Cog):
             ed = (s["current"] or None)
             if s["prediction_payments"]:
                 await self._pay_predictions(guild, ed["edition"] if ed else None, s["prediction_payments"])
+            if s["chip_refunds"]:
+                await self._pay_chip_refunds(guild, ed["edition"] if ed else None)
             if s["enabled"]:
                 sunday, sched = engine.next_reaping(now)
                 due = now >= sched[0][1] and s["last_sunday"] != sunday.isoformat()
@@ -360,6 +375,7 @@ class HungerGames(Predictions, commands.Cog):
                 return
             await self._recover_purchase(guild, ed)
             await self._recover_wager(guild, ed)
+            await self._recover_chip(guild, ed)
             if ed.get("prediction_cancel_requested"):
                 await self._cancel_prediction_edition(guild, s, ed)
                 return
@@ -409,6 +425,10 @@ class HungerGames(Predictions, commands.Cog):
             if b is not None:
                 ed["broadcast"] = None
             step = engine.due_step(ed, now)
+            # nobody is told about a fallen tribute's pool until the broadcast is over (we only get here then)
+            await self._return_pools(guild, s, ed, everything=step == "finale")
+            if crowd.open_vote(ed, self.rng):   # normally opened with the board; this covers a restart in between
+                await gconf.current.set(ed)
             if step is None and self._training_reminder_due(ed, now):
                 ed["training_reminded"] = True
                 await gconf.current.set(ed)   # mark it first: never double-ping after a crash
@@ -438,16 +458,18 @@ class HungerGames(Predictions, commands.Cog):
         ed = engine.new_edition(number, sched, test=test, channel_id=channel_id, rng=self.rng)
         if not test and number <= s["prediction_pilot_through"]:
             ed["predictions"] = {"free": {}, "bets": {}, "debits_under_review": []}
-        drawn = await self._draft(guild, s, ed, DRAW_AT_REAPING, now)
+        if not test:
+            ed["invited"] = await self._draw(guild, s, ed, INVITES_AT_REAPING, now)
         if admin is not None:
             ed["roster"][str(admin.id)] = engine.new_tribute(admin.display_name, "volunteer")
         ed["step"] = 1   # the Reaping itself
         channel = self._channel(guild, s, ed)
-        prefix, mentions = self._pings(s, ed, drawn)
-        names = ", ".join(self._mention(ed, u) for u in drawn) or "nobody (no one was eligible)"
-        text = (f"{prefix}🎯 **{engine.edition_title(ed)}** begins! The Reaping is open.\n"
-                f"Hana reaches into the bowl and draws: {names}.\n"
-                "May the odds be ever in your favor. 🙋 Volunteers, the seats are open!")
+        prefix, mentions = self._pings(s, ed, ed["invited"])
+        text = f"{prefix}🎯 **{engine.edition_title(ed)}** begins! The Reaping is open.\n"
+        if ed["invited"]:
+            names = ", ".join(f"<@{u}>" for u in ed["invited"])
+            text += f"Hana reaches into the bowl and calls out {names}. Will you volunteer? No seat is taken until you press the button.\n"
+        text += f"May the odds be ever in your favor. 🙋 {MAX_TRIBUTES} seats, first come, first served!"
         if not test:
             await self._unpin_last_crown(guild)
         msg = await self._send(channel, text, embed=embeds.reaping_embed(ed), view=ui.ReapingView(self),
@@ -465,23 +487,21 @@ class HungerGames(Predictions, commands.Cog):
         if drawn:
             prefix, mentions = self._pings(s, ed, drawn)
             await self._send(channel, f"{prefix}🎲 **Second Reaping!** Hana draws {', '.join(self._mention(ed, u) for u in drawn)}. "
-                             "Volunteers have until midnight to take a drafted tribute's place.",
+                             "Don't want to play? Press **Withdraw** on the Reaping post before midnight. "
+                             "Volunteers can still take an open seat until then.",
                              allowed_mentions=mentions)
         else:
-            await self._send(channel, "🎲 **Second Reaping:** no extra draw needed. Volunteers have until midnight to swap in.")
+            await self._send(channel, "🎲 **Second Reaping:** no draft needed. Open seats can be claimed until midnight.")
         await self._render_reaping(guild, s, ed)
 
     async def _step_lock(self, guild, s, ed, now):
         channel = self._channel(guild, s, ed)
-        for target, req in ed["swap_requests"].items():
-            await self._edit(channel, req.get("message_id"), content=f"⌛ The Reaping closed. {self._mention(ed, target)} keeps their seat.",
-                             view=None, allowed_mentions=NONE)
-        ed["swap_requests"] = {}
         await self._edit(channel, ed["messages"].get("reaping"), embed=embeds.reaping_embed(ed, closed=True), view=None)
         if len(ed["roster"]) < MIN_TRIBUTES:
             await self._send(channel, f"😶 Only {len(ed['roster'])} tributes this week, and the Games need {MIN_TRIBUTES}. "
                              "The Gamemakers cancel this one. See you next Sunday!")
             return "cancelled"
+        shows = engine.set_week(ed)
         if not ed.get("test"):
             await self.config.guild(guild).edition_number.set(ed["edition"])
             for uid, t in ed["roster"].items():
@@ -493,7 +513,9 @@ class HungerGames(Predictions, commands.Cog):
                 await getattr(mconf, key).set(await getattr(mconf, key)() + 1)
         await self._send(channel, embed=embeds.roster_embed(
             ed, f"🔒 The tributes of {engine.edition_title(ed)}",
-            f"Training opens {embeds.ts(engine.step_ts(ed['schedule'], 'training'), 'F')}."))
+            f"Training opens {embeds.ts(engine.step_ts(ed['schedule'], 'training'), 'F')}.\n"
+            f"📺 {shows} arena nights this week, starting {embeds.ts(engine.step_ts(ed['schedule'], 'broadcast'), 'F')}, "
+            f"then the Finale {embeds.ts(engine.step_ts(ed['schedule'], 'finale'), 'F')}."))
 
     async def _step_training(self, guild, s, ed, now):
         channel = self._channel(guild, s, ed)
@@ -547,7 +569,7 @@ class HungerGames(Predictions, commands.Cog):
                              allowed_mentions=discord.AllowedMentions(users=[discord.Object(id=int(uid))]))
 
     async def _step_training_close(self, guild, s, ed, now):
-        engine.score_challenges(ed["roster"])
+        engine.score_challenges(ed["roster"], DRAFT_FLOOR if engine.rules(ed) > 1 else 0)
         charisma = engine.charisma_scores(ed["cheers"], list(ed["roster"]))
         for uid, t in ed["roster"].items():
             t["stats"]["charisma"] = charisma[uid]
@@ -607,15 +629,21 @@ class HungerGames(Predictions, commands.Cog):
         gone = [u for u, t in ed["roster"].items()
                 if t["alive"] and not t.get("fake") and guild.get_member(int(u)) is None]
         number = ed["broadcasts_done"] + 1
+        final = number > engine.nights(ed)
+        twist, votes = crowd.resolve(ed, self.rng) if engine.rules(ed) > 1 else (None, 0)
         queue = engine.run_broadcast(ed, self.pool, self.rng, gone=gone)
-        target = (FINALE_SECONDS if number > 4 else FEAST_SECONDS if number == ed["feast_broadcast"]
+        target = (FINALE_SECONDS if final else FEAST_SECONDS if number == ed["feast_broadcast"] or twist == "feast"
                   else BROADCAST_SECONDS)
         ed["broadcast"] = {"queue": queue, "pos": 0, "next_ts": now + 5, "gap": engine.line_gap(queue, target)}
         prefix, mentions = self._pings(s, ed, [])
-        if number > 4:
+        if final:
             text = f"{prefix}🏟️ **The Finale of {engine.edition_title(ed)} is starting now!** Only one walks out."
         else:
             text = f"{prefix}📺 **{engine.edition_title(ed)}, broadcast {number}** is starting now! Sponsorship pauses until it ends."
+        if twist:
+            label = f"{TWISTS[twist][1]} **{TWISTS[twist][0]}**"
+            text += (f"\n🗳️ The crowd has chosen: {label} ({votes} vote{'s' if votes != 1 else ''})." if votes else
+                     f"\n🗳️ Nobody voted, so the Gamemakers chose: {label}.")
         await self._send(self._channel(guild, s, ed), text, allowed_mentions=mentions)
 
     _step_finale = _step_broadcast
@@ -696,6 +724,7 @@ class HungerGames(Predictions, commands.Cog):
             b["card"] = None
             await self._post_fallen(guild, channel, ed, item)
             if item.get("night") is not None:   # the Finale goes straight on to the Crowning
+                crowd.open_vote(ed, self.rng)
                 await self._post_board(channel, ed)
         elif kind == "victor":
             b["card"] = None
@@ -752,9 +781,10 @@ class HungerGames(Predictions, commands.Cog):
 
     def _arena_view(self, ed, *, shop):
         predictions = "predictions" in ed
-        if not shop and not predictions:
+        vote = crowd.is_open(ed)
+        if not shop and not predictions and not vote:
             return None
-        view = ui.ArenaView(self, shop=shop, predictions=predictions)
+        view = ui.ArenaView(self, shop=shop, predictions=predictions, vote=vote)
         self._shops.add(view)  # stop message-specific callbacks on unload
         return view
 
@@ -762,12 +792,15 @@ class HungerGames(Predictions, commands.Cog):
     def _board_state(ed):
         board = ed["messages"].get("board")
         return (board or ed["messages"].get("scores"), ed["step"], engine.broadcasting(ed),
-                len(ed["ledger"]) if board else 0, prediction_pool.pot_total(ed))
+                len(ed["ledger"]) if board else 0, prediction_pool.pot_total(ed),
+                # votes, pools and allies on the board (plain copies, so the saved state never changes under us)
+                dict((ed.get("vote") or {}).get("votes", {})), {t: dict(p["chips"]) for t, p in ed.get("pools", {}).items()},
+                [list(g) for g in ed["alliances"]])
 
     async def _refresh_board(self, guild, s, ed, now):
         """Repaint on reload, phase changes and purchases, never on every story line."""
         state = self._board_state(ed)
-        mid, _, live, _, _ = state
+        mid, live = state[0], state[2]
         previous, retry = self._board_updates.get(guild.id, (None, 0))
         if not mid or (previous == state and (not retry or now < retry)):
             return
@@ -859,6 +892,16 @@ class HungerGames(Predictions, commands.Cog):
                     m = await self.config.member_from_ids(guild.id, int(tid)).all()
                     targets[tid] = dict(kills=m["kills"] + t["kills"], deaths=m["deaths"] + int(not t["alive"]),
                                         best_score=max(m["best_score"], t["score"]), wins=m["wins"] + int(tid == uid))
+            won: dict = {}
+            for key, (who, _n) in engine.awards(ed).items():
+                won.setdefault(str(who), []).append(key)
+            if underdog := engine.recap(ed)["underdog"]:
+                won.setdefault(underdog, []).append("underdog")
+            for who, keys in won.items():
+                if not who.isdigit():
+                    continue
+                had = await self.config.member_from_ids(guild.id, int(who)).awards()
+                targets.setdefault(who, {})["awards"] = {**had, **{k: had.get(k, 0) + 1 for k in keys}}
             state["targets"] = targets
             await conf.current.set(ed)
         for tid, fields in state["targets"].items():
@@ -874,9 +917,13 @@ class HungerGames(Predictions, commands.Cog):
         state["recorded"] = True
         await conf.current.set(ed)
         dispatch = getattr(getattr(self, "bot", None), "dispatch", None)
-        if dispatch is not None and uid in state["targets"]:
-            dispatch("wonderland_badge_progress", guild.id, int(uid),
-                     {"Arena wins": state["targets"][uid]["wins"]})
+        if dispatch is not None:
+            for tid, fields in state["targets"].items():
+                progress = {"Arena wins": fields["wins"]} if tid == uid else {}
+                if fields.get("awards"):
+                    progress["Arena awards"] = sum(fields["awards"].values())
+                if progress:
+                    dispatch("wonderland_badge_progress", guild.id, int(tid), progress)
 
     async def _crown(self, guild, s, ed):
         uid = ed["victor"]
@@ -982,6 +1029,13 @@ class HungerGames(Predictions, commands.Cog):
                 await ui.say(interaction, "Say hi in chat first, then come back to volunteer!")
                 return
             if uid in ed["roster"]:
+                t = ed["roster"][uid]
+                if t["origin"] == "drafted" and t.get("tag"):
+                    t["tag"] = False   # a drafted tribute saying "I'm in"
+                    await self.config.guild(guild).current.set(ed)
+                    await self._render_reaping(guild, s, ed)
+                    await ui.say(interaction, "✊ You're in! Training opens Monday morning in your own thread.")
+                    return
                 await ui.say(interaction, "You're already a tribute in these Games.")
                 return
             if len(ed["roster"]) < MAX_TRIBUTES:
@@ -994,106 +1048,8 @@ class HungerGames(Predictions, commands.Cog):
                 await self._send(self._channel(guild, s, ed), f"🙋 {member.mention} volunteers as tribute!")
                 await self._render_reaping(guild, s, ed)
                 return
-            if uid in ed["swap_used"]:
-                await ui.say(interaction, "Every seat is taken, and you've already used your one swap request this Games.")
-                return
-            targets = [u for u, t in ed["roster"].items() if t["origin"] == "drafted" and t.get("tag")]
-        if not targets:
-            await ui.say(interaction, "Every seat is taken by volunteers or drafted tributes who chose to keep their spot.")
-            return
-        options = [discord.SelectOption(label=ed["roster"][u]["name"][:100], value=u) for u in targets]
-
-        async def picked(inter, target):
-            await self._swap_request(inter, target)
-
-        await ui.say(interaction, "All 12 seats are full. Pick **one** drafted tribute to ask for their seat. "
-                     "You only get one request this Games, so choose wisely:",
-                     view=ui.PickView(member.id, options, picked, "Ask a drafted tribute"))
-
-    async def _swap_request(self, interaction, target: str):
-        guild, member = interaction.guild, interaction.user
-        uid = str(member.id)
-        await self._ack(interaction)
-        async with self._lock(guild.id):
-            s, ed = await self._reaping_ed(interaction)
-            if ed is None:
-                return
-            t = ed["roster"].get(target)
-            if uid in ed["roster"] or uid in ed["swap_used"]:
-                await ui.say(interaction, "You can't send a swap request now.")
-                return
-            if t is None or t["origin"] != "drafted" or not t.get("tag"):
-                await ui.say(interaction, "That tribute isn't open to swaps any more.")
-                return
-            ed["swap_used"].append(uid)
-            req = ed["swap_requests"].setdefault(target, {"volunteers": [], "message_id": None})
-            req["volunteers"].append(uid)
-            ed["counts"]["swap_requests"] += 1
-            channel = self._channel(guild, s, ed)
-            asks = ", ".join(f"<@{v}>" for v in req["volunteers"])
-            text = (f"🤝 {self._mention(ed, target)}, {asks} would take your seat in {engine.edition_title(ed)}. "
-                    "Accept one of them, or keep your spot. No answer means you stay in.")
-            if req["message_id"] is None:   # the drafted tribute is pinged once, on the first request only
-                users = [discord.Object(id=int(target))] if target.isdigit() else []
-                msg = await self._send(channel, text, view=ui.SwapView(self),
-                                       allowed_mentions=discord.AllowedMentions(users=users, roles=False, everyone=False))
-                req["message_id"] = msg.id if msg else None
-            else:
-                await self._edit(channel, req["message_id"], content=text, allowed_mentions=NONE)
-            await self.config.guild(guild).current.set(ed)
-        await self._done(interaction, content="✅ Swap request sent. If they accept, you're in.", view=None)
-
-    def _target_for_message(self, ed: dict, message_id: int):
-        for target, req in ed["swap_requests"].items():
-            if req.get("message_id") == message_id:
-                return target
-        return None
-
-    async def on_swap_accept(self, interaction):
-        guild = interaction.guild
-        async with self._lock(guild.id):
-            s, ed = await self._reaping_ed(interaction)
-            if ed is None:
-                return
-            target = self._target_for_message(ed, interaction.message.id)
-            if target != str(interaction.user.id):
-                await ui.say(interaction, "Only the drafted tribute can answer this.")
-                return
-            vols = [v for v in ed["swap_requests"][target]["volunteers"]
-                    if v not in ed["roster"] and guild.get_member(int(v)) is not None]
-        if not vols:
-            await ui.say(interaction, "None of those volunteers can take your seat any more.")
-            return
-        options = [discord.SelectOption(label=guild.get_member(int(v)).display_name[:100], value=v) for v in vols]
-
-        async def picked(inter, vol):
-            await self._do_swap(inter, target, vol)
-
-        await ui.say(interaction, "Who gets your seat?", view=ui.PickView(interaction.user.id, options, picked, "Pick a volunteer"))
-
-    async def _do_swap(self, interaction, target: str, vol: str):
-        guild = interaction.guild
-        await self._ack(interaction)
-        async with self._lock(guild.id):
-            s, ed = await self._reaping_ed(interaction)
-            if ed is None:
-                return
-            member = guild.get_member(int(vol))
-            if target not in ed["roster"] or vol in ed["roster"] or member is None:
-                await ui.say(interaction, "That swap can't happen any more.")
-                return
-            req = ed["swap_requests"].pop(target, {})
-            del ed["roster"][target]
-            ed["withdrawn"].append(target)
-            ed["roster"][vol] = engine.new_tribute(member.display_name, "volunteer")
-            ed["counts"]["swaps"] += 1
-            await self.config.guild(guild).current.set(ed)
-            channel = self._channel(guild, s, ed)
-            await self._edit(channel, req.get("message_id"), content=f"🤝 <@{target}> handed their seat to <@{vol}>.",
-                             view=None, allowed_mentions=NONE)
-            await self._send(channel, f"🙋 <@{vol}> takes <@{target}>'s place! *I volunteer as tribute!*")
-            await self._render_reaping(guild, s, ed)
-        await self._done(interaction, content="Done. Thanks for being a good sport!", view=None)
+        await ui.say(interaction, f"All {MAX_TRIBUTES} seats are taken. Seats open up if someone withdraws before midnight, "
+                     "and there's a new Reaping every Sunday.")
 
     async def on_withdraw(self, interaction):
         uid = str(interaction.user.id)
@@ -1111,8 +1067,8 @@ class HungerGames(Predictions, commands.Cog):
                 return
             await self._do_withdraw(inter, value == "never")
 
-        await ui.say(interaction, "Withdraw from these Games? Your seat goes to a volunteer who asked for it, "
-                     "or to a fresh draw.", view=ui.ConfirmView(interaction.user.id, [
+        await ui.say(interaction, "Withdraw from these Games? Your seat opens up for a volunteer, "
+                     "or for a fresh draw if the roster runs short.", view=ui.ConfirmView(interaction.user.id, [
                          ("Withdraw", "danger", "once"), ("Withdraw and never draft me", "danger", "never"),
                          ("Stay in", "secondary", "stay")], chosen))
 
@@ -1128,19 +1084,13 @@ class HungerGames(Predictions, commands.Cog):
             if uid not in ed["roster"] or ed["roster"][uid]["origin"] != "drafted":
                 await ui.say(interaction, "You're not a drafted tribute any more.")
                 return
-            seat = engine.seat_for_withdrawal(ed, uid)
-            req = ed["swap_requests"].pop(uid, {})
             del ed["roster"][uid]
             ed["withdrawn"].append(uid)
             ed["counts"]["withdrawals"] += 1
             channel = self._channel(guild, s, ed)
             note = f"🏳️ {member.mention} withdraws from {engine.edition_title(ed)}."
             mentions = NONE
-            if seat is not None and guild.get_member(int(seat)) is not None:
-                ed["roster"][seat] = engine.new_tribute(guild.get_member(int(seat)).display_name, "volunteer")
-                note += f" <@{seat}>, who asked for the seat, takes it! 🙋"
-                mentions = discord.AllowedMentions(users=[discord.Object(id=int(seat))])
-            elif engine.current_phase(ed) == "reaping":
+            if len(ed["roster"]) < TOPUP_TARGET:
                 drawn = await self._draft(guild, s, ed, 1, now)
                 if drawn:
                     note += f" Hana draws a replacement: {self._mention(ed, drawn[0])}."
@@ -1150,32 +1100,10 @@ class HungerGames(Predictions, commands.Cog):
             if never:
                 await self.config.member(member).opt_out.set(True)
             await self.config.guild(guild).current.set(ed)
-            await self._edit(channel, req.get("message_id"), content=f"🏳️ {member.mention} withdrew.", view=None,
-                             allowed_mentions=NONE)
             await self._send(channel, note, allowed_mentions=mentions)
             await self._render_reaping(guild, s, ed)
         extra = " You won't be drafted again until you press **Never draft me / Draft me again**." if never else ""
         await self._done(interaction, content="You've withdrawn." + extra, view=None)
-
-    async def on_keep(self, interaction):
-        guild = interaction.guild
-        uid = str(interaction.user.id)
-        async with self._lock(guild.id):
-            s, ed = await self._reaping_ed(interaction)
-            if ed is None:
-                return
-            t = ed["roster"].get(uid)
-            if t is None or t["origin"] != "drafted":
-                await ui.say(interaction, "That's only for drafted tributes.")
-                return
-            t["tag"] = False
-            req = ed["swap_requests"].pop(uid, {})
-            await self.config.guild(guild).current.set(ed)
-            channel = self._channel(guild, s, ed)
-            await self._edit(channel, req.get("message_id"), content=f"✊ <@{uid}> is keeping their spot.", view=None,
-                             allowed_mentions=NONE)
-            await self._render_reaping(guild, s, ed)
-        await ui.say(interaction, "✊ You're keeping your spot. The drafted tag is gone and nobody can ask for your seat now.")
 
     async def on_optout(self, interaction):
         mconf = self.config.member(interaction.user)
@@ -1344,7 +1272,7 @@ class HungerGames(Predictions, commands.Cog):
                 if err:
                     blocked[key] = err
                 else:
-                    items.append((key, f"{ITEMS[key][0]} — {prices[key]:,}", ITEMS[key][4]))
+                    items.append((key, f"{ITEMS[key][0]} — {prices[key]:,}", engine.item_effect(ed, key)))
         return prices, tributes, blocked, items
 
     async def render_shop(self, interaction, tribute, item):
@@ -1359,12 +1287,22 @@ class HungerGames(Predictions, commands.Cog):
             item = None
         embed = embeds.shop_embed(ed, tribute, prices, blocked)
         quote = (ed["edition"], prices.get(item))
-        view = ui.ShopView(self, interaction.user.id, tributes, items, tribute, item, quote)
+        view = ui.ShopView(self, interaction.user.id, tributes, items, tribute, item, quote,
+                           group=self._group_label(ed, tribute, item))
         self._shops.add(view)
         if tribute is None:   # opened from a Sponsor button: a fresh private shop
             await interaction.response.send_message(embed=embed, view=view, ephemeral=True)
         else:                 # a choice inside the shop: redraw it
             await interaction.response.edit_message(embed=embed, view=view)
+
+    @staticmethod
+    def _group_label(ed, tribute, item):
+        """The shop's group parachute button: None hides it, "" shows it greyed out until an item is picked."""
+        if engine.rules(ed) < 2:
+            return None
+        if pool := ed["pools"].get(tribute or ""):
+            return f"Chip in for the {ITEMS[pool['item']][0]}"
+        return "Start a group parachute" if tribute and pools.poolable(item) else ""
 
     async def _review(self, guild, ed, kind, uid, amount, **details):
         """A bank mutation and a Config write cannot commit atomically."""
@@ -1462,7 +1400,8 @@ class HungerGames(Predictions, commands.Cog):
             return
         t = ed["roster"][uid]
         if not t["alive"] and uid not in engine.pending_deaths(ed):
-            await ui.say(interaction, "You've fallen. Watch the rest from the stands. 🍿")
+            await ui.say(interaction, "You've fallen, but the arena still listens: your crowd votes count double. Look for "
+                         "**Vote on the next twist** on the arena board. 🍿")
             return
         arena = engine.Arena(ed, {"templates": [], "lines": {}}, self.rng)
         possible = len(arena.allies_of(uid)) + 1 < 3 and len(engine.alive_ids(ed)) > 2
@@ -1473,8 +1412,8 @@ class HungerGames(Predictions, commands.Cog):
                 return
             await self._set_strategy(inter, value)
 
-        await ui.say(interaction, embeds.plan_text(t) + " Choose your plan for the next broadcast:",
-                     view=ui.PickView(interaction.user.id, ui.strategy_options(t["strategy"], possible), picked, "Your plan"))
+        await ui.say(interaction, embeds.plan_text(t, ed) + " Choose your plan for the next broadcast:",
+                     view=ui.PickView(interaction.user.id, ui.strategy_options(t["strategy"], possible, ed), picked, "Your plan"))
 
     async def _set_strategy(self, interaction, value: str):
         guild = interaction.guild
@@ -1488,7 +1427,7 @@ class HungerGames(Predictions, commands.Cog):
             self._decision(ed, uid)
             await self.config.guild(guild).current.set(ed)
             t = ed["roster"][uid]
-        await interaction.response.edit_message(content=embeds.plan_text(t) + " Saved.", view=None)
+        await interaction.response.edit_message(content=embeds.plan_text(t, ed) + " Saved.", view=None)
 
     async def _pick_ally(self, interaction):
         guild = interaction.guild
@@ -1522,7 +1461,9 @@ class HungerGames(Predictions, commands.Cog):
                 return
             msg = await self._send(self._channel(guild, s, ed),
                                    f"🤝 <@{other}>, **{ed['roster'][uid]['name']}** wants to form an alliance with you. "
-                                   "Allies spend time together and won't attack each other until the final four.",
+                                   "Allies won't attack each other until the final four"
+                                   + (", can pull you out of a losing fight and share their supplies." if engine.rules(ed) > 1
+                                      else ". They also spend time together."),
                                    view=ui.AllyView(self),
                                    allowed_mentions=discord.AllowedMentions(users=[discord.Object(id=int(other))]))
             if msg is not None:
@@ -1716,19 +1657,22 @@ class HungerGames(Predictions, commands.Cog):
             if ed.get("victor") and not ed.get("test"):
                 raise PanelError("The finale is settling. Cancellation is no longer available.")
             await self._recover_purchase(guild, ed)
+            await self._recover_chip(guild, ed)
+            refunded = await self._return_pools(guild, s, ed, everything=True, quiet=True)
             if "predictions" in ed:
                 ed["prediction_cancel_requested"] = True
                 await self.config.guild(guild).current.set(ed)
                 await self._cancel_prediction_edition(guild, s, ed)
                 return f"Cancelled {engine.edition_title(ed)}. Full wager and sponsorship refunds are queued."
-            refunded = 0
-            if not ed.get("test"):
-                for row in ed["ledger"]:
-                    sponsor = guild.get_member(int(row["sponsor"]))
+            if ed.get("test"):
+                refunded = 0
+            else:
+                for uid, amount in ((u, n) for row in ed["ledger"] for u, n in engine.payers(row).items()):
+                    sponsor = guild.get_member(int(uid))
                     if sponsor is not None:
                         try:
-                            await bank.deposit_credits(sponsor, row["price"])
-                            refunded += row["price"]
+                            await bank.deposit_credits(sponsor, amount)
+                            refunded += amount
                         except Exception:
                             log.exception("hungergames: refund failed")
             await self.config.guild(guild).current.set({})
@@ -1784,7 +1728,7 @@ class HungerGames(Predictions, commands.Cog):
             ed = await self._start_edition(guild, s, engine.test_schedule(self._now()), self._now(), test=True, admin=member)
             await self.config.guild(guild).current.set(ed)
         return ("Test run started in the test channel with you as a tribute: Reaping now, training in about 80 seconds "
-                "(5 minutes to play), then the shop and 4 broadcasts about 2 minutes apart (the shop is open between them) "
+                "(5 minutes to play), then the shop and 2 broadcasts about 2 minutes apart (the shop and the crowd vote are open between them) "
                 "and the Finale, about 16 minutes in all. No coins move and nobody is pinged.")
 
     async def _act_report(self, guild, member, _value) -> str:
@@ -1812,8 +1756,8 @@ class HungerGames(Predictions, commands.Cog):
         for r in reversed(reports[-3:]):
             parts.append(embeds.report_text(r, currency))
         if current or reports:
-            parts.append("Participants count once across voluntary entries, swap requests, kept seats, "
-                         "training results, interviews, plans, alliances, cheers and sponsorships. "
+            parts.append("Participants count once across voluntary entries, training results, "
+                         "interviews, plans, alliances, cheers, crowd votes and sponsorships. "
                          "Returning compares consecutive real editions. Full training requires four finished "
                          "challenges and an interview.")
         pulse = "ServerPulse counts available" if self.bot.get_cog("ServerPulse") else "ServerPulse NOT loaded: drafts use equal odds"

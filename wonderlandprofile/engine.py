@@ -112,6 +112,7 @@ for metric, targets, names in [
     ("Pet best",[3,14,30],"Helping Paw|Loyal Companion|Guardian"),
     ("Duel wins",[1,10,100],"Challenger|Duelist|Arena Champion"),
     ("Arena wins",[1,3,10],"Last One Standing|Victor|Immortal"),
+    ("Arena awards",[1,5,20],"Crowd Pleaser|Showstopper|Capitol Icon"),
     ("Predictions",[5,50,200],"Reader|Crowd Reader|Oracle"),
     ("Bumps",[5,50,100],"Messenger|Herald|Town Crier"),
     ("Minigame wins",[1,50,200],"Quick Draw|Reflex|Lightning"),
@@ -277,6 +278,7 @@ REQUIREMENTS = {
     "Pet best": "Reach a {n}-day WonderPet care streak.",
     "Duel wins": "Win {n} {unit}.",
     "Arena wins": "Win {n} Hunger Games {unit}.",
+    "Arena awards": "Earn {n} Hunger Games {unit} at a Crowning, as a tribute, sponsor or fan.",
     "Predictions": "Predict {n} Verdict {unit} correctly.",
     "Bumps": "Bump the server {n} {unit}.",
     "Minigame wins": "Win {n} chat {unit}.",
@@ -292,7 +294,7 @@ REQUIREMENTS = {
 UNITS = {
     "Pieces": "piece", "Puzzle wins": "puzzle", "Trades": "trade",
     "Unique cards": "card", "Sets": "set", "Prismatic": "card", "Quest sets": "set",
-    "Duel wins": "duel", "Arena wins": "edition", "Predictions": "result", "Bumps": "time",
+    "Duel wins": "duel", "Arena wins": "edition", "Arena awards": "award", "Predictions": "result", "Bumps": "time",
     "Minigame wins": "minigame", "Stars": "star", "Messages": "message", "Voice hours": "hour",
     "Days here": "day", "Badges": "badge",
 }
@@ -362,7 +364,7 @@ TITLE_ICONS = {
     "Pieces": "🧩", "Puzzle wins": "🧩", "Trades": "🧩", RETIRED_PUZZLE_GUESS_METRIC: "🔎",
     "Unique cards": "🃏", "Sets": "🃏", "Prismatic": "💎", "Duel wins": "⚔️",
     "Quest sets": "📜", "Quest best": "📜", "Pet best": "🐾", "Stars": "⭐",
-    "Arena wins": "🏆", "Predictions": "🔮", "Minigame wins": "🎮", "Bumps": "📣",
+    "Arena wins": "🏆", "Arena awards": "🏅", "Predictions": "🔮", "Minigame wins": "🎮", "Bumps": "📣",
     "Messages": "💬", "Voice hours": "🎙️", "Prestige": "👑", "Days here": "⌛", "Badges": "🏅",
 }
 

@@ -369,13 +369,6 @@ def test_draw_never_repeats():
     assert len(out) == len(set(out)) == 4
 
 
-def test_withdrawal_seat_goes_to_first_pending_requester():
-    ed, _ = make_edition(4, 1, items=False)
-    ed["swap_requests"]["0"] = {"volunteers": ["50", "51"], "message_id": 1}
-    assert engine.seat_for_withdrawal(ed, "0") == "50"
-    assert engine.seat_for_withdrawal(ed, "1") is None
-
-
 def test_ordinals():
     assert [engine.ordinal(n) for n in (1, 2, 3, 4, 11, 12, 13, 21, 22, 101, 111)] == [
         "1st", "2nd", "3rd", "4th", "11th", "12th", "13th", "21st", "22nd", "101st", "111th"]

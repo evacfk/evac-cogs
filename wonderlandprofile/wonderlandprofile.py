@@ -14,7 +14,7 @@ from . import engine, media, providers, renderer, views
 from .profile_route import ProfileRoute
 
 log=logging.getLogger("red.wonderlandprofile")
-COG_VERSION="1.9.2"
+COG_VERSION="1.10.0"
 
 
 class WonderlandProfile(commands.Cog):

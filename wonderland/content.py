@@ -134,7 +134,8 @@ PAGES = (
     Page("community", "🎉", "Community & Events", "What's happening in the server.", (
         Entry(".event list", "upcoming and live events in your local time", requires=("event list",)),
         Entry(".event mytz", "set the timezone used when you type event times", requires=("event mytz",)),
-        Entry(".hg", "The Hunger Games: volunteer, sponsor a tribute, your stats and the Hall of Victors",
+        Entry(".hg", "The Hunger Games: volunteer, sponsor a tribute or chip in for a group parachute, vote on the next arena "
+              "twist, and see your stats, awards and the Hall of Victors",
               requires=("hg",)),
         Entry(".hg wager", "open your private wager panel in #bot-commands during the predictions pilot. "
               "Minimum 10,000 Wondercoins, 10% burn on settled pools. Free picks are on the Training Scores post.",
@@ -216,7 +217,7 @@ MAP = (
                 public_link=False, unlock="pick the role in role-select"),
         Channel("verified-chat", "✅", "for verified members", public_link=False, unlock="verify first"),
         Channel("bump-us", "🚀", "bump the server and earn rewards"),
-        Channel("hunger-games", "🏹", "the weekly Hunger Games: volunteer, train, sponsor, watch"),
+        Channel("hunger-games", "🏹", "the weekly Hunger Games: volunteer, train, sponsor, vote, watch"),
         Channel("chat-topics", "🧵", "specific conversation topics"),
     )),
     Section("other", (

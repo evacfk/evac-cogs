@@ -1,7 +1,8 @@
 """Config defaults and lookup tables for hungergames. No discord/redbot imports here."""
 from zoneinfo import ZoneInfo
 
-COG_VERSION = "1.9.1"
+COG_VERSION = "2.0.0"
+RULES = 2                     # new editions; one saved before 2.0 (no "rules" key) finishes on its old rules
 CONFIG_IDENTIFIER = 0x48474D31
 HOME_TZ = ZoneInfo("America/Los_Angeles")
 
@@ -53,7 +54,7 @@ TEST_SCHEDULE = (
     ("reaping", 0), ("second_reaping", 45), ("lock", 75), ("training", 80), ("training_close", 380),
     ("scores", 390), ("broadcast", 480), ("broadcast", 600), ("broadcast", 720), ("broadcast", 840), ("finale", 960),
 )
-BROADCASTS = 4
+BROADCASTS = 4                # arena nights in a full week; a small roster plays fewer (engine.set_week)
 
 # seconds before training closes that unfinished tributes are pinged in their own thread
 TRAINING_REMINDER_LEAD = 3 * 60 * 60
@@ -73,9 +74,11 @@ PHASE_LABEL = {
 }
 
 # --- roster ---------------------------------------------------------------------------------------------
-DRAW_AT_REAPING = 4
-TOPUP_TARGET = 8
-MAX_TRIBUTES = 12
+INVITES_AT_REAPING = 4        # called out by name on Sunday morning; they only get a seat if they volunteer
+TOPUP_TARGET = 6              # the 9 PM backup draft only fills the roster up to this
+MAX_TRIBUTES = 10
+NIGHTS_BY_ROSTER = ((7, 2), (9, 3))   # up to 7 tributes: 2 nights, up to 9: 3, more: BROADCASTS
+DRAFT_FLOOR = 25              # the least a drafted tribute scores in each challenge, even if they never train
 MIN_TRIBUTES = 4
 MIN_MESSAGES_7D = 20
 TICKET_CAP = 200              # tickets = sqrt(min(messages, cap))
@@ -126,6 +129,28 @@ HUNT_BONUS = 10
 HIDE_BONUS = 10
 UNUSED_ITEM_FINALE_BONUS = 10
 
+# What changed with rules 2. Fights add stat * stat_weight + bonuses + a roll of 0 to POWER_RANDOM.
+TUNING = {
+    1: {"stat_weight": 1.0, "weapon": 30, "armor": 25, "kit": 0, "armor_hazard": 10, "kit_hazard": 20,
+        "forage_find": 0.0, "forage_hazard": 1.5, "forage_combat": 1.0, "ally_save": 0.0},
+    2: {"stat_weight": 0.5, "weapon": 15, "armor": 12, "kit": 4, "armor_hazard": 10, "kit_hazard": 25,
+        "forage_find": 0.5, "forage_hazard": 1.2, "forage_combat": 0.7, "ally_save": 0.3},
+}
+
+# --- the crowd vote -------------------------------------------------------------------------------------
+TWISTS = {
+    "fire": ("Wildfire", "🔥"), "mutt": ("Mutts", "🐺"), "flood": ("Flood", "🌊"),
+    "night": ("Poison Fog", "🌫️"), "poison": ("Tracker Jackers", "🐝"), "feast": ("The Feast", "🍖"),
+}
+VOTE_OPTIONS = 3
+FALLEN_VOTE = 2               # a fallen tribute's vote counts double
+
+# --- group parachutes -----------------------------------------------------------------------------------
+POOL_MIN_PRICE = 10000        # only items with at least this base price are worth pooling for
+CHIP_MIN = 500
+CHIP_BACKERS = 3              # nobody can pay more than 1/3, so it always takes at least three people
+GROUP = "group"               # the "sponsor" of a ledger row that a group paid for (see engine.payers)
+
 # --- shop -----------------------------------------------------------------------------------------------
 # key -> name, emoji, base price, kind, effect text
 ITEMS = {
@@ -139,14 +164,19 @@ ITEMS = {
     "weapon": ("Tempered Machete / Trident", "🗡️", 100000, "gear", "+30 in fights"),
     "armor": ("Thermal Gear & Combat Boots", "🛡️", 100000, "gear", "+25 in fights, +10 against hazards"),
 }
+# the effect text under rules 2 where it differs from ITEMS
+EFFECT_2 = {
+    "survival_kit": "+25 against every hazard, +4 in fights",
+    "weapon": "+15 in fights",
+    "armor": "+12 in fights, +10 against hazards",
+}
+PLAN_EFFECT_2 = {"forage": "good odds of finding a supply every night, a bit more exposed to hazards"}
 CONSUMABLES = tuple(k for k, v in ITEMS.items() if v[3] == "consumable")
 GEAR = tuple(k for k, v in ITEMS.items() if v[3] == "gear")
 GIFT_ITEMS = ("water", "bread", "stew", "serum", "burn_cream")   # what the Capitol / foraging can hand out
 # which consumable fully saves from which hazard category
 HAZARD_SAVE = {"fire": "burn_cream", "heat": "water", "night": "serum"}
 MED_KIT_SAVE = 0.70
-GEAR_COMBAT = {"weapon": 30, "armor": 25}
-GEAR_HAZARD = {"survival_kit": 20, "armor": 10}
 STEW_BONUS = 15
 BREAD_BONUS = 12
 # local weekday (Mon=0) -> price multiplier; anything else is 1.0
@@ -180,6 +210,7 @@ DEFAULT_GUILD = {
     "bank_reviews": [],               # uncertain transfers, never replayed automatically
     "prediction_pilot_through": 0,    # edition number of the last pilot edition
     "prediction_payments": {},       # durable obligations, also after an edition ends
+    "chip_refunds": [],               # group parachute money on its way back, kept until it is paid
     "reports": [],                    # usage counts per finished edition (newest last, capped)
 }
 DEFAULT_MEMBER = {
@@ -194,6 +225,7 @@ DEFAULT_MEMBER = {
     "items_sent": 0,
     "coins_spent": 0,
     "prediction_receipt": {},
+    "awards": {},                     # award key -> times won at a Crowning
 }
 REPORTS_KEPT = 12
 
@@ -201,16 +233,15 @@ REPORTS_KEPT = 12
 BTN = {
     "volunteer": "hg:volunteer",
     "withdraw": "hg:withdraw",
-    "keep": "hg:keep",
     "optout": "hg:optout",
     "pings": "hg:pings",
-    "swap_accept": "hg:swap_accept",
-    "swap_keep": "hg:swap_keep",
     "train": "hg:train:",          # + challenge key or "interview"
     "cheer": "hg:cheer",
     "sponsor": "hg:sponsor",
     "plan": "hg:plan",
     "predict": "hg:predict",
+    "vote": "hg:vote",
+    "chip": "hg:chip",
     "ally_yes": "hg:ally_yes",
     "ally_no": "hg:ally_no",
 }

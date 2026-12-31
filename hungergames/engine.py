@@ -12,11 +12,12 @@ from datetime import date, datetime, timedelta
 
 from .constants import (
     BETRAYAL_ALIVE, BETRAYAL_CHANCE, BLOODBATH_SHARE, BREAD_BONUS, BROADCASTS, CHALLENGES, CHARISMA_GIFT_MAX,
-    DAY_MULTIPLIER, FINALE_TARGET, FORAGE_FIND_CHANCE, GEAR_COMBAT, GEAR_HAZARD, GIFT_ITEMS,
+    DAY_MULTIPLIER, FINALE_TARGET, FORAGE_FIND_CHANCE, GIFT_ITEMS,
     HAZARD_BASE, HAZARD_SAVE, HAZARD_STAT_WEIGHT, HIDE_BONUS, HOME_TZ, HUNT_BONUS, ITEMS, MAX_ALLIANCE,
     MED_KIT_SAVE, PARACHUTES_PER_DAY, POWER_RANDOM, SCHEDULE, SOFT_CAP_CEILING, SOFT_CAP_FLOOR, SPEED_MAX,
     STEW_BONUS, TEST_SCHEDULE, TICKET_CAP, UNUSED_ITEM_FINALE_BONUS, ACCURACY_MAX, AGILITY_MISS_COST,
-    STRENGTH_ROUNDS, ENDURANCE_MAX, INTELLECT_PUZZLES, GAP_MAX, GAP_MIN, SCENE_GAP,
+    STRENGTH_ROUNDS, ENDURANCE_MAX, INTELLECT_PUZZLES, GAP_MAX, GAP_MIN, SCENE_GAP, EFFECT_2, NIGHTS_BY_ROSTER,
+    PLAN_EFFECT_2, RULES, STRATEGIES, TUNING,
 )
 
 ARENA_KINDS = ("fire", "mutt", "flood", "night", "poison", "rule_change")
@@ -110,18 +111,50 @@ def current_phase(ed: dict | None) -> str:
 # edition
 # =====================================================================================================
 
+def rules(ed: dict | None) -> int:
+    """An edition saved before 2.0 has no rules key and finishes the way it started."""
+    return (ed or {}).get("rules", 1)
+
+
+def nights(ed: dict) -> int:
+    """Arena nights before the Finale."""
+    return ed.get("nights", BROADCASTS)
+
+
+def nights_for(tributes: int) -> int:
+    return next((n for most, n in NIGHTS_BY_ROSTER if tributes <= most), BROADCASTS)
+
+
+def set_week(ed: dict) -> int:
+    """At the lock: a small roster plays fewer nights, so nearly every night has a cannon. The earliest nights
+    are dropped and the Finale stays put. Safe to run twice."""
+    n = nights_for(len(ed["roster"]))
+    shows = [row for row in ed["schedule"] if row[0] == "broadcast"]
+    drop = shows[:max(0, len(shows) - n)]
+    ed["schedule"] = [row for row in ed["schedule"] if row not in drop]
+    ed["nights"] = n
+    return n
+
+
+def item_effect(ed: dict | None, key: str) -> str:
+    return EFFECT_2.get(key, ITEMS[key][4]) if rules(ed) > 1 else ITEMS[key][4]
+
+
+def plan_effect(ed: dict | None, key: str) -> str:
+    return PLAN_EFFECT_2.get(key, STRATEGIES[key][2]) if rules(ed) > 1 else STRATEGIES[key][2]
+
+
 def new_edition(number: int, schedule: list, *, test: bool, channel_id: int, rng: random.Random) -> dict:
-    feast = rng.choice((2, 3))
-    arena = rng.choice([i for i in (3, 4) if i != feast] or [4])
     return {
-        "edition": number, "test": test, "schedule": schedule, "step": 0, "channel_id": channel_id,
-        "roster": {}, "swap_used": [], "swap_requests": {}, "withdrawn": [],
+        "rules": RULES, "edition": number, "test": test, "schedule": schedule, "step": 0, "channel_id": channel_id,
+        "roster": {}, "invited": [], "withdrawn": [],
         "threads": {}, "interview_msgs": {}, "cheers": {}, "puzzles_used": [],
-        "alliances": [], "ally_requests": {},
+        "alliances": [], "ally_requests": {}, "vote": None, "twists_used": [], "voters": [], "pools": {},
         "ledger": [], "used": [], "broadcast": None, "broadcasts_done": 0,
-        "feast_broadcast": feast, "arena_broadcast": arena, "arena_kind": rng.choice(ARENA_KINDS),
+        "feast_broadcast": 0, "arena_broadcast": 0,   # only editions from before 2.0 schedule these: now the crowd votes
+        "arena_kind": rng.choice(ARENA_KINDS),
         "messages": {}, "victor": None, "prize": 0, "minted": 0, "decisions": [],
-        "counts": {"volunteers": 0, "swap_requests": 0, "swaps": 0, "withdrawals": 0, "cheers": 0},
+        "counts": {"volunteers": 0, "withdrawals": 0, "cheers": 0},
     }
 
 
@@ -192,16 +225,6 @@ def draft_pool(people: list, roster: dict, *, min_messages: int, last_tributes: 
     return out
 
 
-def seat_for_withdrawal(ed: dict, target: str):
-    """Who takes a withdrawn tribute's seat: the first pending swap requester, else None."""
-    req = ed["swap_requests"].get(target)
-    if req:
-        for uid in req["volunteers"]:
-            if uid not in ed["roster"]:
-                return uid
-    return None
-
-
 # =====================================================================================================
 # training scores
 # =====================================================================================================
@@ -231,10 +254,11 @@ def speed_scores(times: dict) -> dict:
     return {u: (SPEED_MAX * fastest / finished[u] if u in finished else 0.0) for u in times}
 
 
-def score_challenges(roster: dict) -> None:
+def score_challenges(roster: dict, draft_floor: int = 0) -> None:
     """Fill each tribute's stats (0-100 per challenge), total and Training Score (1-12) from their results.
 
     A challenge result is {"acc": 0-70, "time": seconds, "finished": bool}; a missing one scores 0.
+    A drafted tribute never scores below `draft_floor`: they didn't ask to be here.
     """
     for kind in CHALLENGES:
         times = {}
@@ -245,7 +269,8 @@ def score_challenges(roster: dict) -> None:
         for uid, t in roster.items():
             r = t["challenges"].get(kind)
             # a challenge that was started but never recorded (a restart mid-run) scores 0
-            t["stats"][kind] = round(r["acc"] + speeds[uid]) if r and "acc" in r else 0
+            got = round(r["acc"] + speeds[uid]) if r and "acc" in r else 0
+            t["stats"][kind] = max(got, draft_floor) if t["origin"] == "drafted" else got
     for t in roster.values():
         t["total"] = sum(t["stats"].get(k, 0) for k in CHALLENGES)
         t["score"] = training_score(t["total"])
@@ -383,6 +408,7 @@ class Arena:
     def __init__(self, ed: dict, pool: dict, rng: random.Random):
         self.ed, self.pool, self.rng = ed, pool, rng
         self.roster = ed["roster"]
+        self.tune = TUNING[rules(ed)]
         self.used = set(ed.get("used", []))
         self.lines: list = []
         self.dead_now: list = []
@@ -408,7 +434,7 @@ class Arena:
 
     def header(self, title: str, desc: str = "", scene: str = "", bn: int = 0):
         """A scene header. `bn` is the broadcast number (1-4, 5 for the Finale) for the card's progress bar."""
-        self.lines.append({"t": "header", "title": title, "desc": desc, "scene": scene, "bn": bn})
+        self.lines.append({"t": "header", "title": title, "desc": desc, "scene": scene, "bn": bn, "of": nights(self.ed)})
 
     def pick_line(self, key: str, sub: str | None = None) -> str:
         src = self.text[key]
@@ -508,8 +534,9 @@ class Arena:
     def power(self, uid: str, stat: str) -> float:
         """Fight strength, counting a held stew and any finale bonus (spent later by spend_boosts)."""
         t = self.roster[uid]
-        p = self.stat(uid, stat or "strength")
-        p += sum(v for g, v in GEAR_COMBAT.items() if g in t["inventory"]["gear"])
+        gear = t["inventory"]["gear"]
+        p = self.stat(uid, stat or "strength") * self.tune["stat_weight"]
+        p += sum(self.tune[k] for k, g in (("weapon", "weapon"), ("armor", "armor"), ("kit", "survival_kit")) if g in gear)
         if t["strategy"] == "hunt":
             p += HUNT_BONUS
         if "stew" in t["inventory"]["consumables"]:
@@ -526,7 +553,8 @@ class Arena:
     def survival_chance(self, uid: str, stat: str) -> float:
         t = self.roster[uid]
         raw = HAZARD_BASE + self.stat(uid, stat or "endurance") * HAZARD_STAT_WEIGHT
-        raw += sum(v for g, v in GEAR_HAZARD.items() if g in t["inventory"]["gear"])
+        gear = t["inventory"]["gear"]
+        raw += self.tune["armor_hazard"] * ("armor" in gear) + self.tune["kit_hazard"] * ("survival_kit" in gear)
         if t["strategy"] == "hide":
             raw += HIDE_BONUS
         if self.consume(uid, "bread"):
@@ -552,7 +580,21 @@ class Arena:
                     self.say(self.pick_line("save", "med_kit"), [uid], "save")
                 return True
             self.say(self.pick_line("medkit_fail"), [uid])
+        if specific and self.tune["ally_save"] and narrate:   # an ally hands over what they were sent
+            for ally in sorted(self.allies_of(uid)):
+                if self.roster[ally]["alive"] and self.consume(ally, specific):
+                    self.say(self.pick_line("ally_share").replace("{item}", ITEMS[specific][0]), [ally, uid], "save")
+                    return True
         return False
+
+    def ally_rescue(self, victim: str, group: list, phase: str):
+        """The ally who steps into a fight and saves `victim`, or None. Nobody is saved in the Finale."""
+        if phase == "finale":
+            return None
+        near = [u for u in sorted(self.allies_of(victim)) if self.roster[u]["alive"] and u not in group]
+        if near and self.rng.random() < self.tune["ally_save"]:
+            return self.rng.choice(near)
+        return None
 
     # ---------- picking who takes part ----------
 
@@ -577,7 +619,7 @@ class Arena:
         group = None
         no_ally_kills = len(self.alive()) > BETRAYAL_ALIVE
         for _ in range(6):
-            cand = self.weighted_take(remaining, {"hunt": 2.0, "forage": 1.0, "hide": 0.5}, tmpl["size"])
+            cand = self.weighted_take(remaining, {"hunt": 2.0, "forage": self.tune["forage_combat"], "hide": 0.5}, tmpl["size"])
             if len(cand) < tmpl["size"]:
                 break
             if no_ally_kills and any(self.allied(a, b) for a in cand for b in cand if a != b):
@@ -624,6 +666,10 @@ class Arena:
         if saved:
             self.say(self.pick_line("combat_saved"), [killers[0], saved[0]], "save")
             return 0
+        for v in victims:
+            if ally := self.ally_rescue(v, group, phase):
+                self.say(self.pick_line("ally_save"), [killers[0], v, ally], "save")
+                return 0
         self.say(tmpl["text"], roles)
         for v in victims:
             self.kill(v, killers, phase)
@@ -637,7 +683,7 @@ class Arena:
             tmpl = self.choose_template(phase=phase, fatal=True, size=1, kind="hazard")
         if tmpl is None:
             return 0
-        uid = self.weighted_take(remaining, {"forage": 1.5, "hunt": 1.0, "hide": 0.7}, 1)[0]
+        uid = self.weighted_take(remaining, {"forage": self.tune["forage_hazard"], "hunt": 1.0, "hide": 0.7}, 1)[0]
         remaining.remove(uid)
         hz = tmpl.get("hazard") or "other"
         if self.rng.random() * 100 < self.survival_chance(uid, tmpl.get("stat") or "endurance"):
@@ -814,6 +860,14 @@ class Arena:
                 self.inv(uid)["consumables"].append(item)
                 self.say(self.pick_line("gift").replace("{item}", f"{ITEMS[item][1]} {ITEMS[item][0]}"), [uid], "gift")
 
+    def foraging(self):
+        """Foragers find something most nights (rules 2), whatever story line they get."""
+        for uid in self.alive():
+            if self.roster[uid]["strategy"] == "forage" and self.rng.random() < self.tune["forage_find"]:
+                item = self.rng.choice(GIFT_ITEMS)
+                self.inv(uid)["consumables"].append(item)
+                self.say(self.pick_line("forage_haul").replace("{item}", ITEMS[item][0]), [uid], "find")
+
     def broadcast(self, index: int) -> list:
         """Tue-Fri broadcast `index` (1-4): returns the queue of lines to post."""
         ed = self.ed
@@ -822,23 +876,26 @@ class Arena:
         if index == 1:
             self.header("🔔 The Bloodbath", self.pick_line("bloodbath_intro"), "bloodbath", 1)
             plan = [("bloodbath", bloodbath_quota(alive, self.rng))]
-            budget = broadcast_budget(alive, BROADCASTS - index + 1, self.rng)
+            budget = broadcast_budget(alive, nights(ed) - index + 1, self.rng)
             plan.append(("night", max(0, min(budget - plan[0][1], 1))))
         else:
-            budget = broadcast_budget(alive, BROADCASTS - index + 1, self.rng)
+            budget = broadcast_budget(alive, nights(ed) - index + 1, self.rng)
+            twist = ed.get("twist")
             phases = ["day"]
-            if index == ed["feast_broadcast"]:
+            if index == ed["feast_broadcast"] or twist == "feast":
                 phases.append("feast")
-            if index == ed["arena_broadcast"]:
+            if index == ed["arena_broadcast"] or (twist and twist != "feast"):
                 phases.append("arena")
             phases.append("night")
-            plan = []
+            shares = {}
             left = budget
-            for i, p in enumerate(phases):
-                share = math.ceil(left / (len(phases) - i)) if left > 0 else 0
-                plan.append((p, share))
-                left -= share
-        self.last_before_finale = index == BROADCASTS
+            # the twist people voted for gets its cannons first
+            order = sorted(phases, key=lambda p: p not in ("feast", "arena")) if twist else phases
+            for i, p in enumerate(order):
+                shares[p] = math.ceil(left / (len(phases) - i)) if left > 0 else 0
+                left -= shares[p]
+            plan = [(p, shares[p]) for p in phases]
+        self.last_before_finale = index == nights(ed)
         gifted = False
         carry = 0
         for p, quota in plan:
@@ -849,15 +906,16 @@ class Arena:
             elif p == "feast":
                 self.header("🍖 The Feast", self.pick_line("feast_intro"), "feast", n)
             elif p == "arena":
-                kind = ed["arena_kind"]
+                kind = ed.get("twist") or ed["arena_kind"]
                 self.header("⚠️ The Gamemakers intervene", self.pick_line("arena_intro", kind), "arena", n)
                 if kind == "rule_change":
                     p = "day"
             if not gifted:   # the Capitol's gifts open the first scene, under its header (not loose above it)
                 gifted = True
                 self.gifts()
+                self.foraging()
             want = quota + carry
-            got = self.phase(p, want, hazard_kind=ed["arena_kind"] if p == "arena" else None)
+            got = self.phase(p, want, hazard_kind=(ed.get("twist") or ed["arena_kind"]) if p == "arena" else None)
             carry = max(0, want - got)
         self.lines.append({"t": "fallen", "uids": list(self.dead_now), "night": n})
         ed["used"] = sorted(self.used)
@@ -865,7 +923,8 @@ class Arena:
 
     def finale(self) -> list:
         ed = self.ed
-        self.header("🏟️ The Finale", self.pick_line("finale_intro"), "finale", 5)
+        self.header("🏟️ The Finale", self.pick_line("finale_intro"), "finale", nights(ed) + 1)
+        twist = ed.get("twist")
         for uid in self.alive():
             cons = self.inv(uid)["consumables"]
             if cons:
@@ -874,6 +933,14 @@ class Arena:
                 names = ", ".join(ITEMS[c][0] for c in cons)
                 self.say(self.pick_line("unused_bonus").replace("{items}", names).replace("{bonus}", str(bonus)), [uid])
                 cons.clear()
+        if twist:   # the crowd's last twist hits first: a real hazard with three or more left, a scare with two
+            self.say(self.pick_line("arena_intro", twist))
+            remaining = self.alive()
+            self.rng.shuffle(remaining)
+            if len(remaining) > 2:
+                self.hazard(remaining, "finale", twist)
+            else:
+                self.say(self.pick_line("escape", twist), [remaining[0]])
         guard = 0
         while len(self.alive()) > 1:
             guard += 1
@@ -944,7 +1011,7 @@ def run_broadcast(ed: dict, pool: dict, rng: random.Random, *, gone=()) -> list:
     if gone:
         arena.disqualify(list(gone))
     index = ed["broadcasts_done"] + 1
-    if index > BROADCASTS:
+    if index > nights(ed):
         lines = arena.finale()
     else:
         lines = arena.broadcast(index)
@@ -1015,6 +1082,11 @@ def apply_purchase(ed: dict, sponsor: str, tribute: str, item: str, price: int, 
     ed["ledger"].append({"sponsor": sponsor, "tribute": tribute, "item": item, "price": price, "day": today, "ts": ts})
 
 
+def payers(row: dict) -> dict:
+    """{uid: coins} of everyone who paid for a ledger row (several for a group parachute)."""
+    return row.get("chips") or {row["sponsor"]: row["price"]}
+
+
 def total_spend(ed: dict) -> int:
     return sum(row["price"] for row in ed["ledger"])
 
@@ -1046,13 +1118,15 @@ def awards(ed: dict) -> dict:
             out["fan_favorite"] = (f, cheers[f])
     spent: dict = {}
     for row in ed["ledger"]:
-        spent[row["sponsor"]] = spent.get(row["sponsor"], 0) + row["price"]
+        for uid, amount in payers(row).items():
+            spent[uid] = spent.get(uid, 0) + amount
     if spent:
         top = max(spent, key=lambda u: spent[u])
         out["top_patron"] = (top, spent[top])
         backed: dict = {}
         for row in ed["ledger"]:
-            backed.setdefault(row["sponsor"], set()).add(row["tribute"])
+            for uid in payers(row):
+                backed.setdefault(uid, set()).add(row["tribute"])
         wide = max(backed, key=lambda u: (len(backed[u]), spent[u]))
         if len(backed[wide]) >= 2:
             out["spread"] = (wide, len(backed[wide]))
@@ -1088,8 +1162,8 @@ def awards(ed: dict) -> dict:
 def sponsors_of(ed: dict, tribute: str) -> list:
     seen = []
     for row in ed["ledger"]:
-        if row["tribute"] == tribute and row["sponsor"] not in seen:
-            seen.append(row["sponsor"])
+        if row["tribute"] == tribute:
+            seen += [uid for uid in payers(row) if uid not in seen]
     return seen
 
 
@@ -1105,15 +1179,15 @@ def recap(ed: dict) -> dict:
     median = scores[len(scores) // 2] if scores else 0
     underdog = None
     for uid, t in roster.items():
-        lasted = 6 if t["alive"] else (t.get("death") or {}).get("broadcast", 0)
+        lasted = nights(ed) + 2 if t["alive"] else (t.get("death") or {}).get("broadcast", 0)
         if t["score"] < median and lasted >= 3:
             if underdog is None or (lasted, -t["score"]) > (underdog[1], -roster[underdog[0]]["score"]):
                 underdog = (uid, lasted)
     return {
         "tributes": len(roster), "cannons": sum(1 for t in roster.values() if not t["alive"]),
-        "kills": sum(t["kills"] for t in roster.values()), "deadliest": deadliest,
+        "kills": sum(t["kills"] for t in roster.values()), "deadliest": deadliest, "nights": nights(ed),
         "underdog": underdog[0] if underdog else None,
-        "parachutes": len(ed["ledger"]), "sponsors": len({r["sponsor"] for r in ed["ledger"]}),
+        "parachutes": len(ed["ledger"]), "sponsors": len({uid for r in ed["ledger"] for uid in payers(r)}),
         "spent": total_spend(ed),
     }
 
@@ -1123,9 +1197,9 @@ def _voters(ed: dict) -> set[str]:
 
 
 def participation(ed: dict) -> dict:
-    """Only the latest real edition needs IDs. Passive draws, menus and withdrawals don't qualify."""
-    sponsors = {str(row["sponsor"]) for row in ed["ledger"]}
-    members = sponsors | _voters(ed) | set(ed["swap_used"]) | set(ed.get("decisions", []))
+    """Only the latest real edition needs IDs. Passive draws, unanswered invitations, menus and withdrawals don't qualify."""
+    sponsors = {str(uid) for row in ed["ledger"] for uid in payers(row)}
+    members = sponsors | _voters(ed) | set(ed.get("swap_used", [])) | set(ed.get("decisions", []))
     for uid, t in ed["roster"].items():
         if (t["origin"] == "volunteer" or not t.get("tag", True) or t.get("interview")
                 or any("acc" in result or result.get("finished") for result in t["challenges"].values())
@@ -1164,14 +1238,18 @@ def edition_report(ed: dict, previous: dict | None = None) -> dict:
     spend = total_spend(ed)
     amounts, orders = {}, {}
     for row in ed["ledger"]:
-        uid = str(row["sponsor"])
-        amounts[uid] = amounts.get(uid, 0) + row["price"]
-        orders[uid] = orders.get(uid, 0) + 1
+        for uid, amount in payers(row).items():
+            amounts[uid] = amounts.get(uid, 0) + amount
+            orders[uid] = orders.get(uid, 0) + 1
     reviews = len(ed.get("held_pairs", [])) + int(ed.get("purchase", {}).get("state") == "charging")
     return {
         "edition": ed["edition"], "test": ed.get("test", False), "tributes": len(roster),
-        "volunteers": ed["counts"].get("volunteers", 0), "swap_requests": ed["counts"].get("swap_requests", 0),
-        "swaps": ed["counts"].get("swaps", 0), "withdrawals": ed["counts"].get("withdrawals", 0),
+        "volunteers": ed["counts"].get("volunteers", 0), "nights": nights(ed),
+        "invited": len(ed.get("invited", [])), "joined": len(set(ed.get("invited", [])) & set(
+            u for u, t in ed["roster"].items() if t["origin"] == "volunteer")),
+        "crowd_voters": len(ed.get("voters", [])),
+        "group_parachutes": sum(1 for r in ed["ledger"] if r.get("chips")),
+        "withdrawals": ed["counts"].get("withdrawals", 0),
         "challenges_done": done, "cheer_voters": len(_voters(ed)),
         "training": {k: _training(roster, k) for k in ("volunteer", "drafted")},
         "partial_history": "pressers" in ed,

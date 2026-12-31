@@ -55,10 +55,6 @@ class ReapingView(discord.ui.View):
     async def withdraw(self, interaction, button):
         await self.cog.on_withdraw(interaction)
 
-    @discord.ui.button(label="Keep my spot", emoji="✊", style=discord.ButtonStyle.secondary, custom_id=BTN["keep"], row=0)
-    async def keep(self, interaction, button):
-        await self.cog.on_keep(interaction)
-
     @discord.ui.button(label="Never draft me / Draft me again", style=discord.ButtonStyle.secondary,
                        custom_id=BTN["optout"], row=1)
     async def optout(self, interaction, button):
@@ -85,20 +81,6 @@ class OptInView(discord.ui.View):
     @discord.ui.button(label="Never draft me / Draft me again", style=discord.ButtonStyle.secondary, custom_id=BTN["optout"])
     async def optout(self, interaction, button):
         await self.cog.on_optout(interaction)
-
-
-class SwapView(discord.ui.View):
-    def __init__(self, cog):
-        super().__init__(timeout=None)
-        self.cog = cog
-
-    @discord.ui.button(label="Accept a volunteer", emoji="🤝", style=discord.ButtonStyle.success, custom_id=BTN["swap_accept"])
-    async def accept(self, interaction, button):
-        await self.cog.on_swap_accept(interaction)
-
-    @discord.ui.button(label="Keep my spot", emoji="✊", style=discord.ButtonStyle.secondary, custom_id=BTN["swap_keep"])
-    async def keep(self, interaction, button):
-        await self.cog.on_keep(interaction)
 
 
 class TrainingView(discord.ui.View):
@@ -134,7 +116,7 @@ class CheerView(discord.ui.View):
 
 
 class ArenaView(discord.ui.View):
-    def __init__(self, cog, *, shop=True, predictions=True):
+    def __init__(self, cog, *, shop=True, predictions=True, vote=True):
         super().__init__(timeout=None)
         self.cog = cog
         if not shop:
@@ -142,6 +124,8 @@ class ArenaView(discord.ui.View):
             self.remove_item(self.plan)
         if not predictions:
             self.remove_item(self.predict)
+        if not vote:
+            self.remove_item(self.vote)
 
     @discord.ui.button(label="Predictions", style=discord.ButtonStyle.secondary, custom_id=BTN["predict"])
     async def predict(self, interaction, button):
@@ -154,6 +138,22 @@ class ArenaView(discord.ui.View):
     @discord.ui.button(label="My plan (tributes)", emoji="📋", style=discord.ButtonStyle.secondary, custom_id=BTN["plan"])
     async def plan(self, interaction, button):
         await self.cog.on_plan(interaction)
+
+    @discord.ui.button(label="Vote on the next twist", emoji="🗳️", style=discord.ButtonStyle.primary, custom_id=BTN["vote"])
+    async def vote(self, interaction, button):
+        await self.cog.on_vote(interaction)
+
+
+class ChipView(discord.ui.View):
+    """Under a group parachute's own post."""
+
+    def __init__(self, cog):
+        super().__init__(timeout=None)
+        self.cog = cog
+
+    @discord.ui.button(label="Chip in", emoji="🪙", style=discord.ButtonStyle.success, custom_id=BTN["chip"])
+    async def chip(self, interaction, button):
+        await self.cog.on_chip(interaction)
 
 
 class AllyView(discord.ui.View):
@@ -171,7 +171,7 @@ class AllyView(discord.ui.View):
 
 
 def persistent_views(cog) -> list:
-    return [ReapingView(cog), OptInView(cog), SwapView(cog), TrainingView(cog), CheerView(cog), ArenaView(cog), AllyView(cog)]
+    return [ReapingView(cog), OptInView(cog), ChipView(cog), TrainingView(cog), CheerView(cog), ArenaView(cog), AllyView(cog)]
 
 
 # =====================================================================================================
@@ -221,7 +221,7 @@ class ConfirmView(discord.ui.View):
 class ShopView(discord.ui.View):
     """Pick a tribute, then an item, then Buy."""
 
-    def __init__(self, cog, owner_id: int, tributes: list, items: list, tribute: str | None, item: str | None, quote):
+    def __init__(self, cog, owner_id: int, tributes: list, items: list, tribute: str | None, item: str | None, quote, group=None):
         super().__init__(timeout=180)
         self.quote = quote
         self.cog, self.owner_id, self.tribute, self.item = cog, owner_id, tribute, item
@@ -241,6 +241,11 @@ class ShopView(discord.ui.View):
                                 disabled=not (tribute and item))
         buy.callback = self._buy
         self.add_item(buy)
+        if group is not None:
+            chip = discord.ui.Button(label=(group or "Start a group parachute")[:80], emoji="🪙", row=2,
+                                     style=discord.ButtonStyle.primary, disabled=not group)
+            chip.callback = self._chip
+            self.add_item(chip)
 
     async def _guard(self, interaction) -> bool:
         if interaction.user.id != self.owner_id:
@@ -255,6 +260,10 @@ class ShopView(discord.ui.View):
     async def _pick_item(self, interaction):
         if await self._guard(interaction):
             await self.cog.render_shop(interaction, self.tribute, interaction.data["values"][0])
+
+    async def _chip(self, interaction):
+        if await self._guard(interaction):
+            await self.cog.open_chip(interaction, self.tribute, self.item)
 
     async def _buy(self, interaction):
         if await self._guard(interaction):
@@ -284,9 +293,9 @@ class PlayerView(discord.ui.View):
         return callback
 
 
-def strategy_options(current: str, allies_possible: bool) -> list:
-    opts = [discord.SelectOption(label=f"{label}", value=key, emoji=emoji, description=effect[:100], default=key == current)
-            for key, (label, emoji, effect) in STRATEGIES.items()]
+def strategy_options(current: str, allies_possible: bool, ed: dict | None = None) -> list:
+    opts = [discord.SelectOption(label=f"{label}", value=key, emoji=emoji, description=engine.plan_effect(ed, key)[:100], default=key == current)
+            for key, (label, emoji, _effect) in STRATEGIES.items()]
     if allies_possible:
         opts.append(discord.SelectOption(label="Seek an alliance", value="ally", emoji="🤝",
                                          description="Ask another tribute to team up (they must accept)"))

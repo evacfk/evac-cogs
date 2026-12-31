@@ -126,7 +126,7 @@ async def read(key,c,m):
         return {"Duel wins":wins,"Losses":losses,"Win rate":f"{wins/max(1,wins+losses):.0%}",
                 "Duel net":row.get("coins_won",0)-row.get("coins_lost",0)}
     if key=="HungerGames":
-        return {"Arena wins":row.get("wins",0),"Kills":row.get("kills",0),"Editions":row.get("editions",0)}
+        return {"Arena wins":row.get("wins",0),"Arena awards":sum((row.get("awards") or {}).values()),"Kills":row.get("kills",0),"Editions":row.get("editions",0)}
     if key=="Verdict":
         return {"Predictions":row.get("correct",0),"Rounds":row.get("played",0),"Verdict best":row.get("best_streak",0)}
     return {"Bumps":row.get("total_bumps",0)}

@@ -287,7 +287,7 @@ def icon(label):
     metric=e.RULES[label].metric
     return {"Unique cards":1,"Sets":1,"Prismatic":1,"Pet best":2,"Duel wins":3,
             "Stars":4,"Level":5,"Quest sets":6,"Quest best":6,"Voice hours":7,
-            "Messages":8,"Arena wins":9,"Predictions":10,"Minigame wins":11,
+            "Messages":8,"Arena wins":9,"Arena awards":9,"Predictions":10,"Minigame wins":11,
             "Days here":12,"Prestige":13,"Badges":14,"Bumps":15}.get(metric,0)
 
 

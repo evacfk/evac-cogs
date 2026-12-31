@@ -1,4 +1,5 @@
 """Pure rules for the Hunger Games prediction pool."""
+from .engine import payers
 from .constants import PREDICTION_MINIMUM, PREDICTION_TAX
 
 
@@ -23,7 +24,8 @@ def wager_error(edition, member, tribute, amount):
         return "Your first wager needs a bank review."
     if type(amount) is not int or amount < PREDICTION_MINIMUM:
         return f"The minimum is {PREDICTION_MINIMUM:,} Wondercoins."
-    if any(row["sponsor"] == member and row["tribute"] == tribute for row in edition["ledger"]):
+    if (member in edition.get("pools", {}).get(tribute, {}).get("chips", {}) or
+            any(member in payers(row) and row["tribute"] == tribute for row in edition["ledger"])):
         return "You already sponsored that tribute."
     if [member, tribute] in edition.get("held_pairs", []):
         return "Your sponsorship of that tribute needs a bank review."
@@ -65,7 +67,7 @@ def participation(edition):
     if not predictions:
         return None
     bets = predictions["bets"]
-    sponsors = {row["sponsor"] for row in edition["ledger"]}
+    sponsors = {uid for row in edition["ledger"] for uid in payers(row)}
     return dict(free=len(predictions["free"]), bettors=len(bets),
                 both=len(bets.keys() & sponsors), largest=max((row["amount"] for row in bets.values()), default=0),
                 gross=pot_total(edition),

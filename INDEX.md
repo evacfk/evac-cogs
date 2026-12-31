@@ -17,7 +17,7 @@ Use it to answer "does a cog already cover this?" and "what depends on this cog?
 - **dailyquests** 1.6.1: Daily quests with streak badges, XP and weekly prizes
 - **duel** 2.3.1: 1v1 best-of-3 wagered duels with moves, side bets and a ladder
 - **gamble** 1.12.4: Per-user gambling threads plus the Wondercasino hub menu.
-- **hungergames** 1.9.1: A weekly Hunger Games: Reaping, training challenges, live arena broadcasts and Wondercoin sponsorship.
+- **hungergames** 2.0.0: A weekly Hunger Games: Reaping, training challenges, live arena broadcasts and Wondercoin sponsorship.
 - **lumi** 1.4.2: Lumi in voice for Wonderland.
 - **lurker** 2.7.1: Auto-hide inactive members behind a Lurker role.
 - **minigamehub** 1.8.1: Unified, config-driven minigame spawner (pet/mathdrop/hunt/lootdrop).
@@ -30,8 +30,8 @@ Use it to answer "does a cog already cover this?" and "what depends on this cog?
 - **verdict** 1.12.2: Daily Verdict crowd questions, Acrophobia and the 14-day Rabbit Drop pilot.
 - **wonderdecay** 1.1.1: Wondercoin decay for inactive members, with a protected floor.
 - **wonderevents** 1.5.3: Movie and game nights: RSVP buttons, Discord scheduled events, votes, reminders and attendance.
-- **wonderland** 1.14.30: The Wonderland guidebook: .wld command guide, server map and mod cheat sheet, plus the intro form and member stats.
-- **wonderlandprofile** 1.9.2: Avatar-matched member cards, achievements and a private profile studio.
+- **wonderland** 1.14.31: The Wonderland guidebook: .wld command guide, server map and mod cheat sheet, plus the intro form and member stats.
+- **wonderlandprofile** 1.10.0: Avatar-matched member cards, achievements and a private profile studio.
 - **wonderpet** 1.4.1: One server pet raised together in #cuddle: daily free care, coin treats, weekly top carers, evolution.
 
 ## Cogs
@@ -115,12 +115,12 @@ Needs: Pillow · Config scopes: guild
 Data: The pixel canvas stores, per guild in the cog's data folder: every painted pixel (position, colour, the owner's user ID, price, time, and any text up to 100 characters),…
 
 ### hungergames
-v1.9.1 · HungerGames · 5153 lines · 132 tests
+v2.0.0 · HungerGames · 5664 lines · 148 tests
 Commands:
 - `.hg|hungergames`: admin, version, wager
 Links: calls lurker, serverpulse; called by wonderlandprofile
 Needs: Pillow · Config scopes: guild, member
-Data: This cog stores, per member, Hunger Games totals (editions played, wins, kills, falls, best score, times drafted or volunteered, parachutes sent and coins spent) and whe…
+Data: This cog stores, per member, Hunger Games totals (editions played, wins, kills, falls, best score, times drafted or volunteered, awards won, parachutes sent and coins sp…
 
 ### lumi
 v1.4.2 · Lumi · 541 lines · 19 tests
@@ -221,7 +221,7 @@ Needs: no extra pip packages · Config scopes: guild, member
 Data: This cog stores, per event, the user IDs of members who RSVP'd and how many minutes each member spent in voice while the event ran, plus a staff member's chosen timezone…
 
 ### wonderland
-v1.14.30 · IntroCleanup, IntroForm, MyStats, Wonderland · 4968 lines · 314 tests
+v1.14.31 · IntroCleanup, IntroForm, MyStats, Wonderland · 4969 lines · 314 tests
 Commands:
 - `.introcleanup|ic`: settings, sweep
 - `.introform`: panel, prune, settings
@@ -232,7 +232,7 @@ Needs: Pillow · Config scopes: guild
 Data: The guide stores only the channel and message IDs of any published copy.
 
 ### wonderlandprofile
-v1.9.2 · WonderlandProfile · 2731 lines · 57 tests
+v1.10.0 · WonderlandProfile · 2733 lines · 57 tests
 Commands:
 - `.wprofile`: levelups{preview}, route, settings
 Links: calls bumpreward, cardcollect, celebrations, dailyquests, duel, hungergames, minigamehub, puzzle, verdict, wonderpet; optional/external Casino, LevelUp

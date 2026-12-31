@@ -33,7 +33,7 @@ def mod(monkeypatch, tmp_path):
     tk.install(monkeypatch, bank=bank, data_path=tmp_path)
     tk.install_ui(monkeypatch)
     names = [n for n in sys.modules if n.startswith("hungergames.") and n.split(".")[1] in
-             ("hungergames", "views", "embeds", "settings_panel", "panel", "predictions")]
+             ("hungergames", "views", "embeds", "settings_panel", "panel", "predictions", "group")]
     for name in names:
         monkeypatch.delitem(sys.modules, name, raising=False)
     m = importlib.import_module("hungergames.hungergames")
@@ -41,7 +41,7 @@ def mod(monkeypatch, tmp_path):
     monkeypatch.setattr(m, "CANNON_BEAT", 0)                     # no real waiting between cannons in tests
     yield m
     for name in ("hungergames.hungergames", "hungergames.views", "hungergames.embeds", "hungergames.panel",
-                 "hungergames.settings_panel", "hungergames.predictions"):
+                 "hungergames.settings_panel", "hungergames.predictions", "hungergames.group"):
         sys.modules.pop(name, None)
 
 
@@ -106,7 +106,7 @@ async def run_until(cog, guild, start, end, step=30):
 # ---------------------------------------------------------------------------------------------- reaping
 
 
-async def test_reaping_starts_on_sunday_and_draws_four_eligible(mod):
+async def test_reaping_starts_on_sunday_and_invites_four_eligible(mod):
     cog, guild, people, (ping, _v) = world(mod, members=12, lurkers=(100,), bots=(101,),
                                            counts={**{100 + i: 50 for i in range(12)}, 102: 3})
     await enable(cog, guild, last_tributes=["103"])
@@ -115,72 +115,13 @@ async def test_reaping_starts_on_sunday_and_draws_four_eligible(mod):
     assert await cog.config.guild(guild).current() == {}
     await cog._tick(guild, now=SUNDAY)
     ed = await cog.config.guild(guild).current()
-    assert ed["edition"] == 1 and len(ed["roster"]) == 4
-    assert not {"100", "101", "102", "103", "104"} & set(ed["roster"])   # lurker, bot, quiet, last week, opted out
+    assert ed["edition"] == 1 and ed["roster"] == {} and len(ed["invited"]) == 4      # invited, not seated
+    assert not {"100", "101", "102", "103", "104"} & set(ed["invited"])   # lurker, bot, quiet, last week, opted out
     msg = ch(guild).sent[0]
     assert msg.pinned and f"<@&{PING}>" in msg.content
     assert any("Reaping is open" in t for t in texts(ch(guild, TEASER)))
     await cog._tick(guild, now=SUNDAY + 60)                       # never starts twice in one week
     assert (await cog.config.guild(guild).current())["roster"] == ed["roster"]
-
-
-async def test_volunteer_then_full_roster_swap_pings_once(mod):
-    cog, guild, people, _ = world(mod, members=20)
-    await enable(cog, guild)
-    await cog._tick(guild, now=SUNDAY)
-    ed = await cog.config.guild(guild).current()
-    free = [p for p in people if str(p.id) not in ed["roster"]]
-    for p in free[:8]:
-        await cog.on_volunteer(tk.FakeInteraction(guild, p))
-    ed = await cog.config.guild(guild).current()
-    assert len(ed["roster"]) == 12 and ed["counts"]["volunteers"] == 8
-    drafted = next(u for u, t in ed["roster"].items() if t["origin"] == "drafted")
-    a, b = free[8], free[9]
-    before = len(ch(guild).sent)
-    await cog._swap_request(tk.FakeInteraction(guild, a), drafted)
-    await cog._swap_request(tk.FakeInteraction(guild, b), drafted)
-    new = ch(guild).sent[before:]
-    assert len(new) == 1                                          # one message, so one ping
-    assert new[0].kw["allowed_mentions"].users[0].id == int(drafted)
-    assert new[0].edits and f"<@{b.id}>" in new[0].edits[-1]["content"]
-    second = tk.FakeInteraction(guild, a)
-    await cog._swap_request(second, drafted)                      # a has used their one request
-    assert any("can't send a swap" in t for t in second.texts())
-    ed = await cog.config.guild(guild).current()
-    assert ed["swap_requests"][drafted]["volunteers"] == [str(a.id), str(b.id)]
-
-
-async def test_withdraw_hands_the_seat_to_the_first_requester(mod):
-    cog, guild, people, _ = world(mod, members=20)
-    await enable(cog, guild)
-    await cog._tick(guild, now=SUNDAY)
-    ed = await cog.config.guild(guild).current()
-    free = [p for p in people if str(p.id) not in ed["roster"]]
-    for p in free[:8]:
-        await cog.on_volunteer(tk.FakeInteraction(guild, p))
-    drafted = next(u for u, t in (await cog.config.guild(guild).current())["roster"].items() if t["origin"] == "drafted")
-    await cog._swap_request(tk.FakeInteraction(guild, free[8]), drafted)
-    leaver = guild.get_member(int(drafted))
-    await cog._do_withdraw(tk.FakeInteraction(guild, leaver), never=True)
-    ed = await cog.config.guild(guild).current()
-    assert drafted not in ed["roster"] and str(free[8].id) in ed["roster"]
-    assert ed["roster"][str(free[8].id)]["origin"] == "volunteer"
-    assert await cog.config.member(leaver).opt_out() is True
-
-
-async def test_keep_my_spot_clears_the_tag_and_requests(mod):
-    cog, guild, people, _ = world(mod, members=20)
-    await enable(cog, guild)
-    await cog._tick(guild, now=SUNDAY)
-    ed = await cog.config.guild(guild).current()
-    free = [p for p in people if str(p.id) not in ed["roster"]]
-    for p in free[:8]:
-        await cog.on_volunteer(tk.FakeInteraction(guild, p))
-    drafted = next(u for u, t in (await cog.config.guild(guild).current())["roster"].items() if t["origin"] == "drafted")
-    await cog._swap_request(tk.FakeInteraction(guild, free[8]), drafted)
-    await cog.on_keep(tk.FakeInteraction(guild, guild.get_member(int(drafted))))
-    ed = await cog.config.guild(guild).current()
-    assert ed["roster"][drafted]["tag"] is False and drafted not in ed["swap_requests"]
 
 
 async def test_lurkers_cant_volunteer(mod):
@@ -192,13 +133,15 @@ async def test_lurkers_cant_volunteer(mod):
     assert "109" not in (await cog.config.guild(guild).current())["roster"]
 
 
-async def test_second_reaping_tops_up_to_eight_and_lock_commits_the_number(mod):
-    cog, guild, people, _ = world(mod, members=20)
+async def test_second_reaping_tops_up_to_six_and_lock_commits_the_number(mod):
+    cog, guild, people, _ = world(mod, members=10)
     await enable(cog, guild)
     await cog._tick(guild, now=SUNDAY)
+    invited = (await cog.config.guild(guild).current())["invited"]
     await cog._tick(guild, now=SUNDAY + 11 * H)                  # 9 PM
     ed = await cog.config.guild(guild).current()
-    assert len(ed["roster"]) == 8 and engine_phase(ed) == "second_reaping"
+    assert len(ed["roster"]) == 6 and engine_phase(ed) == "second_reaping"
+    assert not set(invited) & set(ed["roster"])                  # they were asked and didn't take it
     await cog._tick(guild, now=SUNDAY + 14 * H)                  # past 11:59 PM
     assert await cog.config.guild(guild).edition_number() == 1
     m = await cog.config.member_from_ids(1, int(next(iter(ed["roster"])))).all()
@@ -225,7 +168,10 @@ def engine_phase(ed):
 
 
 async def full_week_to_scores(cog, guild, people):
+    """Ten volunteers, so the week has all four arena nights."""
     await cog._tick(guild, now=SUNDAY)
+    for p in people[:10]:
+        await cog.on_volunteer(tk.FakeInteraction(guild, p))
     await cog._tick(guild, now=SUNDAY + 11 * H)
     await cog._tick(guild, now=SUNDAY + 14 * H)                  # lock
     await cog._tick(guild, now=SUNDAY + 22 * H)                  # Monday 8 AM: training
@@ -238,7 +184,7 @@ async def test_training_threads_results_and_scores(mod):
     await enable(cog, guild)
     ed = await full_week_to_scores(cog, guild, people)
     assert engine_phase(ed) == "training"
-    assert len(ed["threads"]) == 8
+    assert len(ed["threads"]) == 10
     uid = next(iter(ed["roster"]))
     await cog.finish_challenge(guild, int(uid), "agility", {"acc": 70, "time": 10, "finished": True})
     other = list(ed["roster"])[1]
@@ -338,7 +284,7 @@ async def test_training_threads_lock_at_close_and_are_deleted_after_the_crowning
     ed = await full_week_to_scores(cog, guild, people)
     threads = [guild.get_channel(int(t)) for t in ed["threads"]]
     starters = [ch(guild).get_partial_message(m) for m in ed["starters"].values()]
-    assert len(threads) == 8 and len(starters) == 8
+    assert len(threads) == 10 and len(starters) == 10
     assert not any(t.locked for t in threads)
     await cog._tick(guild, now=SUNDAY + 38 * H)                  # Monday 11:59 PM: training closes
     assert all(t.locked for t in threads) and not any(t.deleted for t in threads)   # readable, not deleted
@@ -456,7 +402,7 @@ async def test_test_run_moves_no_coins_and_pings_nobody(mod):
     msg = await cog._act_test(guild, admin, None)
     assert "Test run started" in msg
     ed = await cog.config.guild(guild).current()
-    assert ed["test"] and str(admin.id) in ed["roster"] and len(ed["roster"]) == 5
+    assert ed["test"] and list(ed["roster"]) == [str(admin.id)]     # the fakes join at the Second Reaping
     await run_until(cog, guild, start, start + 1500, step=3)
     assert await cog.config.guild(guild).current() == {}
     assert mod._bank.deposits == [] and mod._bank.withdrawals == []
@@ -556,7 +502,7 @@ async def test_story_lines_wait_three_to_five_minutes_between_each_other(mod):
     await cog._tick(guild, now=t)
     await run_until(cog, guild, t + 10, t + 400, step=5)
     b = (await cog.config.guild(guild).current())["broadcast"]
-    assert b["pos"] <= 4                                         # ~6 minutes in: a header and two or three lines
+    assert b["pos"] <= 6                                         # ~6 minutes in: a header and a few lines (ten tributes)
     ed = await cog.config.guild(guild).current()
     nxt_gap = ed["broadcast"]["next_ts"] - (t + 400)
     assert nxt_gap <= 300
@@ -708,7 +654,8 @@ async def test_each_broadcast_gets_its_own_time_target_normal_feast_and_finale(m
     await cog._tick(guild, now=SUNDAY + 50 * H)
     await run_until(cog, guild, SUNDAY + 57 * H, SUNDAY + 6 * 24 * H + 12 * H, step=45)
     assert len(targets) == 5 and targets[-1] == FINALE_SECONDS      # four nights and the Finale
-    assert targets.count(FEAST_SECONDS) == 1 and set(targets) <= {BROADCAST_SECONDS, FEAST_SECONDS, FINALE_SECONDS}
+    feasts = sum(m.embed is not None and "The Feast" in (m.embed.title or "") for m in ch(guild).sent)
+    assert targets.count(FEAST_SECONDS) == feasts <= 1 and set(targets) <= {BROADCAST_SECONDS, FEAST_SECONDS, FINALE_SECONDS}
 
 
 async def test_recap_card_shows_what_was_spent_but_not_what_was_burned(mod):
@@ -987,7 +934,8 @@ async def test_participation_comparison_survives_restart_test_run_and_finish_ret
     assert len(reports) == 1 and reports[0]["returning"] == reports[0]["returning_sponsors"] == 1
     assert "600000002" not in str(reports)
     previous = await conf.last_participation()
-    assert previous == {"edition": 2, "members": ["600000001", "600000002"], "sponsors": ["600000002"]}
+    assert previous == {"edition": 2, "members": sorted([*map(str, range(100, 110)), "600000001", "600000002"]),
+                        "sponsors": ["600000002"]}
     test = mod.engine.new_edition(0, mod.engine.test_schedule(0), test=True, channel_id=TESTCH, rng=random.Random())
     await cog._finish(guild, await conf.all(), test)
     assert await conf.last_participation() == previous
@@ -1015,10 +963,17 @@ async def test_participation_live_panel_keeps_legacy_counts_and_bank_review_priv
     assert "burned" not in text.split("**Edition 0")[0]
 
 
+async def make_everyone_drafted(cog, guild):
+    async with cog.config.guild(guild).current() as ed:
+        for t in ed["roster"].values():
+            t.update(origin="drafted", tag=True)
+
+
 async def test_participation_interview_prompt_is_not_a_submission(mod):
     cog, guild, people, _ = world(mod)
     await enable(cog, guild)
     ed = await full_week_to_scores(cog, guild, people)
+    await make_everyone_drafted(cog, guild)
     thread, uid = next(iter(ed["threads"].items()))
     member = guild.get_member(int(uid))
     click = tk.FakeInteraction(guild, member, channel=guild.get_channel(int(thread)))
@@ -1034,6 +989,7 @@ async def test_participation_explicit_default_plan_counts_once(mod):
     ed = await full_week_to_scores(cog, guild, people)
     uid = next(iter(ed["roster"]))
     member = guild.get_member(int(uid))
+    await make_everyone_drafted(cog, guild)
     for value in ("invalid", "hide", "hide"):
         await cog._set_strategy(tk.FakeInteraction(guild, member), value)
         expected = 0 if value == "invalid" else 1
