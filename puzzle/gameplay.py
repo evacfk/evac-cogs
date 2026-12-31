@@ -65,7 +65,7 @@ class Gameplay:
             pings = " ".join(member.mention for member in batch)
             try:
                 await message.channel.send(
-                    f"{pings}\nPuzzle #{a['image_id']} · {label} <{message.jump_url}>",
+                    f"{pings}\nPuzzle #{a['image_id']} · {label}",
                     allowed_mentions=discord.AllowedMentions(
                         users=batch, roles=False, everyone=False, replied_user=False),
                 )

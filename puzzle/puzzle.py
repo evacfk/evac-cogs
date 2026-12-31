@@ -63,7 +63,7 @@ class Puzzle(Gameplay, Images, commands.Cog):
     per person across every round.
     """
 
-    __version__ = "2.2.6"
+    __version__ = "2.2.7"
 
     def __init__(self, bot: Red):
         self.bot = bot

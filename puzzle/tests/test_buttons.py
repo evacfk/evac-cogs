@@ -145,7 +145,9 @@ async def test_notify_players_pings_matching_members_in_the_drop_channel(kind, p
         return
     channel.send.assert_awaited_once()
     args, kwargs = channel.send.await_args
-    assert message.jump_url in args[0]
+    assert "http" not in args[0]
+    label = f"{kind} drop" if kind else "New puzzle"
+    assert args[0].endswith(f"\nPuzzle #1 · {label}")
     assert {word for word in args[0].split() if word.startswith("<@")} == {
         members[uid].mention for uid in expected
     }
