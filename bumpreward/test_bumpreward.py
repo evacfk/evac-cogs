@@ -603,3 +603,18 @@ async def test_version_probe_and_removed_setters(env):
         assert not hasattr(br.BumpReward, gone)
     for kept in ("br_top", "br_status", "br_settings", "br_debug", "br_replay", "br_seed", "br_nexttimer", "br_version"):
         assert hasattr(br.BumpReward, kept)
+
+
+EARLY = "Bump done!\n:zap: Bumped early with **DISBOARD Pro**! Used 1 accelerated bump (0 of 12 left)."
+
+
+@pytest.mark.parametrize("v2", [False, True])
+async def test_early_pro_bump_earns_nothing_and_keeps_the_streak(env, v2):
+    await env.cog._handle(make_msg(env.guild, mid=1))
+    await env.cog._handle(make_msg(env.guild, mid=2, uid=43, text=EARLY, v2=v2))
+    assert env.bank.deposits == [(42, 100)]
+    assert len(env.guild.channel.sent) == 1
+    g = await env.conf.all()
+    assert g["last_bumper"] == 42 and g["run_count"] == 1
+    assert g["daily"]["counts"] == {"42": 1}
+    assert len(g["recent_bumps"]) == 2   # still counted toward the Pro timer

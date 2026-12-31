@@ -10,7 +10,7 @@ Use it to answer "does a cog already cover this?" and "what depends on this cog?
 
 - **afterdark** 1.9.1: Gated Rabbit Hole access: permanent rabbit button + invitations, interest opt-ins, inactivity cleanup, exclude list.
 - **blackjacktable** 1.2.1: Multiplayer blackjack table (.wonderjack)
-- **bumpreward** 1.2.1: Currency rewards, streaks, auto reminders and a daily board for Disboard bumps.
+- **bumpreward** 1.3.0: Currency rewards, streaks, auto reminders and a daily board for Disboard bumps.
 - **cardcollect** 2.38.0: Ambient anime-character card collecting: pick the card you want from each drop and the draw decides.
 - **celebrations** 1.2.2: Birthdays (hoisted role, wondercoin gift, posts), join-anniversary shout-outs and year club roles.
 - **characterbuild** 2.5.2: A ten-trait draft powered by your card collection
@@ -54,7 +54,7 @@ Needs: no extra pip packages · Config scopes: guild
 Data: Stores member and channel IDs, stakes and amounts owed for unfinished rounds.
 
 ### bumpreward
-v1.2.1 · BumpReward · 919 lines · 70 tests
+v1.3.0 · BumpReward · 932 lines · 71 tests
 Commands:
 - `.bumpreward`: debug, nexttimer, replay, seed, settings, status, top, version
 Links: called by wonderland, wonderlandprofile

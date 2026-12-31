@@ -16,7 +16,7 @@ from .settings_panel import PanelError, open_panel
 
 log = logging.getLogger("red.evac-cogs.bumpreward")
 
-COG_VERSION = "1.2.1"  # bumped on every deploy so `.bumpreward version` can confirm the new build is live
+COG_VERSION = "1.3.0"  # bumped on every deploy so `.bumpreward version` can confirm the new build is live
 
 DEFAULT_ROLE_ID = 461511961494945812  # Bumper role pinged on reminders
 SEEN_LIMIT = 100
@@ -316,6 +316,9 @@ class BumpReward(commands.Cog):
         await conf.last_bump_at.set(now)
         await self._roll_day(guild, today)
 
+        if engine.is_early_bump_text(self._message_text(message)):
+            return  # Pro early bump: timer updated above, but no coins, counts or streak change
+
         member = guild.get_member(uid) if uid else None
         if member is None:
             log.warning("bumpreward: could not resolve bumper for message %s (uid=%s)", message.id, uid)
@@ -571,6 +574,8 @@ class BumpReward(commands.Cog):
             return await ctx.send("Couldn't find that message in this channel.")
         if msg.author.id != engine.DISBOARD_ID or not engine.is_success_text(self._message_text(msg)):
             return await ctx.send("That isn't a Disboard 'Bump done' message.")
+        if engine.is_early_bump_text(self._message_text(msg)):
+            return await ctx.send("That was an early Pro bump, which earns no reward.")
         await self._handle(msg)
 
     @bumpreward.command(name="seed")

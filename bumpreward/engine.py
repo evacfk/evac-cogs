@@ -19,12 +19,20 @@ MAX_LATENCY_COMP_SECONDS = 5.0      # Disboard replies after a short "thinking..
 MAX_LEAD_SECONDS = 120
 
 _SUCCESS_RE = re.compile(r"bump\s+done", re.I)
+# DISBOARD Pro adds "Bumped early with DISBOARD Pro!" to accelerated bumps; those earn nothing.
+_EARLY_RE = re.compile(r"bumped\s+early", re.I)
 _COOLDOWN_RE = re.compile(r"wait\s+another\s+(\d+)\s+(minute|minutes|hour|hours)", re.I)
 
 
 def is_success_text(text: str) -> bool:
     """True if Disboard's reply text is the 'Bump done!' confirmation."""
     return bool(text and _SUCCESS_RE.search(text))
+
+
+def is_early_bump_text(text: str) -> bool:
+    """True if Disboard's reply says this was a Pro accelerated (early) bump."""
+    # Markdown (bold/italics) is stripped so it can't split the phrase.
+    return bool(text and _EARLY_RE.search(re.sub(r"[*_~`]", "", text)))
 
 
 def parse_cooldown_seconds(text: str) -> int | None:
