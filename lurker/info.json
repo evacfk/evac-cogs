@@ -6,7 +6,7 @@
     "description": "Automatically hides long-inactive members behind a Lurker role, stripping their other roles and restoring them when they post in a designated reactivation channel. Posts a weekly digest of flags and restores to a mod channel. The 'N year club!' roles now live in the celebrations cog.",
     "hidden": false,
     "short": "Auto-hide inactive members behind a Lurker role.",
-    "end_user_data_statement": "This cog stores member IDs, role IDs, last-activity timestamps, and display names of members flagged or restored since the last mod report. No message content is stored.",
+    "end_user_data_statement": "This cog stores member IDs, role IDs, last-activity timestamps, display names of members flagged or restored since the last mod report, and which members are exempt, by whom and since when. No message content is stored.",
     "tags": [
         "roles",
         "moderation",

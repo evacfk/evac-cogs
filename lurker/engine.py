@@ -3,6 +3,7 @@ fully unit-testable without a bot. The Cog class in lurker.py owns all I/O.
 """
 import csv
 import io
+import re
 from datetime import datetime, timezone
 from typing import Dict, Iterable, List, Optional, Tuple
 
@@ -14,6 +15,32 @@ BULK_SOURCES = frozenset({"backfill", "undo"})
 
 # Hard cap on individually stored report events between two reports.
 MAX_EVENTS = 2000
+
+# Discord's role picker in the settings panel holds at most 25 picks.
+MAX_EXEMPT_ROLES = 25
+
+
+# ------------------------------------------------------------ exemptions
+
+def parse_target(text: str) -> Optional[Tuple[str, int]]:
+    """("member" | "role" | "any", id) from a mention or a bare ID, else None."""
+    m = re.fullmatch(r"<@(&|!)?([0-9]{15,20})>|([0-9]{15,20})", text.strip())
+    if not m:
+        return None
+    if m.group(3):
+        return "any", int(m.group(3))
+    return ("role" if m.group(1) == "&" else "member"), int(m.group(2))
+
+
+def pages(lines: Iterable[str], limit: int = 1900) -> List[str]:
+    """Join lines into messages under Discord's length limit, never splitting a line."""
+    out: List[str] = []
+    for line in lines:
+        if out and len(out[-1]) + 1 + len(line) <= limit:
+            out[-1] += "\n" + line
+        else:
+            out.append(line)
+    return out
 
 
 # ------------------------------------------------------------ activity logic

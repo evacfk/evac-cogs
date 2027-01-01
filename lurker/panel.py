@@ -59,7 +59,7 @@ def build_specs():
              apply=_apply("_apply_lurker_channel"), fmt=_channel_fmt, channel_types=("text",),
              help="The only place a lurker can post to come back. Posting there restores their roles."),
         Spec("exempt", "Never flag these roles", "Lurkers", "role", get=_conf("exempt_role_ids"), apply=_apply("_apply_exempt"),
-             fmt=_exempt_fmt, multi=25, clearable=True, help="Like Mod and Booster."),
+             fmt=_exempt_fmt, multi=25, clearable=True, help="Like Mod and Booster. For one person, use `.lurkerexempt @member`."),
         Spec("rules", "Sweep rules", "Lurkers", "modal", get=_rules_get, apply=_apply("_apply_sweep_rules"),
              fmt=lambda v, g: f"{v['days']} inactive days · abort above {v['limit']:,} flags" if v else "?", button="Edit…",
              fields=(Field("days", "Inactive days before a member is flagged", value=lambda v: str(v["days"]), max_length=4),

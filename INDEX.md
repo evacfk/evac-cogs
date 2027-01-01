@@ -18,7 +18,7 @@ Use it to answer "does a cog already cover this?" and "what depends on this cog?
 - **duel** 2.3.1: 1v1 best-of-3 wagered duels with moves, side bets and a ladder
 - **gamble** 1.12.4: Per-user gambling threads plus the Wondercasino hub menu.
 - **hungergames** 2.0.0: A weekly Hunger Games: Reaping, training challenges, live arena broadcasts and Wondercoin sponsorship.
-- **lurker** 2.7.1: Auto-hide inactive members behind a Lurker role.
+- **lurker** 2.8.0: Auto-hide inactive members behind a Lurker role.
 - **minigamehub** 1.8.1: Unified, config-driven minigame spawner (pet/mathdrop/hunt/lootdrop).
 - **puzzle** 2.2.7: Image-reveal puzzle game with an auto-rotating image pool.
 - **redditfeed** source-v11: Config-driven subreddit-to-channel image feed (Arctic Shift-backed, swappable source).
@@ -122,13 +122,13 @@ Needs: Pillow · Config scopes: guild, member
 Data: This cog stores, per member, Hunger Games totals (editions played, wins, kills, falls, best score, times drafted or volunteered, awards won, parachutes sent and coins sp…
 
 ### lurker
-v2.7.1 · Lurker · 1936 lines · 59 tests
+v2.8.0 · Lurker · 2061 lines · 65 tests
 Commands:
 - `.lurkerset`: postinfo, settings
-- Standalone: `.lurker`, `.lurkerbackfill`, `.lurkerbackfillconfirm`, `.lurkerbackfillstatus`, `.lurkerexemptaudit`, `.lurkerreport`, `.lurkerreportsend`, `.lurkerstatus`, `.lurkersweeppreview`, `.lurkersweeprun`, `.lurkerundoall`, `.lurkerundoallconfirm`, `.lurkerunflag`, `.lurkerversion`
+- Standalone: `.lurker`, `.lurkerbackfill`, `.lurkerbackfillconfirm`, `.lurkerbackfillstatus`, `.lurkerexempt`, `.lurkerreport`, `.lurkerreportsend`, `.lurkerstatus`, `.lurkersweeppreview`, `.lurkersweeprun`, `.lurkerundoall`, `.lurkerundoallconfirm`, `.lurkerunflag`, `.lurkerversion`
 Links: calls celebrations; called by afterdark, celebrations, dailyquests, gamble, hungergames, minigamehub, verdict, wonderland
 Needs: no extra pip packages · Config scopes: guild, member
-Data: This cog stores member IDs, role IDs, last-activity timestamps, and display names of members flagged or restored since the last mod report.
+Data: This cog stores member IDs, role IDs, last-activity timestamps, display names of members flagged or restored since the last mod report, and which members are exempt, by…
 
 ### minigamehub
 v1.8.1 · MinigameHub · 4667 lines · 55 tests

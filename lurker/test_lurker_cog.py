@@ -343,10 +343,10 @@ def as_member(mod, monkeypatch):
 
 def test_module_imports_and_defines_cog(mod):
     assert hasattr(mod, "Lurker")
-    assert mod.VERSION == "2.7.1"
+    assert mod.VERSION == "2.8.0"
     for name in ("lurker_version", "lurker_backfill", "lurker_backfill_confirm",
                  "lurker_sweep_preview", "lurker_sweep_run", "lurker_report",
-                 "lurker_report_send", "lurker_exempt_audit"):
+                 "lurker_report_send", "lurker_exempt"):
         assert hasattr(mod.Lurker, name), name
 
 
@@ -893,3 +893,93 @@ async def test_blocked_restore_retained_for_staff(env):
     await env.cog._unflag_member(m, env.lurker, source="post")
     assert await env.cog.config.member(m).restore_review() == [601]
     assert m.role_ids() == {602}
+
+
+# ------------------------------------------------------------ .lurkerexempt
+
+UID, UID2, RID = 300000000000000001, 300000000000000002, 400000000000000001
+
+
+async def _exempt_cmd(env, target=None):
+    sent = []
+
+    async def send(content=None, **kw):
+        sent.append(content)
+    ctx = types.SimpleNamespace(guild=env.guild, author=types.SimpleNamespace(id=77), send=send)
+    cfg = env.cog.config
+
+    async def all_members(guild):
+        return {k[2]: dict(v) for k, v in cfg.data.items() if k[0] == "m" and k[1] == guild.id}
+    cfg.all_members = all_members
+    await cfg.guild(env.guild).lurker_role_id.set(500)
+    await env.mod.Lurker.lurker_exempt.callback(env.cog, ctx, target=target)
+    return "\n".join(sent)
+
+
+@pytest.mark.parametrize("target", [f"<@{UID}>", f"<@!{UID}>", str(UID)])
+async def test_exempt_member_is_skipped_by_sweep_and_toggles_off(env, monkeypatch, target):
+    await _prep_sweep(env, monkeypatch, n_stale=1)
+    m = FakeMember(env.guild, UID, roles=[env.a])
+    _stale(env, m)
+    assert "now exempt" in await _exempt_cmd(env, target)
+    await env.cog._sweep_guild(env.guild, NOW.timestamp())
+    assert m.role_ids() == {601}
+    assert await env.cog._flag_member(m, env.lurker, set()) == "exempt"  # backfill / .lurker path
+
+    assert "no longer exempt" in await _exempt_cmd(env, target)
+    await env.cog._sweep_guild(env.guild, NOW.timestamp(), force=True)
+    assert 500 in m.role_ids()
+
+
+async def test_exempting_a_lurker_restores_them_and_survives_leaving(env):
+    m = FakeMember(env.guild, UID, roles=[env.a, env.b])
+    assert await env.cog._flag_member(m, env.lurker, set()) == "flagged"
+    assert "restored 2 role" in await _exempt_cmd(env, str(UID))
+    assert m.role_ids() == {601, 602}
+    await env.cog.on_member_remove(m)
+    env.guild.members.remove(m)
+    assert "left the server" in await _exempt_cmd(env)
+    back = FakeMember(env.guild, UID)
+    assert await env.cog._flag_member(back, env.lurker, set()) == "exempt"
+    env.guild.members.remove(back)
+    assert "no longer exempt" in await _exempt_cmd(env, str(UID))  # removable after leaving
+
+
+async def test_exempt_restore_refused_by_discord_is_reported(env):
+    m = FakeMember(env.guild, UID, roles=[env.a])
+    await env.cog._flag_member(m, env.lurker, set())
+    m.deny.add(601)
+    assert "still have the Lurker role" in await _exempt_cmd(env, str(UID))
+    assert "still lurkers (1)" in await _exempt_cmd(env)
+
+
+async def test_exempt_role_by_mention_and_id_does_not_mass_restore(env):
+    vip = env.guild.add_role(FakeRole(RID, "VIP", 30))
+    m = FakeMember(env.guild, UID, roles=[vip])
+    await env.cog._flag_member(m, env.lurker, set())
+    assert "1 member(s)" in await _exempt_cmd(env, f"<@&{RID}>")
+    assert 500 in m.role_ids()
+    assert await env.cog._flag_member(FakeMember(env.guild, UID2, roles=[vip]), env.lurker, set()) == "exempt"
+    assert "no longer exempt" in await _exempt_cmd(env, str(RID))
+    assert await env.cog.config.guild(env.guild).exempt_role_ids() == []
+
+
+async def test_exempt_refuses_bad_targets(env):
+    cfg = env.cog.config.guild(env.guild)
+    assert "Names don't work" in await _exempt_cmd(env, "Mod")
+    assert "No member or role" in await _exempt_cmd(env, str(UID))
+    FakeMember(env.guild, UID, bot=True)
+    assert "Bots are never" in await _exempt_cmd(env, str(UID))
+    for role in (env.guild.default_role, env.lurker):
+        assert "can't be exempt" in await env.cog._toggle_exempt_role(env.guild, role, env.lurker)
+    await cfg.exempt_role_ids.set(list(range(25)))
+    assert "Already at 25" in await env.cog._toggle_exempt_role(env.guild, env.a, env.lurker)
+    await cfg.exempt_role_ids.set([RID])
+    assert "deleted role" in await _exempt_cmd(env, str(RID))
+    assert await cfg.exempt_role_ids() == [] and await cfg.exempt_members() == {}
+
+
+def test_exempt_list_pages_stay_under_discord_limit(mod):
+    lines = [f"line {i} " + "x" * 90 for i in range(100)]
+    out = mod.engine.pages(lines)
+    assert len(out) > 1 and max(map(len, out)) <= 1900 and "\n".join(out) == "\n".join(lines)

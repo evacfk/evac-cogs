@@ -18,7 +18,7 @@ from .settings_panel import PanelError, open_panel
 
 log = logging.getLogger("red.evac-cogs.lurker")
 
-VERSION = "2.7.1"
+VERSION = "2.8.0"
 
 # #mod-chat by default: a "welcome back after N days" post whenever a lurker reactivates
 # themselves. Point it at a member-facing channel in `.lurkerset` so members see it.
@@ -60,6 +60,9 @@ class Lurker(DashboardIntegration, commands.Cog):
             lurker_channel_id=None,
             welcome_channel_id=DEFAULT_WELCOME_CHANNEL_ID,  # mod channel for "welcome them back" posts
             exempt_role_ids=[],
+            # {str(user_id): {"by": mod_id, "ts": float}}. Guild-level on purpose: member
+            # config is cleared on leave/restore, and an exemption must survive both.
+            exempt_members={},
             threshold_days=30,
             last_active={},  # str(user_id) -> unix timestamp; periodically flushed from cache
             enabled=False,   # automatic daily sweep is OFF until explicitly enabled
@@ -258,12 +261,21 @@ class Lurker(DashboardIntegration, commands.Cog):
         for member in guild.members:
             if member.bot or lurker_role in member.roles:
                 continue
-            if exempt_ids & {r.id for r in member.roles}:
+            if self._is_exempt(member, exempt_ids):
                 continue
             joined = member.joined_at.timestamp() if member.joined_at else None
             if engine.is_inactive(cache.get(member.id), joined, cutoff):
                 out.append(member)
         return out
+
+    async def _exempt_ids(self, guild: discord.Guild) -> Set[int]:
+        """Exempt role IDs and exempt member IDs in one set (snowflakes don't overlap)."""
+        cfg = self.config.guild(guild)
+        return set(await cfg.exempt_role_ids()) | {int(uid) for uid in await cfg.exempt_members()}
+
+    @staticmethod
+    def _is_exempt(member: discord.Member, exempt_ids: Set[int]) -> bool:
+        return member.id in exempt_ids or any(r.id in exempt_ids for r in member.roles)
 
     async def _sweep_guild(self, guild: discord.Guild, now: float, force: bool = False) -> Optional[dict]:
         cfg = self.config.guild(guild)
@@ -281,7 +293,7 @@ class Lurker(DashboardIntegration, commands.Cog):
         self._bulk_running.add(guild.id)
         try:
             await self._ensure_loaded(guild.id)
-            exempt_ids = set(await cfg.exempt_role_ids())
+            exempt_ids = await self._exempt_ids(guild)
             cutoff = engine.cutoff_ts(now, await cfg.threshold_days())
             sweep_max = await cfg.sweep_max()
             candidates = self._sweep_candidates(guild, lurker_role, exempt_ids, cutoff)
@@ -354,7 +366,7 @@ class Lurker(DashboardIntegration, commands.Cog):
 
         Everything is decided under a per-member lock, using *current* state:
         - already flagged -> skipped (never overwrite stored_roles with the post-flag set)
-        - exempt role granted since a scan was taken -> skipped
+        - exempted (member or role) since a scan was taken -> skipped
         - if `cutoff` is given, the member's live activity is re-checked, so a stale
           scan/backfill list can never re-flag someone who has since reactivated
         """
@@ -362,7 +374,9 @@ class Lurker(DashboardIntegration, commands.Cog):
         async with self._lock_for(guild.id, member.id):
             if lurker_role in member.roles:
                 return "already"
-            if exempt_ids & {r.id for r in member.roles}:
+            # re-read: someone may have been exempted while a long sweep/backfill runs
+            exempt_ids = set(exempt_ids) | await self._exempt_ids(guild)
+            if self._is_exempt(member, exempt_ids):
                 return "exempt"
             if cutoff is not None:
                 await self._ensure_loaded(guild.id)
@@ -734,6 +748,7 @@ class Lurker(DashboardIntegration, commands.Cog):
         lines += [
             f"Sweep safety limit: {await cfg.sweep_max()} flags per sweep",
             f"Exempt roles: {humanize_list(exempt) if exempt else 'none'}",
+            f"Exempt members: {len(await cfg.exempt_members())} (`.lurkerexempt` lists them)",
             f"Weekly report: {report.mention if report else 'off'} "
             f"(every {await cfg.report_interval_days()} days)",
             f"Members with tracked activity: {len(self._cache.get(ctx.guild.id, {}))}",
@@ -868,12 +883,12 @@ class Lurker(DashboardIntegration, commands.Cog):
             await ctx.send("Configured Lurker role no longer exists.")
             return
 
-        exempt_ids = set(await self.config.guild(ctx.guild).exempt_role_ids())
+        exempt_ids = await self._exempt_ids(ctx.guild)
         result = await self._flag_member(member, lurker_role, exempt_ids, source="manual")
         if result == "already":
             await ctx.send(f"{member} is already flagged.")
         elif result == "exempt":
-            await ctx.send(f"{member} has an exempt role and cannot be flagged.")
+            await ctx.send(f"{member} is exempt and cannot be flagged. See `.lurkerexempt`.")
         else:
             await ctx.send(f"{member} flagged as a Lurker. Have them post in the reactivation channel to test recovery.")
 
@@ -903,7 +918,10 @@ class Lurker(DashboardIntegration, commands.Cog):
         joined = member.joined_at.timestamp() if member.joined_at else None
         cutoff = engine.cutoff_ts(datetime.now(timezone.utc).timestamp(), await cfg.threshold_days())
         exempt_ids = set(await cfg.exempt_role_ids())
-        is_exempt = bool(exempt_ids & {r.id for r in member.roles})
+        why = [f"role {r.name}" for r in member.roles if r.id in exempt_ids]
+        if str(member.id) in await cfg.exempt_members():
+            why.insert(0, "this member")
+        is_exempt = bool(why)
         would_flag = (
             not has_lurker_role and not is_exempt and not member.bot
             and engine.is_inactive(tracked, joined, cutoff)
@@ -921,7 +939,7 @@ class Lurker(DashboardIntegration, commands.Cog):
             f"Flagged in config: {flagged}\n"
             f"Has Lurker role right now: {has_lurker_role}\n"
             f"Last tracked activity: {activity}\n"
-            f"Exempt: {is_exempt} | Would be flagged by next sweep: {would_flag}\n"
+            f"Exempt: {is_exempt}{' (' + humanize_list(why) + ')' if why else ''} | Would be flagged by next sweep: {would_flag}\n"
             f"Blocked roles for staff eligibility review: {', '.join(review) or 'none'}\n"
             f"Stored roles to restore: {humanize_list(resolved) if resolved else 'none'}\n"
             f"Stored role IDs no longer valid: {humanize_list(missing) if missing else 'none'}\n"
@@ -963,39 +981,119 @@ class Lurker(DashboardIntegration, commands.Cog):
 
         await ctx.send(f"Restored {member}'s roles and removed Lurker.")
 
+    async def _exempt_lurkers(self, guild, lurker_role, exempt_ids: Set[int]) -> List[discord.Member]:
+        """Flagged members who are exempt, or who held an exempt role before being flagged."""
+        if lurker_role is None or not exempt_ids:
+            return []
+        all_cfg = await self.config.all_members(guild)
+        return [
+            m for m in guild.members
+            if lurker_role in m.roles and (
+                self._is_exempt(m, exempt_ids)
+                or exempt_ids & set(all_cfg.get(m.id, {}).get("stored_roles", []))
+            )
+        ]
+
     @checks.admin_or_permissions(manage_roles=True)
-    @commands.command(name="lurkerexemptaudit")
-    async def lurker_exempt_audit(self, ctx):
-        """List flagged members who hold (or held) an exempt role and shouldn't be flagged."""
-        cfg = self.config.guild(ctx.guild)
+    @commands.command(name="lurkerexempt")
+    async def lurker_exempt(self, ctx, *, target: str = None):
+        """Exempt a member or role from Lurker by @ or ID. Run again to undo, or alone to list."""
+        guild = ctx.guild
+        cfg = self.config.guild(guild)
         role_id = await cfg.lurker_role_id()
-        lurker_role = ctx.guild.get_role(role_id) if role_id else None
-        if not lurker_role:
-            await ctx.send("Lurker role not configured.")
-            return
-        exempt_ids = set(await cfg.exempt_role_ids())
-        if not exempt_ids:
-            await ctx.send("No exempt roles are configured. Set them in `.lurkerset` → Lurkers.")
+        lurker_role = guild.get_role(role_id) if role_id else None
+        quiet = discord.AllowedMentions.none()
+
+        if target is None:
+            for page in await self._exempt_pages(guild, lurker_role):
+                await ctx.send(page, allowed_mentions=quiet)
             return
 
-        all_cfg = await self.config.all_members(ctx.guild)
-        hits = []
-        for m in ctx.guild.members:
-            if lurker_role not in m.roles:
-                continue
-            held = {r.id for r in m.roles} | set(all_cfg.get(m.id, {}).get("stored_roles", []))
-            if held & exempt_ids:
-                hits.append(m)
-
-        if not hits:
-            await ctx.send("No flagged members hold an exempt role.")
+        # IDs and mentions only: a name lookup could exempt a member who is named like a role
+        parsed = engine.parse_target(target)
+        if parsed is None:
+            await ctx.send("Give me an @member, an @role or an ID. Names don't work here.")
             return
-        shown = ", ".join(f"{m} (`{m.id}`)" for m in hits[:25])
-        extra = f" …and {len(hits) - 25} more" if len(hits) > 25 else ""
-        await ctx.send(
-            f"**{len(hits)}** flagged member(s) hold an exempt role. Restore each with "
-            f"`.lurkerunflag @user`:\n{shown}{extra}"
-        )
+        kind, tid = parsed
+        member = guild.get_member(tid) if kind != "role" else None
+        role = guild.get_role(tid) if kind != "member" else None
+
+        if role is not None:
+            await ctx.send(await self._toggle_exempt_role(guild, role, lurker_role), allowed_mentions=quiet)
+        elif member is not None or str(tid) in await cfg.exempt_members():
+            await self._toggle_exempt_member(ctx, tid, member, lurker_role)
+        elif tid in await cfg.exempt_role_ids():  # role since deleted
+            async with cfg.exempt_role_ids() as ids:
+                ids.remove(tid)
+            await ctx.send(f"Removed the deleted role `{tid}` from the exempt list.")
+        else:
+            await ctx.send(f"No member or role here has the ID `{tid}`.")
+
+    async def _toggle_exempt_role(self, guild, role, lurker_role) -> str:
+        if role == guild.default_role or role == lurker_role:
+            return "That role can't be exempt: nobody would ever be flagged or restored properly."
+        async with self.config.guild(guild).exempt_role_ids() as ids:
+            if role.id in ids:
+                ids.remove(role.id)
+                return (f"{role.mention} is no longer exempt. Inactive members in it can be flagged "
+                        f"by the next sweep.")
+            if len(ids) >= engine.MAX_EXEMPT_ROLES:
+                return f"Already at {engine.MAX_EXEMPT_ROLES} exempt roles, the most the settings panel can hold."
+            ids.append(role.id)
+        stuck = len(await self._exempt_lurkers(guild, lurker_role, {role.id}))
+        text = f"{role.mention} is now exempt. Members holding it won't be flagged."
+        if stuck:
+            text += (f"\n{stuck} member(s) with this role are lurkers now and were not restored. "
+                     f"`.lurkerexempt` lists them; restore one with `.lurkerunflag @user`.")
+        return text
+
+    async def _toggle_exempt_member(self, ctx, uid: int, member, lurker_role):
+        quiet = discord.AllowedMentions.none()
+        who = f"<@{uid}> (`{uid}`)"
+        if member is not None and member.bot:
+            await ctx.send("Bots are never flagged, so there's nothing to exempt.")
+            return
+        async with self.config.guild(ctx.guild).exempt_members() as exempt:
+            removed = exempt.pop(str(uid), None) is not None
+            if not removed:
+                exempt[str(uid)] = {"by": ctx.author.id, "ts": datetime.now(timezone.utc).timestamp()}
+        if removed:
+            await ctx.send(f"{who} is no longer exempt. If they're inactive, the next sweep can flag them.",
+                           allowed_mentions=quiet)
+            return
+        text = f"{who} is now exempt and won't be given the Lurker role."
+        # wait for a flag already in progress on this member, then look at the result
+        async with self._lock_for(ctx.guild.id, uid):
+            is_lurker = lurker_role is not None and lurker_role in member.roles
+        if is_lurker:
+            try:
+                count = await self._unflag_member(member, lurker_role, source="mod")
+                text += f" Removed Lurker and restored {count} role(s)."
+            except discord.HTTPException as e:  # includes Forbidden
+                log.warning(f"lurkerexempt could not restore {member} in {ctx.guild}: {e}")
+                text += (" They still have the Lurker role because Discord refused the change. "
+                         "Check that the bot's role is high enough, then run `.lurkerunflag`.")
+        await ctx.send(text, allowed_mentions=quiet)
+
+    async def _exempt_pages(self, guild, lurker_role) -> List[str]:
+        cfg = self.config.guild(guild)
+        roles, members = await cfg.exempt_role_ids(), await cfg.exempt_members()
+        lines = [f"**Exempt roles ({len(roles)})**"]
+        for rid in roles:
+            role = guild.get_role(rid)
+            lines.append(f"- {role.mention}" if role else f"- deleted role `{rid}`")
+        lines.append(f"**Exempt members ({len(members)})**")
+        for uid, info in sorted(members.items(), key=lambda kv: kv[1].get("ts", 0)):
+            left = "" if guild.get_member(int(uid)) else ", left the server"
+            lines.append(f"- <@{uid}> (`{uid}`{left}), added by <@{info.get('by')}> <t:{int(info.get('ts', 0))}:d>")
+        stuck = await self._exempt_lurkers(guild, lurker_role, await self._exempt_ids(guild))
+        if stuck:
+            lines.append(f"**Exempt but still lurkers ({len(stuck)})**, restore with `.lurkerunflag @user`")
+            lines += [f"- {m.mention} (`{m.id}`)" for m in stuck[:25]]
+            if len(stuck) > 25:
+                lines.append(f"- and {len(stuck) - 25} more")
+        lines.append("Add or remove one: `.lurkerexempt @member`, `@role` or an ID.")
+        return engine.pages(lines)
 
     # ------------------------------------------------------------ undo-all
 
@@ -1194,7 +1292,7 @@ class Lurker(DashboardIntegration, commands.Cog):
             self._dirty.add(ctx.guild.id)
             await self._flush_all()
 
-            exempt_ids = set(await cfg.exempt_role_ids())
+            exempt_ids = await self._exempt_ids(ctx.guild)
             cutoff = engine.cutoff_ts(now.timestamp(), threshold_days)
             to_flag = self._sweep_candidates(ctx.guild, lurker_role, exempt_ids, cutoff)
             await cfg.backfill_scan.set({
@@ -1212,7 +1310,7 @@ class Lurker(DashboardIntegration, commands.Cog):
                 f"\n⚠️ {scan_stats['skipped']} channel(s)/thread(s) couldn't be read "
                 f"(bot permissions). Members active only there will look inactive."
             )
-        if not exempt_ids:
+        if not await cfg.exempt_role_ids():
             warn += "\n⚠️ No exempt roles are set — mods/boosters can be flagged. Set them in `.lurkerset` → Lurkers first."
         await ctx.send(
             f"Dry run complete. Scanned {scan_stats['scanned']} channels/threads.\n"
@@ -1270,7 +1368,7 @@ class Lurker(DashboardIntegration, commands.Cog):
         total = scan.get("total", len(pending))
         already_done = total - len(pending)
         # current config, not the stale scan copy: exempt roles may have been set since
-        exempt_ids = set(await cfg.exempt_role_ids())
+        exempt_ids = await self._exempt_ids(ctx.guild)
         cutoff = engine.cutoff_ts(now, await cfg.threshold_days())
 
         if already_done:
@@ -1339,7 +1437,7 @@ class Lurker(DashboardIntegration, commands.Cog):
         await self._ensure_loaded(ctx.guild.id)
         now = datetime.now(timezone.utc).timestamp()
         cutoff = engine.cutoff_ts(now, await cfg.threshold_days())
-        exempt_ids = set(await cfg.exempt_role_ids())
+        exempt_ids = await self._exempt_ids(ctx.guild)
         sweep_max = await cfg.sweep_max()
         cands = self._sweep_candidates(ctx.guild, lurker_role, exempt_ids, cutoff)
 
@@ -1363,7 +1461,7 @@ class Lurker(DashboardIntegration, commands.Cog):
             f"**{len(cands)}** members would be flagged right now. {verdict}\n"
             f"{no_data} of them have no recorded activity at all (judged by join date)."
         )
-        if not exempt_ids:
+        if not await cfg.exempt_role_ids():
             text += "\n⚠️ No exempt roles are set."
         file = None
         if rows:
