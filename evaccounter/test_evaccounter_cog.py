@@ -122,3 +122,16 @@ def test_data_deletion_clears_everything(cog):
         await c.red_delete_data_for_user(requester="user", user_id=7)
         assert await c.config.presses() == [] and await c.config.owner_id() is None
     asyncio.run(run())
+
+
+@pytest.mark.parametrize("given,shown_title", [("2027", "2027"), ("My Title 2027", "My Title 2027"), ("My Title", "My Title 2027")])
+def test_mid_size_server_works_and_year_is_not_doubled(cog, given, shown_title):
+    async def run():
+        c = cog()
+        x = ctx(members=300)
+        await c.evaccounter.callback(c, x, title=given)
+        assert x.send.call_args.kwargs["embed"].title == shown_title
+        again = ctx(members=300, message=11)
+        await c.evaccounter.callback(c, again, title=None)
+        assert again.send.call_args.kwargs["embed"].title == shown_title
+    asyncio.run(run())

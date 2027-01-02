@@ -1,4 +1,5 @@
 """Pure counter logic. No discord or redbot imports."""
+import re
 from collections import Counter
 from datetime import datetime
 from zoneinfo import ZoneInfo
@@ -6,6 +7,11 @@ from zoneinfo import ZoneInfo
 from .constants import DOUBLE_TAP_SECONDS, TIMEZONE
 
 TZ = ZoneInfo(TIMEZONE)
+
+
+def clean_title(title):
+    """Drop a typed year: the panel adds the current one itself."""
+    return " ".join(re.sub(r"\b20\d\d\b", " ", title).split())
 
 
 def year_of(ts):

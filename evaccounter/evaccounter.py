@@ -6,7 +6,7 @@ import discord
 from redbot.core import Config, commands
 
 from . import engine
-from .constants import COG_VERSION, DEFAULT_GLOBAL, DEFAULT_TITLE, MAX_SERVER_MEMBERS, MAX_TITLE
+from .constants import COG_VERSION, DEFAULT_GLOBAL, MAX_SERVER_MEMBERS, MAX_TITLE
 from .embeds import panel_embed
 from .views import CounterView
 
@@ -64,7 +64,7 @@ class EvacCounter(commands.Cog):
             # Stay vague: this may be a public server.
             await ctx.send("Not available in this server.")
             return
-        title = (title or data["title"] or DEFAULT_TITLE).strip()[:MAX_TITLE]
+        title = data["title"] if title is None else engine.clean_title(title)[:MAX_TITLE]
         message = await ctx.send(embed=panel_embed(title, data["presses"], int(time.time())), view=self.view)
         await self.config.guild_id.set(ctx.guild.id)
         await self.config.channel_id.set(ctx.channel.id)

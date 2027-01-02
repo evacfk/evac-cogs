@@ -7,7 +7,7 @@ def panel_embed(title, presses, now):
     year, count, earlier = engine.summary(presses, now)
     last = f"Last: <t:{presses[-1]}:R>" if presses else "Last: never"
     embed = discord.Embed(
-        title=f"{title} {year}",
+        title=f"{title} {year}".strip(),
         description=f"# {count}\n{last}",
         color=discord.Color.dark_red(),
     )
