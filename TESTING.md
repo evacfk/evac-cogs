@@ -28,6 +28,7 @@ Checked on 2026-12-16. Some stub suites skip integration tests. Use C for full R
 | characterbuild | C | Tests the Red hybrid command and Discord buttons |
 | dailyquests | C | Needs real `commands.Cog.listener` |
 | duel | C | Needs real `redbot.core.bank` |
+| evaccounter | C | Real Red config and owner check |
 | gamble | C | Needs real `redbot.core.bank` |
 | hungergames | B or C | 38 failures in A |
 | lurker | B or C | |
