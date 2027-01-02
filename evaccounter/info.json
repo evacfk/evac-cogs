@@ -1,7 +1,7 @@
 {
     "name": "EvacCounter",
     "short": "Private one-button yearly counter for the bot owner.",
-    "description": "Posts a pinned panel with a +1 button and an Undo button. Only the bot owner can set it up and only they can press it. Counts per calendar year (Pacific time) and keeps earlier years.",
+    "description": "Posts a panel with a +1 button and an Undo button. Each press posts a line with the number and time, and the panel moves back to the bottom. Only the bot owner can set it up and only they can press it. Counts per calendar year (Pacific time) and keeps earlier years.",
     "end_user_data_statement": "This cog stores the bot owner's user ID and the times they pressed the button. It is deleted on a Red data-deletion request.",
     "install_msg": "Run `.evaccounter <title>` in the channel where the panel should live.",
     "author": ["evacfk"],

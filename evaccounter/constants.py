@@ -1,4 +1,4 @@
-COG_VERSION = "1.0.1"
+COG_VERSION = "1.1.0"
 TIMEZONE = "America/Los_Angeles"
 DEFAULT_TITLE = "Evac Counter"
 MAX_TITLE = 100
@@ -14,4 +14,5 @@ DEFAULT_GLOBAL = {
     "owner_id": None,
     "title": DEFAULT_TITLE,
     "presses": [],  # unix timestamps, oldest first
+    "logs": {},  # str(timestamp) -> [channel id, message id] of that press's chat line
 }

@@ -14,3 +14,8 @@ def panel_embed(title, presses, now):
     if earlier:
         embed.add_field(name="Earlier years", value="\n".join(f"{y}: **{n}**" for y, n in earlier[:10]))
     return embed
+
+
+def log_line(count, ts):
+    """Discord shows the time in the reader's own time zone."""
+    return f"**#{count}** · <t:{ts}:F>"

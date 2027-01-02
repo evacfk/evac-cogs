@@ -4,6 +4,7 @@ import uuid
 from types import SimpleNamespace as NS
 from unittest.mock import AsyncMock, MagicMock
 
+import discord
 import pytest
 
 pytest.importorskip("redbot.core.bot")
@@ -36,47 +37,95 @@ def cog(monkeypatch, tmp_path):
 
 
 def ctx(guild=1, members=3, message=10, user=7):
-    sent = NS(id=message, pin=AsyncMock())
+    sent = NS(id=message)
     return NS(guild=NS(id=guild, member_count=members), channel=NS(id=5), author=NS(id=user),
               send=AsyncMock(return_value=sent))
 
 
-def tap(user=7, message=10):
+def tap(user=7, message=10, new_panel=None, fail=False):
+    """A button press. Sends return a log line (id 100+) then the new panel."""
+    sends = [NS(id=(new_panel or message) + 100), NS(id=new_panel or message + 1)]
+    if fail:
+        sends = discord.HTTPException(NS(status=500, reason="x"), "x")
     return NS(user=NS(id=user), message=NS(id=message),
-              response=NS(send_message=AsyncMock(), edit_message=AsyncMock()))
+              channel=NS(id=5, send=AsyncMock(side_effect=sends)),
+              edit_original_response=AsyncMock(), followup=NS(send=AsyncMock()),
+              response=NS(send_message=AsyncMock(), defer=AsyncMock()))
 
 
-def shown(interaction):
-    return interaction.response.edit_message.call_args.kwargs["embed"]
-
-
-def test_setup_press_undo_and_restart(cog):
+def test_press_logs_reposts_and_undo_removes_the_line(cog):
     async def run():
         c = cog()
+        deleted = []
+
+        def partial(mid):
+            async def delete():
+                deleted.append(mid)
+            return NS(delete=delete)
+        c.bot.get_channel = lambda i: NS(get_partial_message=partial)
         x = ctx()
         await c.evaccounter.callback(c, x, title="My Title")
         embed = x.send.call_args.kwargs["embed"]
         assert embed.title == "My Title 2027" and embed.description.startswith("# 0\n")
-        for n in (1, 2):
-            cog.clock.now += 60
-            t = tap()
-            await c.view.add.callback(t)
-            assert shown(t).description.startswith(f"# {n}\n")
-        t = tap()
+        cog.clock.now += 60
+        t = tap(message=10, new_panel=11)
+        await c.view.add.callback(t)
+        line, panel = t.channel.send.call_args_list
+        assert line.args == (f"**#1** · <t:{cog.clock.now}:F>",)
+        assert panel.kwargs["embed"].description.startswith("# 1\n") and panel.kwargs["view"] is c.view
+        assert deleted == [10] and await c.config.message_id() == 11
+        # Double tap on the replaced panel: silent, nothing added.
+        cog.clock.now += 1
+        t = tap(message=10)
+        await c.view.add.callback(t)
+        t.channel.send.assert_not_called()
+        t.followup.send.assert_not_called()
+        # A later tap on a replaced panel is refused.
+        cog.clock.now += 60
+        t = tap(message=10)
+        await c.view.add.callback(t)
+        t.followup.send.assert_awaited_once()
+        assert len(await c.config.presses()) == 1
+        # Undo takes the chat line with it and updates the panel in place.
+        t = tap(message=11)
         await c.view.undo.callback(t)
-        assert shown(t).description.startswith("# 1\n")
-        # A fresh cog instance reads the same total; reposting keeps it and removes the old panel.
-        c2 = cog()
-        c2.config = c.config
-        x2 = ctx(message=11)
-        await c2.evaccounter.callback(c2, x2, title=None)
-        embed = x2.send.call_args.kwargs["embed"]
-        assert embed.title == "My Title 2027" and embed.description.startswith("# 1\n")
-        c2.bot.old.delete.assert_awaited_once()
-        old = tap(message=10)
-        await c2.view.add.callback(old)
-        old.response.edit_message.assert_not_called()
-        assert len(await c2.config.presses()) == 1
+        assert t.edit_original_response.call_args.kwargs["embed"].description.startswith("# 0\n")
+        assert deleted == [10, 111]
+        assert await c.config.presses() == [] and await c.config.logs() == {}
+    asyncio.run(run())
+
+
+def test_undo_of_a_press_from_before_logging(cog):
+    async def run():
+        c = cog()
+        await c.evaccounter.callback(c, ctx(), title=None)
+        await c.config.presses.set([cog.clock.now])
+        cog.clock.now += 60
+        await c.view.undo.callback(tap())
+        assert await c.config.presses() == []
+    asyncio.run(run())
+
+
+def test_press_is_kept_when_discord_fails(cog):
+    async def run():
+        c = cog()
+        await c.evaccounter.callback(c, ctx(), title=None)
+        t = tap(fail=True)
+        await c.view.add.callback(t)
+        assert len(await c.config.presses()) == 1
+        assert t.edit_original_response.call_args.kwargs["embed"].description.startswith("# 1\n")
+    asyncio.run(run())
+
+
+def test_rerunning_with_a_new_title_keeps_the_count(cog):
+    async def run():
+        c = cog()
+        await c.evaccounter.callback(c, ctx(), title="A")
+        await c.view.add.callback(tap(message=10, new_panel=11))
+        x = ctx(message=12)
+        await c.evaccounter.callback(c, x, title="B")
+        embed = x.send.call_args.kwargs["embed"]
+        assert embed.title == "B 2027" and embed.description.startswith("# 1\n")
     asyncio.run(run())
 
 

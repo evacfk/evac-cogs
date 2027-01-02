@@ -16,7 +16,7 @@ Use it to answer "does a cog already cover this?" and "what depends on this cog?
 - **characterbuild** 2.5.2: A ten-trait draft powered by your card collection
 - **dailyquests** 1.6.1: Daily quests with streak badges, XP and weekly prizes
 - **duel** 2.3.1: 1v1 best-of-3 wagered duels with moves, side bets and a ladder
-- **evaccounter** 1.0.1: Private one-button yearly counter for the bot owner.
+- **evaccounter** 1.1.0: Private one-button yearly counter for the bot owner.
 - **gamble** 1.12.4: Per-user gambling threads plus the Wondercasino hub menu.
 - **hungergames** 2.0.0: A weekly Hunger Games: Reaping, training challenges, live arena broadcasts and Wondercoin sponsorship.
 - **lurker** 2.8.0: Auto-hide inactive members behind a Lurker role.
@@ -105,7 +105,7 @@ Needs: no extra pip packages · Config scopes: guild, member
 Data: Stores duel statistics, ratings, cooldowns and participation IDs.
 
 ### evaccounter
-v1.0.1 · EvacCounter · 182 lines · 9 tests · hidden
+v1.1.0 · EvacCounter · 211 lines · 12 tests · hidden
 Commands:
 - Standalone: `.evaccounter`
 Links: none
